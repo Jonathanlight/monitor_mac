@@ -11,11 +11,22 @@ public enum Scoring {
     /// Processus dont l'arret casse la session ou le systeme. `kill -9` sur
     /// WindowServer deconnecte la session graphique immediatement ; sur launchd
     /// (PID 1) le noyau panique. Ce refus est un refus dur.
+    ///
+    /// Alignee terme a terme sur `is_protected()` de monitor_mac.sh (les deux
+    /// outils doivent parler le meme vocabulaire). `syslogd` n'est pas dans le
+    /// script mais y reste : une protection en trop est sans danger.
     static let protectedNames: Set<String> = [
-        "kernel_task", "launchd", "WindowServer", "loginwindow",
-        "SystemUIServer", "Finder", "Dock", "coreaudiod", "mds", "mds_stores",
-        "opendirectoryd", "securityd", "syslogd", "configd", "powerd",
-        "notifyd", "diskarbitrationd", "distnoted", "cfprefsd",
+        "kernel_task", "launchd", "WindowServer", "loginwindow", "logind",
+        "SystemUIServer",
+        "mds", "mds_stores",
+        "coreaudiod", "bluetoothd", "securityd", "opendirectoryd", "configd",
+        "notifyd",
+        "distnoted", "cfprefsd", "diskarbitrationd", "powerd", "hidd",
+        "kextd", "nsurlsessiond",
+        "Dock", "Finder", "Spotlight", "ControlCenter", "UserEventAgent",
+        "runningboardd",
+        "sudo", "bash", "zsh", "sh", "login", "Terminal", "iTerm2", "sshd",
+        "syslogd",
     ]
 
     public static func score(cpu: Double, memMB: Int) -> Double {
@@ -30,8 +41,26 @@ public enum Scoring {
         // Les PID 0 et 1 sont proteges par leur position, quel que soit le nom
         // rapporte : c'est le noyau et le premier processus.
         if pid <= 1 { return true }
-        return protectedNames.contains(name)
+        if protectedNames.contains(name) { return true }
+        // Les processus Spotlight de reindexation/synchronisation portent un
+        // suffixe variable (mdworker_shared, mdworker32, mdsync_...). Le
+        // script les capture par motif shell (mdworker*, mdsync*), pas par
+        // nom exact : un mdworker_shared apres reindexation consomme
+        // couramment plusieurs Go et ne doit pas apparaitre arretable.
+        if name.hasPrefix("mdworker") || name.hasPrefix("mdsync") { return true }
+        return false
     }
+
+    // Note de conception : le script protege aussi son propre PID ($$),
+    // parce que le script EST le processus qui collecte et pourrait en
+    // theorie s'auto-lister. Cote Swift, `analyze` est une fonction pure —
+    // elle ne connait ni PID ni ProcessInfo, et n'en a pas besoin pour
+    // rester pure. L'equivalent (ne jamais proposer d'arreter le processus
+    // de l'application elle-meme) appartient au futur composant qui execute
+    // reellement le kill, pas a ce moteur de jugement : c'est lui qui doit
+    // comparer le PID candidat a `ProcessInfo.processInfo.processIdentifier`
+    // avant d'agir. Documente ici pour que la tache qui ajoutera ce
+    // composant n'oublie pas la regle.
 
     /// Produit les diagnostics et le verdict. Fonction pure : aucun appel
     /// systeme, donc entierement testable — et le verdict se derive de la
@@ -41,8 +70,9 @@ public enum Scoring {
                                memory: MemorySample,
                                swap: SwapSample,
                                throttle: ThrottleSample,
-                               guiltyCount: Int) -> (diagnostics: [Diagnostic],
-                                                     verdict: VerdictLabel) {
+                               guiltyCount: Int,
+                               ncpu: Int) -> (diagnostics: [Diagnostic],
+                                             verdict: VerdictLabel) {
         var diags: [Diagnostic] = []
 
         if throttle.speedLimit < 100 {
@@ -57,14 +87,26 @@ public enum Scoring {
             case .chaleur:
                 diags.append(Diagnostic(
                     code: "throttle_cause_heat", severity: sev,
-                    message: "Cause : la chaleur. Verifiez que les grilles ne sont pas obstruees."))
+                    message: "Cause : la chaleur (macOS a enregistre une alerte thermique). "
+                           + "Verifiez que les grilles ne sont pas obstruees."))
             case .alimentation:
-                var msg = "Cause : l'alimentation, pas la chaleur."
+                // Le cas trompeur : machine tiede, ventilateurs a fond, et un
+                // bridage severe qui n'a rien de thermique.
+                var msg = "Cause : l'alimentation, pas la chaleur - macOS n'a enregistre "
+                        + "aucune alerte thermique."
                 if throttle.powerSource == .batterie {
                     if let p = throttle.battery.percent {
                         msg += " La machine tourne sur batterie a \(p)%."
                     }
                     msg += " Branchez le chargeur."
+                } else {
+                    if let p = throttle.battery.percent {
+                        msg += " Chargeur branche, batterie a \(p)%."
+                    }
+                    // Ne rien promettre ici : sur une batterie usee, recharger
+                    // ne leve pas forcement le bridage.
+                    msg += " Le bridage peut persister le temps que la batterie remonte, "
+                         + "ou tant qu'elle n'est pas remplacee."
                 }
                 diags.append(Diagnostic(code: "throttle_cause_power",
                                         severity: sev, message: msg))
@@ -108,11 +150,11 @@ public enum Scoring {
 
         if load.percent >= 200 {
             diags.append(Diagnostic(code: "load_saturated", severity: 3,
-                message: "Charge moyenne \(String(format: "%.2f", load.m1)) "
+                message: "Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
                        + "(\(load.trend.rawValue)) : la file d'attente est saturee."))
         } else if load.percent >= 100 {
             diags.append(Diagnostic(code: "load_max", severity: 2,
-                message: "Charge moyenne \(String(format: "%.2f", load.m1)) "
+                message: "Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
                        + "(\(load.trend.rawValue)) : la machine est au maximum."))
         }
 
@@ -125,7 +167,8 @@ public enum Scoring {
                 message: "Temps noyau \(String(format: "%.1f", cpu.system))% contre "
                        + "\(String(format: "%.1f", cpu.user))% utilisateur : la machine "
                        + "se debat au lieu de travailler. Cherchez une boucle de "
-                       + "redemarrage plutot qu'un gros processus."))
+                       + "redemarrage plutot qu'un gros processus :\n"
+                       + "  ls -t ~/Library/Logs/DiagnosticReports | head"))
         }
 
         if guiltyCount > 0 {
