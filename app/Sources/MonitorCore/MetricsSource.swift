@@ -5,5 +5,11 @@ import Foundation
 /// seule raison pour laquelle le moteur a pu changer entre deux etapes sans
 /// qu'une ligne de vue soit reecrite.
 public protocol MetricsSource: Sendable {
-    func snapshot() throws -> Snapshot
+    /// - Parameter refreshingProcesses: relancer `ps` ou reutiliser le dernier
+    ///   echantillon. Les jauges coutent ~100 ms, `ps` de 250 ms a 1,5 s : les
+    ///   deux cadences sont decouplees (spec 16.3), et l'appelant dit laquelle
+    ///   il sert. Un conformant incapable de dissocier les deux — `ScriptSource`,
+    ///   dont le script fait tout ou rien — ignore le drapeau et rafraichit
+    ///   toujours.
+    func snapshot(refreshingProcesses: Bool) throws -> Snapshot
 }

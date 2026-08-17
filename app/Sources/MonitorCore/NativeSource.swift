@@ -18,12 +18,15 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
     private var previousTicks: CPUTicks?
     private var health: (condition: String?, cycles: Int?)?
 
+    private var lastProcesses: [ProcessSample]?
+    private var lastProcessesAt: Date?
+
     private lazy var os: String = Self.osVersion()
     private lazy var arch: String = Self.architecture()
 
     public init() {}
 
-    public func snapshot() throws -> Snapshot {
+    public func snapshot(refreshingProcesses: Bool) throws -> Snapshot {
         let ncpu = ProcessInfo.processInfo.activeProcessorCount
 
         // CPU : sans relevé precedent, on ne peut pas calculer de taux.
@@ -81,52 +84,56 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
                                       powerSource: source, battery: battery)
         }
 
-        // `ps` qui ne repond pas ne fait plus echouer l'instantane entier :
-        // toutes les autres mesures restent valables, et le classement vide
-        // est signale par `procsAvailable` plutot que confondu avec une
-        // machine sans processus. `guiltyCount` passe a `nil` pour que
-        // `Scoring` dise qu'aucun coupable n'a pu etre cherche, au lieu de
-        // conclure qu'il n'y en a aucun.
-        let rates = try? processes.sample()
-        var samples: [ProcessSample] = (rates ?? []).map { r in
-            let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
-            return ProcessSample(
-                pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
-                score: sc,
-                guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent, memMB: r.memMB),
-                isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
+        // `ps` n'est relance que si on le demande. Entre deux echantillons, la
+        // liste precedente est rendue telle quelle avec sa date : une mesure
+        // reutilisee est une mesure datee, jamais une mesure presentee comme
+        // neuve.
+        if refreshingProcesses {
+            if let rates = try? processes.sample() {
+                var samples: [ProcessSample] = rates.map { r in
+                    let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
+                    return ProcessSample(
+                        pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
+                        score: sc,
+                        guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
+                                                 memMB: r.memMB),
+                        isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
+                }
+                samples.sort { $0.score > $1.score }
+                lastProcesses = samples
+                lastProcessesAt = Date()
+            } else {
+                lastProcesses = nil
+                lastProcessesAt = Date()
+            }
         }
-        samples.sort { $0.score > $1.score }
-        // Le classement est tronque a `rankingSize` **avant** le comptage des
-        // coupables, pour que le nombre annonce par `guilty_procs` porte
-        // exactement sur la liste que l'interface montre. Compter sur les 782
-        // processus de la machine produisait un diagnostic inverifiable :
-        // "3 processus depassent les seuils" sans qu'aucun des trois
-        // n'apparaisse nulle part.
-        let ranked = Array(samples.prefix(Scoring.rankingSize))
+
+        let samples = lastProcesses
+        let sampledAt = lastProcessesAt ?? Date()
+
+        // Le comptage porte sur le classement montre par defaut, pas sur les
+        // 780 processus de la machine : un coupable annonce doit etre trouvable
+        // dans la liste que l'interface affiche.
+        let guiltyCount = samples.map {
+            $0.prefix(Scoring.rankingSize).filter(\.guilty).count
+        }
 
         // Ecart au brief : `analyze` exige desormais `ncpu:` (tache 5), sans
         // valeur par defaut — c'est ce qui permet aux messages de charge de
         // dire "pour N threads" plutot qu'un chiffre nu.
         let (diagnostics, verdict) = Scoring.analyze(
             cpu: cpu, load: load, memory: memory, swap: swap,
-            throttle: throttle,
-            guiltyCount: rates == nil ? nil : ranked.filter(\.guilty).count,
-            ncpu: ncpu)
+            throttle: throttle, guiltyCount: guiltyCount, ncpu: ncpu)
 
         // Ecart au brief : le contrat porte aussi `version`, `os` et `arch`
         // (tache 1) ; `version` garde sa valeur par defaut (1, seule valeur
         // autorisee aujourd'hui par le contrat), `os` et `arch` sont
         // renseignes ici.
-        //
-        // `procsSampledAt: Date()` est provisoire : la tache 2 introduira le
-        // rafraichissement differencie des processus et rendra cette date
-        // juste (celle de l'echantillon `ps`, pas celle de l'instantane).
         return Snapshot(timestamp: Date(), ncpu: ncpu, os: os, arch: arch,
                         cpu: cpu, load: load,
                         memory: memory, swap: swap, throttle: throttle,
-                        processes: ranked, procsAvailable: rates != nil,
-                        procsSampledAt: Date(),
+                        processes: samples ?? [], procsAvailable: samples != nil,
+                        procsSampledAt: sampledAt,
                         diagnostics: diagnostics, verdict: verdict)
     }
 

@@ -10,12 +10,12 @@ let source = NativeSource()
 
 if args.contains("--bench") {
     // Le premier instantane amorce les compteurs : il ne compte pas.
-    _ = try source.snapshot()
+    _ = try source.snapshot(refreshingProcesses: true)
     var durations: [Double] = []
     for _ in 0..<3 {
         Thread.sleep(forTimeInterval: 0.5)
         let t0 = Date()
-        _ = try source.snapshot()
+        _ = try source.snapshot(refreshingProcesses: true)
         durations.append(Date().timeIntervalSince(t0) * 1000)
     }
     let moyenne = durations.reduce(0, +) / Double(durations.count)
@@ -26,9 +26,9 @@ if args.contains("--bench") {
 }
 
 // Deux instantanes espaces : le premier n'a aucun taux a rapporter.
-_ = try source.snapshot()
+_ = try source.snapshot(refreshingProcesses: true)
 Thread.sleep(forTimeInterval: 1.0)
-let snap = try source.snapshot()
+let snap = try source.snapshot(refreshingProcesses: true)
 
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
