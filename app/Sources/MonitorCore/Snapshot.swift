@@ -145,7 +145,11 @@ public struct Snapshot: Codable, Sendable {
     public let os: String
     public let arch: String
     public let cpu: CPUSample
-    public let load: LoadSample
+    /// `nil` si `getloadavg` a echoue au moment de l'instantane (cf.
+    /// `SystemMetrics.load(ncpu:)`). Une charge illisible n'est pas une
+    /// charge nulle, indiscernable d'une machine au repos : le champ doit
+    /// pouvoir rester absent plutot que de mentir par zero.
+    public let load: LoadSample?
     public let memory: MemorySample
     public let swap: SwapSample
     public let throttle: ThrottleSample
@@ -153,7 +157,7 @@ public struct Snapshot: Codable, Sendable {
     public let diagnostics: [Diagnostic]
     public let verdict: VerdictLabel
     public init(version: Int = 1, timestamp: Date, ncpu: Int, os: String, arch: String,
-                cpu: CPUSample, load: LoadSample,
+                cpu: CPUSample, load: LoadSample?,
                 memory: MemorySample, swap: SwapSample, throttle: ThrottleSample,
                 processes: [ProcessSample], diagnostics: [Diagnostic],
                 verdict: VerdictLabel) {
