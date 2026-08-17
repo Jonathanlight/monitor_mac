@@ -117,6 +117,18 @@ public struct PowerMetrics: Sendable {
     /// version de macOS ne produirait pas l'un ou l'autre vocabulaire par ce
     /// meme mode texte. On lit le mode texte, pas le JSON, malgre le code du
     /// brief.
+    ///
+    /// Borne dure a 12 secondes (ronde de correction 2) : `SIGTERM` seul
+    /// (`Process.terminate()`) ne suffit pas a garantir une sortie — un
+    /// processus qui l'ignore (`signal(SIGTERM, SIG_IGN)`) reste bloque
+    /// indefiniment, verifie experimentalement par le relecteur (30s
+    /// observees sur un binaire de test, potentiellement sans limite). A 10s,
+    /// on envoie `SIGTERM` (sortie propre si le processus cooperer) ; s'il
+    /// tourne toujours 2 secondes plus tard, on envoie `SIGKILL`, qui ne peut
+    /// etre ni ignore ni differe par un gestionnaire de signal, donc termine
+    /// inconditionnellement le processus au plus tard a 12 secondes. Passe
+    /// ce delai, la fonction renvoie `(nil, nil)` : une sante batterie
+    /// inconnue est un etat prevu par le contrat.
     public func batteryHealth() -> (condition: String?, cycles: Int?) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
@@ -126,21 +138,17 @@ public struct PowerMetrics: Sendable {
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return (nil, nil) }
 
-        // `system_profiler` peut se bloquer indefiniment (cache de
-        // preferences corrompu, cas connu). Cette lecture n'a lieu qu'une
-        // fois, au demarrage : un blocage ici gelerait le lancement de
-        // l'application sans recours. On borne donc le sous-processus a 10
-        // secondes ; au-dela, on le termine. `readDataToEndOfFile()` se
-        // debloque alors, puisque terminer le processus ferme son extremite
-        // du tube ; on distingue ensuite cette sortie forcee d'une sortie
-        // normale via le code de retour, pour ne jamais interpreter une
-        // lecture tronquee par le watchdog comme une lecture reussie.
-        let watchdog = DispatchWorkItem { [p] in p.terminate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: watchdog)
+        let sigterm = DispatchWorkItem { [p] in p.terminate() }
+        let sigkill = DispatchWorkItem { [p] in
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: sigterm)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 12, execute: sigkill)
 
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        watchdog.cancel()
+        sigterm.cancel()
+        sigkill.cancel()
 
         guard p.terminationReason == .exit, p.terminationStatus == 0 else { return (nil, nil) }
         guard let text = String(data: data, encoding: .utf8) else { return (nil, nil) }
