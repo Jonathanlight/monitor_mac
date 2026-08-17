@@ -136,8 +136,14 @@ public struct Diagnostic: Codable, Sendable, Equatable {
 }
 
 public struct Snapshot: Codable, Sendable {
+    /// Version du contrat JSON (spec §4.1). La seule valeur que le contrat
+    /// autorise aujourd'hui est 1 ; elle existe pour qu'un consommateur
+    /// puisse un jour detecter un changement de format sans deviner.
+    public let version: Int
     public let timestamp: Date
     public let ncpu: Int
+    public let os: String
+    public let arch: String
     public let cpu: CPUSample
     public let load: LoadSample
     public let memory: MemorySample
@@ -146,11 +152,14 @@ public struct Snapshot: Codable, Sendable {
     public let processes: [ProcessSample]
     public let diagnostics: [Diagnostic]
     public let verdict: VerdictLabel
-    public init(timestamp: Date, ncpu: Int, cpu: CPUSample, load: LoadSample,
+    public init(version: Int = 1, timestamp: Date, ncpu: Int, os: String, arch: String,
+                cpu: CPUSample, load: LoadSample,
                 memory: MemorySample, swap: SwapSample, throttle: ThrottleSample,
                 processes: [ProcessSample], diagnostics: [Diagnostic],
                 verdict: VerdictLabel) {
-        self.timestamp = timestamp; self.ncpu = ncpu; self.cpu = cpu
+        self.version = version
+        self.timestamp = timestamp; self.ncpu = ncpu; self.os = os; self.arch = arch
+        self.cpu = cpu
         self.load = load; self.memory = memory; self.swap = swap
         self.throttle = throttle; self.processes = processes
         self.diagnostics = diagnostics; self.verdict = verdict

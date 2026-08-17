@@ -44,4 +44,40 @@ final class SnapshotTests: XCTestCase {
         let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         XCTAssertTrue(obj?["percent"] is NSNull || obj?["percent"] == nil)
     }
+
+    private func exempleSnapshot() -> Snapshot {
+        Snapshot(
+            timestamp: Date(),
+            ncpu: 8,
+            os: "14.5",
+            arch: "arm64",
+            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
+            load: LoadSample(m1: 1.0, m5: 1.2, m15: 1.1, percent: 12, trend: .stable),
+            memory: MemorySample(usedMB: 4096, totalMB: 16384, wiredMB: 1024,
+                                  compressedMB: 512, percent: 25),
+            swap: SwapSample(usedMB: 0, totalMB: 1024, percent: 0),
+            throttle: ThrottleSample(speedLimit: 100, level: .normal, cause: .aucun,
+                                      powerSource: .secteur,
+                                      battery: BatterySample(percent: nil, condition: nil, cycles: nil)),
+            processes: [],
+            diagnostics: [],
+            verdict: .sain
+        )
+    }
+
+    // version, os et arch sont des proprietes de la machine (spec §4.1) : elles
+    // doivent survivre a un aller-retour JSON comme n'importe quelle mesure.
+    func testVersionOsArchSurviventAuRoundTrip() throws {
+        let original = exempleSnapshot()
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertEqual(decoded.version, original.version)
+        XCTAssertEqual(decoded.os, original.os)
+        XCTAssertEqual(decoded.arch, original.arch)
+    }
+
+    // La seule valeur que le contrat autorise aujourd'hui est 1.
+    func testVersionValautUnParDefaut() {
+        XCTAssertEqual(exempleSnapshot().version, 1)
+    }
 }
