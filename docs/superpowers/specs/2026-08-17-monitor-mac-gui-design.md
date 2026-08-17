@@ -68,6 +68,22 @@ entre deux échantillons consécutifs, jamais en lisant la colonne `%CPU` de `ps
 celle-ci rapporte une moyenne depuis le lancement du processus, ce qui masque
 aussi bien un pic récent qu'une accalmie.
 
+### 3.2 Ce que le moteur natif ne peut pas fournir
+
+**L'impact énergétique par processus.** `ps: power: keyword not found` — cette
+mesure n'existe que dans `top -stats power`, c'est-à-dire dans l'outil dont on
+s'éloigne parce qu'il coûte 23 secondes. Elle est donc perdue, et c'est le prix
+assumé du changement de moteur.
+
+Conséquence directe sur le score : le script le calcule comme
+`CPU% + 10 par Go résident + la moitié de l'impact énergie`, le moteur natif
+comme `CPU% + 10 par Go résident`. **Les deux scores divergeront toujours**, et
+un processus économe en énergie remontera légèrement dans le classement natif.
+Ce n'est pas un défaut à corriger : c'est une différence à connaître quand on
+compare les deux sorties. Le banc d'essai ne compare donc jamais les scores ni
+l'ordre des processus, seulement les mesures qui ont la même définition des deux
+côtés.
+
 ## 4. Contrat JSON
 
 ### 4.1 Schéma
