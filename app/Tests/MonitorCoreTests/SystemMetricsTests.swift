@@ -64,10 +64,64 @@ final class SystemMetricsTests: XCTestCase {
         XCTAssertTrue(m.percent >= 0 && m.percent <= 100)
     }
 
-    func testLectureReelleDeLaCharge() {
+    func testLectureReelleDeLaCharge() throws {
         let ncpu = ProcessInfo.processInfo.activeProcessorCount
-        let l = SystemMetrics().load(ncpu: ncpu)
+        let l = try XCTUnwrap(SystemMetrics().load(ncpu: ncpu))
         XCTAssertGreaterThanOrEqual(l.m1, 0)
         XCTAssertGreaterThanOrEqual(l.percent, 0)
     }
+
+    // MARK: Cas extremes (ronde de correction 1)
+
+    // Deux relevés identiques au maximum representable : meme raisonnement que
+    // testDifferenceNulleNeProduitPasNaN, mais a la borne haute du type pour
+    // s'assurer qu'aucune soustraction n'y deborde avant le guard total > 0.
+    func testDeuxRelevesIdentiquesAUInt64MaxNeProduisentPasNaN() {
+        let t = CPUTicks(user: .max, system: .max, idle: .max, nice: .max)
+        let s = SystemMetrics.cpuSample(from: t, to: t)
+        XCTAssertFalse(s.busy.isNaN)
+        XCTAssertEqual(s.busy, 0)
+    }
+
+    // Un compteur pres du maximum qui "recule" (debordement simule) doit voir
+    // son delta borne a zero, sans faire basculer le total ni le busy hors
+    // bornes — meme quand d'autres compteurs, eux, avancent normalement.
+    func testCompteurQuiADebordeEtReculeEstBorneAZero() {
+        let avant = CPUTicks(user: .max - 100, system: 1000, idle: 1000, nice: 0)
+        let apres = CPUTicks(user: 50, system: 2000, idle: 1500, nice: 0)
+        let s = SystemMetrics.cpuSample(from: avant, to: apres)
+        XCTAssertFalse(s.busy.isNaN)
+        XCTAssertTrue(s.busy >= 0 && s.busy <= 100, "busy hors bornes : \(s.busy)")
+    }
+
+    // Des deltas de l'ordre de UInt64.max (pas un debordement, une vraie
+    // difference enorme) doivent rester coherents une fois convertis en
+    // pourcentages : la somme des trois composantes vaut toujours 100.
+    func testDeltasPresDuMaximumRestentCoherents() {
+        let avant = CPUTicks(user: 0, system: 0, idle: 0, nice: 0)
+        let apres = CPUTicks(user: UInt64.max / 4, system: UInt64.max / 4,
+                             idle: UInt64.max / 2, nice: 0)
+        let s = SystemMetrics.cpuSample(from: avant, to: apres)
+        XCTAssertFalse(s.busy.isNaN)
+        XCTAssertEqual(s.user + s.system + s.idle, 100, accuracy: 0.5)
+    }
+
+    // Un seul compteur qui bouge, tout pres du maximum, sur un fond fige :
+    // busy doit plafonner exactement a 100, jamais le depasser.
+    func testUnSeulCompteurBougeProcheDuMaximumBusyEstBorneA100() {
+        let avant = CPUTicks(user: .max - 1000, system: 500, idle: 500, nice: 0)
+        let apres = CPUTicks(user: .max, system: 500, idle: 500, nice: 0)
+        let s = SystemMetrics.cpuSample(from: avant, to: apres)
+        XCTAssertFalse(s.busy.isNaN)
+        XCTAssertLessThanOrEqual(s.busy, 100)
+        XCTAssertEqual(s.busy, 100, accuracy: 0.01)
+    }
+
+    // Pas de test pour la branche `nil` de load(ncpu:) : elle depend de
+    // l'echec de getloadavg(3), un appel systeme qui n'echoue pas de maniere
+    // provoquable depuis l'API publique de SystemMetrics (pas de point
+    // d'injection sans changer sa signature). Un test qui appellerait
+    // load(ncpu:) normalement n'exercerait que le chemin de succes deja
+    // couvert par testLectureReelleDeLaCharge — je ne l'ajoute pas plutot que
+    // d'ecrire un test qui ne teste rien.
 }

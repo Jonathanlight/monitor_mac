@@ -77,10 +77,14 @@ public struct SystemMetrics: Sendable {
         let mb = { (pages: UInt64) in Int(pages * page / 1_048_576) }
         let total = Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)
 
-        // "Utilise" suit la definition du Moniteur d'activite : ce qui n'est ni
-        // libre ni immediatement recuperable.
-        let used = mb(UInt64(vm.active_count) + UInt64(vm.wire_count)
-                      + UInt64(vm.compressor_page_count))
+        // "Utilise" suit la definition de `top` (celle du script de reference),
+        // pas celle du Moniteur d'activite : elle inclut les pages inactive.
+        // Verifie empiriquement (voir rapport de tache 2, ronde 1) : sans les
+        // pages inactive, l'ecart avec `monitor_mac.sh` atteint plusieurs Go,
+        // ce qui desaligne les seuils de diagnostic (80%/90%) calibres sur le
+        // script.
+        let used = mb(UInt64(vm.active_count) + UInt64(vm.inactive_count)
+                      + UInt64(vm.wire_count) + UInt64(vm.compressor_page_count))
         let percent = total > 0 ? min(100, used * 100 / total) : 0
 
         return MemorySample(usedMB: used,
@@ -92,10 +96,13 @@ public struct SystemMetrics: Sendable {
 
     // MARK: Charge
 
-    public func load(ncpu: Int) -> LoadSample {
+    /// `nil` si `getloadavg` echoue : une charge illisible n'est pas une
+    /// machine au repos, et ne doit pas se confondre avec une (indiscernable
+    /// autrement d'un zero reel).
+    public func load(ncpu: Int) -> LoadSample? {
         var l = [Double](repeating: 0, count: 3)
         guard getloadavg(&l, 3) == 3 else {
-            return LoadSample(m1: 0, m5: 0, m15: 0, percent: 0, trend: .stable)
+            return nil
         }
         let percent = ncpu > 0 ? Int(l[0] / Double(ncpu) * 100) : 0
         return LoadSample(m1: l[0], m5: l[1], m15: l[2],
