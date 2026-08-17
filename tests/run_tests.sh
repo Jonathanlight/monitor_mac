@@ -78,6 +78,42 @@ assert_eq "seconde severite"   "2"        "${DIAG_SEVS[1]}"
 assert_eq "second message"     "Swap actif." "${DIAG_MSGS[1]}"
 assert_eq "texte d affichage"  "Le CPU est bride.\nSwap actif.\n" "$DIAG_LINES"
 
+printf '\nJSON : blocs scalaires\n'
+
+# emit_json lira PROC_FILE et les tableaux de diagnostics une fois la tache 5
+# implementee. Les initialiser des maintenant, a vide : sans cela, ce bloc de
+# test casserait retroactivement en fin de plan, alors qu'il passait au moment
+# ou il a ete ecrit.
+PROC_FILE=$(mktemp -t monitor_mac_test); : > "$PROC_FILE"
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+NCPU=16; MEM_TOTAL_MB=32768; OSVER="26.6"; ARCH="x86_64"
+CPU_BUSY=46.1; CPU_USER=9.82; CPU_SYS=37.8; CPU_IDLE=53.9
+LOAD1=3.2; LOAD5=11.0; LOAD15=23.5; LOAD_PCT=20
+MEM_USED_MB=22528; MEM_WIRED_MB=3379; MEM_COMP_MB=1434; MEM_PCT=68
+SWAP_USED_MB=476; SWAP_TOTAL_MB=2048
+
+JSON_OUT=$(emit_json)
+
+assert_eq "json valide" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "version du schema" "1" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+
+assert_eq "nombre de coeurs" "16" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["host"]["ncpu"])')"
+
+assert_eq "cpu systeme" "37.8" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cpu"]["sys"])')"
+
+assert_eq "charge 15 min" "23.5" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["load"]["m15"])')"
+
+assert_eq "memoire utilisee" "22528" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mem"]["used_mb"])')"
+
 [ -n "${PROC_FILE:-}" ] && rm -f "$PROC_FILE"
 
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
