@@ -177,12 +177,16 @@ application, avec repli sur « inconnue » plutôt qu'échec.
 | `AlertEngine` | règles de seuil, détection de boucle de crash | `Snapshot` |
 | `PrivilegedRunner` | élévation à la demande | — |
 | `CrashLoopDetector` | surveille les rapports de crash et `launchctl` | — |
+| `KillAction` | refus (PID recyclé, protégé, soi-même) puis SIGTERM/SIGKILL | `Scoring` |
 
 Chaque composant est testable seul : `Sampler` accepte n'importe quel
 `MetricsSource`, donc un faux en test ; `AlertEngine` est une fonction pure d'un
 `Snapshot` et d'un état antérieur vers une liste d'alertes.
 
 ## 6. Interface
+
+> Le tri de la liste et l'âge des mesures sont précisés par l'amendement §16.2
+> et §16.3.
 
 Fenêtre unique, quatre zones de haut en bas :
 
@@ -255,6 +259,8 @@ habituels, sans dépendance ni schéma à migrer.
 **Deux cadences distinctes :**
 
 - *Mémoire* — anneau de 180 points à 2 s, soit 6 minutes, pour les sparklines.
+  **Remplacé par 360 points à 1 s** (même fenêtre de 6 minutes) : les jauges
+  battent désormais à 1 s, voir §16.3.
 - *Disque* — une ligne toutes les 10 s. À 2 s on écrirait 8,6 Mo par jour pour un
   détail que personne ne relit ; à 10 s c'est environ 1,7 Mo par jour.
 
@@ -345,10 +351,13 @@ séparément, chacune vérifiable :
    scriptable et son contrat est verrouillé par des tests. Il n'est plus le
    moteur de l'application, mais reste utile en ligne de commande et comme
    référence pour valider le moteur natif.
-2. **Moteur natif** — `MetricsSource`, `NativeSource`, `SystemMetrics`,
-   `ProcessSampler`, `Scoring`. Aucune interface graphique : un exécutable en
-   ligne de commande qui produit le même `Snapshot`, comparable au JSON du
-   script. C'est l'étape qui doit être juste, tout le reste en dépend.
+2. ~~**Moteur natif**~~ — **livré** (fusionné le 17 août 2026, 15 commits,
+   71 tests Swift). `MetricsSource`, `NativeSource`, `SystemMetrics`,
+   `ProcessSampler`, `Scoring` et l'exécutable `monitor-native` produisent un
+   `Snapshot` en ~260 ms au repos. `ConcordanceTests` fait tourner les deux
+   moteurs côte à côte : c'est ce test qui a manqué le plus longtemps, son
+   absence ayant laissé passer un signal thermique circulaire à travers six
+   revues.
 3. **Application minimale** — `Sampler`, jauges, liste de processus, bundle
    `.app`. Pas d'alertes, pas d'historique disque.
 4. **Actions et privilèges** — arrêt de processus, purge mémoire, activation des
@@ -363,9 +372,16 @@ reviendrait à déboguer deux choses inconnues à la fois.
 ## 14. Hors périmètre v1
 
 Icône de barre de menus, graphiques historiques longue durée avec zoom, surveillance
-de plusieurs machines, moteur Swift natif, distribution signée et notariée.
+de plusieurs machines, distribution signée et notariée.
+
+Le moteur Swift natif figurait ici : §12 l'a fait entrer dans le périmètre le
+jour même, sur mesure, et il est livré depuis. Les deux phrases se
+contredisaient — c'est celle-ci qui avait tort.
 
 ## 15. Livrables
+
+> Cette arborescence a été écrite avant que `MonitorCore` n'existe. Le
+> découpage effectif est en trois couches, voir §16.6.
 
 ```
 monitor_mac/
@@ -373,13 +389,158 @@ monitor_mac/
 ├── app/
 │   ├── Package.swift
 │   ├── make_app.sh
-│   ├── Sources/MonitorMac/
-│   │   ├── main.swift
-│   │   ├── Model/    Snapshot, MetricsSource, ScriptSource
-│   │   ├── Engine/   Sampler, HistoryStore, AlertEngine,
-│   │   │             CrashLoopDetector, PrivilegedRunner
-│   │   └── Views/    GaugesView, ProcessListView, DiagnosticView,
-│   │                 ToolbarView, SettingsView
-│   └── Tests/MonitorMacTests/
+│   ├── Sources/MonitorCore/        (livré) mesure et jugement
+│   ├── Sources/MonitorApp/         Sampler, HistoryStore, AlertEngine,
+│   │                               CrashLoopDetector, PrivilegedRunner,
+│   │                               KillAction  — aucune dépendance SwiftUI
+│   ├── Sources/MonitorMac/         point d'entrée et vues seulement
+│   │                               GaugesView, ProcessListView,
+│   │                               DiagnosticView, ToolbarView, SettingsView
+│   ├── Sources/monitor-native/     (livré) banc d'essai en ligne de commande
+│   └── Tests/                      MonitorCoreTests, MonitorAppTests
 └── docs/superpowers/specs/2026-08-17-monitor-mac-gui-design.md
 ```
+
+## 16. Amendement du 17 août 2026 — étapes 3 à 5
+
+Le moteur natif livré, l'application est reprise d'un bloc : étapes 3, 4 et 5
+ensemble, livrées en trois jalons constatables (l'app affiche, l'app agit,
+l'app alerte et retient). Six décisions ont été prises avant d'écrire le plan.
+Elles priment sur les sections qu'elles nomment.
+
+### 16.1 Le `Snapshot` s'encode au schéma §4.1
+
+*Prime sur : l'encodage implicite du contrat.*
+
+`Snapshot` encodait en `camelCase` à plat (`speedLimit`, `processes`) là où §4.1
+définit un schéma `snake_case` imbriqué (`speed_limit`, `host{}`, `procs[]`),
+celui que `monitor_mac.sh --json` émet déjà. Les deux documents n'étaient donc
+pas interchangeables, et §4.1 décrivait un contrat que l'application ne
+respectait pas.
+
+`Snapshot` reçoit des `CodingKeys` et des conteneurs imbriqués pour émettre
+exactement §4.1, **nuls explicites compris** — ce qui tranche du même coup la
+question `nil` contre `null` laissée ouverte : `JSONEncoder` omet les clés
+nulles là où le script écrit `null`, et une ligne d'historique doit être lisible
+par les mêmes outils qu'une sortie de script.
+
+Conséquence utile : `ConcordanceTests` peut comparer les deux documents clé par
+clé, au lieu des seuls champs choisis à la main.
+
+### 16.2 Le `Snapshot` porte tous les processus, la vue trie
+
+*Prime sur : la troncature à `Scoring.rankingSize` dans `NativeSource`.*
+
+§6 veut une liste triable par score, CPU, mémoire ou énergie. Trier par mémoire
+une liste déjà réduite aux dix premiers par score ne donne pas les dix premiers
+par mémoire : les deux exigences étaient incompatibles.
+
+**Le tri par énergie disparaît**, et pas par choix : §3.2 établit que l'impact
+énergétique par processus n'existe que dans `top -stats power`, l'outil dont ce
+projet s'éloigne. La colonne n'a aucune donnée derrière elle. §6 la demandait
+sans que §3.2 en ait été tiré les conséquences. Restent trois clés : score, CPU,
+mémoire.
+
+Le `Snapshot` porte donc les ~780 processus ; la vue trie et n'affiche que les
+dix premiers selon la clé choisie. `Scoring` continue de compter les coupables
+sur le top-10 par score — ce qui préserve la raison de la troncature (ne jamais
+annoncer un coupable qu'aucune liste ne montre), à charge pour la vue de rendre
+ce classement toujours atteignable. `HistoryStore` n'écrit que le top-10 par
+score : l'historique n'a pas à porter 780 lignes toutes les 10 secondes.
+
+### 16.3 Deux cadences, dont une qui se limite elle-même
+
+*Prime sur : §9 (anneau de 180 points à 2 s).*
+
+Les jauges coûtent ~100 ms, la liste de processus 1 à 1,5 s sur machine bridée
+(~250 ms sinon). §12 exigeait de les découpler sans dire comment.
+
+- **Jauges** : 1 s, cadence fixe.
+- **Processus** : replanifiés après chaque échantillon à `max(2 s, 4 × coût
+  mesuré)`, plafonnés à 15 s. Le moniteur ne peut jamais occuper plus d'un quart
+  du temps — il ne devient pas lui-même une part du problème à l'instant où la
+  machine souffre. Le plafond existe pour qu'une machine très lente ne fasse pas
+  dériver la liste vers l'oubli.
+- **Sparklines** : anneau de 360 points à 1 s, soit la même fenêtre de 6 minutes
+  qu'avant.
+- **Santé batterie** : une seule lecture au lancement, inchangé.
+- **Capteurs** : horloge propre à 5 s, active seulement une fois les capteurs
+  activés par l'utilisateur.
+
+### 16.4 La fraîcheur est une donnée : `procsSampledAt`
+
+*Prime sur : le contrat de `MetricsSource`.*
+
+Des cadences découplées font porter au `Snapshot` une liste de processus vieille
+de plusieurs secondes. Sans le dire, ce serait une mesure périmée présentée
+comme fraîche — exactement ce que ce projet refuse partout ailleurs.
+
+Le protocole devient :
+
+```swift
+protocol MetricsSource {
+    func snapshot(refreshingProcesses: Bool) throws -> Snapshot
+}
+```
+
+`NativeSource` conserve le dernier échantillon de processus et le réutilise
+quand on ne le rafraîchit pas. `Snapshot` gagne `procsSampledAt`, et l'en-tête
+de la liste affiche l'âge réel en permanence — pas au-delà d'un seuil, qui
+créerait deux régimes d'affichage dont l'un ment par omission.
+
+`ScriptSource` ignore le drapeau : le script fait tout ou rien, et son
+`procsSampledAt` vaut alors son `timestamp`. Dégradation honnête, pas exception
+cachée.
+
+### 16.5 Sémantique de l'arrêt d'un processus
+
+*Complète : §7.*
+
+Entre l'affichage de la liste et le clic, le noyau peut avoir réattribué le PID.
+`KillAction` refuse donc avant d'agir, dans cet ordre :
+
+1. **PID recyclé** — le nom relu ne correspond plus à celui affiché ; l'action
+   est annulée et la liste rafraîchie.
+2. **Processus protégé** — `Scoring.isProtected`.
+3. **PID de l'application elle-même** — c'est la règle que `Scoring` avait
+   refusé de porter parce qu'elle l'aurait rendu impur ; elle atterrit ici,
+   comme prévu.
+
+Puis confirmation nommée (nom et PID affichés), `SIGTERM`, 3 secondes, `SIGKILL`
+si le processus tient toujours. `KillAction` reçoit sa fonction d'envoi de
+signal, pour qu'aucun test ne tue jamais de vrai processus.
+
+L'arrêt d'un processus de l'utilisateur ne passe pas par `PrivilegedRunner` et
+ne demande aucun mot de passe. La contrainte de sécurité de §7 tient sans
+exception : aucun PID, aucun nom de processus n'entre dans une chaîne passée à
+`osascript`.
+
+### 16.6 Trois couches, pas deux
+
+*Prime sur : §15.*
+
+`MonitorCore` (livré) mesure et juge. `MonitorApp` — bibliothèque **sans
+SwiftUI** — porte `Sampler`, `HistoryStore`, `AlertEngine`,
+`CrashLoopDetector`, `PrivilegedRunner` et `KillAction`. `MonitorMac` est un
+exécutable mince réduit au point d'entrée et aux vues.
+
+La raison est le test : §11 veut éprouver chaque règle d'`AlertEngine`, la
+rotation de `HistoryStore` et `CrashLoopDetector` sur un dossier simulé. Tester
+une cible exécutable en SwiftPM est inconfortable ; tout ce qui a une logique
+vit donc dans une bibliothèque, et ce qui reste dans l'exécutable n'a plus rien
+à tester qu'un humain qui regarde.
+
+`AlertEngine` reste une fonction pure — `(Snapshot, [CrashSignal], AlertState)
+-> ([Alert], AlertState)` — y compris pour les règles à durée : « pendant 60 s »
+ne demande pas d'horloge, seulement un horodatage de début de condition dans
+`AlertState`, qui porte aussi l'anti-répétition et le réarmement de §8.1.
+`CrashLoopDetector` fait les entrées-sorties et **produit des faits** ; le moteur
+les juge. Sans cette séparation, la fonction née de l'incident fondateur serait
+la seule règle non testable.
+
+### 16.7 Risque à lever tôt
+
+Les notifications macOS exigent un vrai bundle avec identifiant et ne
+fonctionnent pas depuis `swift run`. À vérifier par un essai jetable dès
+l'étape 3, quand `make_app.sh` existera : le découvrir à l'étape 5 remettrait en
+cause la livraison des alertes.
