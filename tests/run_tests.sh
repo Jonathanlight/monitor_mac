@@ -463,6 +463,61 @@ BATT_HEALTH_DONE=""
 MEM_PCT=50
 rm -f "$GUILTY_PROC_FILE"
 
+printf '\nUn diagnostic severe eleve le verdict, quel que soit son emetteur\n'
+
+# Le verdict se derivait d'un accumulateur tenu a la main a cote de chaque
+# diag_add. L'appel de "battery_service" (severite 3) avait ete oublie : sur
+# cette machine, le document sortait un verdict CORRECT (niveau 1) en portant
+# un diagnostic de severite 3 disant que la batterie ne fournit plus le
+# courant demande. Le bandeau etait vert clair pendant que le diagnostic
+# criait, et une regle d'alerte armee sur "severity >= 2" ne partait jamais.
+#
+# Ce test prend le scenario exact : un bridage leger (90%, severite 1) et une
+# batterie declaree hors service. Le verdict doit suivre le diagnostic le plus
+# grave, pas le palier de bridage.
+VERDICT_PROC_FILE=$(mktemp -t monitor_mac_test); : > "$VERDICT_PROC_FILE"
+PROC_FILE="$VERDICT_PROC_FILE"
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+NCPU=8; LOAD1=1.0; LOAD5=1.0; LOAD15=1.0; LOAD_PCT=10
+CPU_USER=10; CPU_SYS=5
+SWAP_USED_MB=0; SWAP_TOTAL_MB=2048
+MEM_PCT=50
+BATT_HEALTH_DONE=1
+SPEED_LIMIT=90; THERM_LEVEL="modere"; THROTTLE_CAUSE="alimentation"; POWER_SOURCE="secteur"
+BATT_PCT=89; BATT_CONDITION="Service Recommended"; BATT_CYCLES=1579
+
+analyze
+
+BATT_SEV=""
+i=0
+while [ "$i" -lt "${#DIAG_CODES[@]}" ]; do
+    [ "${DIAG_CODES[$i]}" = "battery_service" ] && BATT_SEV="${DIAG_SEVS[$i]}"
+    i=$(( i + 1 ))
+done
+
+assert_eq "battery_service est bien emis en severite 3" "3" "$BATT_SEV"
+assert_eq "le verdict suit la severite maximale des diagnostics" "3" "$VERDICT_LEVEL"
+assert_eq "le libelle suit le meme niveau" "SURCHARGE" "$VERDICT"
+
+# Le pendant du meme invariant : aucun diagnostic emis, aucune elevation. Un
+# verdict qui monterait sans diagnostic serait l'autre moitie du defaut.
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+SPEED_LIMIT=100; THERM_LEVEL="normal"; THROTTLE_CAUSE="aucun"
+BATT_CONDITION="Normal"
+
+analyze
+
+assert_eq "machine saine : verdict au niveau 0" "0" "$VERDICT_LEVEL"
+assert_eq "machine saine : un seul diagnostic, all_clear" "all_clear" "${DIAG_CODES[0]}"
+
+BATT_CYCLES=1577
+BATT_HEALTH_DONE=""
+MEM_PCT=50
+rm -f "$VERDICT_PROC_FILE"
+
 printf '\n--json sans --no-sudo, stdin ferme : un document, toujours\n'
 
 # ensure_sudo() peut echouer (pas de ticket sudo en cache, pas de terminal

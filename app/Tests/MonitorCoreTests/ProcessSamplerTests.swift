@@ -1,0 +1,151 @@
+import XCTest
+@testable import MonitorCore
+
+final class ProcessSamplerTests: XCTestCase {
+
+    // Le format de ps est fixe, mais les noms de processus contiennent des
+    // espaces, ce qui interdit un decoupage naif sur le blanc.
+    func testAnalyseDeLaSortie() {
+        let sortie = """
+          PID     TIME      RSS COMM
+          235  1:23.45   776192 /System/Library/.../WindowServer
+          558    12:03   225280 /Applications/Warp.app/Contents/MacOS/stable
+          712     0:04    12345 /Applications/Un Nom Avec Espaces.app/Contents/MacOS/bin
+        """
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertEqual(procs.count, 3)
+
+        XCTAssertEqual(procs[0].pid, 235)
+        XCTAssertEqual(procs[0].cpuSeconds, 83.45, accuracy: 0.01)
+        XCTAssertEqual(procs[0].rssMB, 758)
+        XCTAssertEqual(procs[0].name, "WindowServer")
+
+        XCTAssertEqual(procs[1].cpuSeconds, 723.0, accuracy: 0.01)
+        XCTAssertEqual(procs[1].name, "stable")
+
+        // Le nom garde ses espaces, seul le chemin est retire.
+        XCTAssertEqual(procs[2].name, "bin")
+    }
+
+    func testLigneMalformeeEstIgnoree() {
+        let sortie = """
+          PID     TIME      RSS COMM
+        garbage
+          235  1:23.45   776192 /usr/bin/truc
+
+          999
+        """
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertEqual(procs.count, 1)
+        XCTAssertEqual(procs[0].pid, 235)
+    }
+
+    // Format long de ps pour les processus de plus d'une heure.
+    func testDureeAvecHeures() {
+        let sortie = """
+          PID     TIME      RSS COMM
+            1  2:03:04    10240 /sbin/launchd
+        """
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertEqual(procs[0].cpuSeconds, 7384.0, accuracy: 0.01)
+    }
+
+    // Integration : la liste reelle doit contenir les processus systeme, sinon
+    // le choix de ps contre les API natives n'a plus de raison d'etre.
+    func testListeReelleContientLesProcessusSysteme() throws {
+        let procs = try ProcessSampler().raw()
+        XCTAssertGreaterThan(procs.count, 50)
+        XCTAssertTrue(procs.contains { $0.pid == 1 }, "launchd absent")
+        XCTAssertTrue(procs.allSatisfy { $0.pid > 0 })
+        XCTAssertTrue(procs.allSatisfy { !$0.name.isEmpty })
+    }
+
+    // Deux echantillons successifs donnent un pourcentage plausible.
+    func testCalculDuPourcentage() throws {
+        let s = ProcessSampler()
+        _ = try s.sample()
+        Thread.sleep(forTimeInterval: 0.5)
+        let rates = try s.sample()
+        XCTAssertFalse(rates.isEmpty)
+        XCTAssertTrue(rates.allSatisfy { $0.cpuPercent >= 0 },
+                      "pourcentage negatif")
+        XCTAssertTrue(rates.allSatisfy { !$0.cpuPercent.isNaN })
+    }
+
+    // Le premier echantillon n'a pas de precedent : il ne doit rien inventer.
+    func testPremierEchantillonNeProduitPasDeFauxPourcentages() throws {
+        let s = ProcessSampler()
+        let rates = try s.sample()
+        XCTAssertTrue(rates.allSatisfy { $0.cpuPercent == 0 },
+                      "un premier echantillon ne peut pas connaitre de taux")
+    }
+
+    // Un PID recycle par un processus different porte un nom different : rien
+    // ne permet de comparer les temps cumules, le taux doit rester a zero
+    // plutot que d'inventer un pic comme si l'ancien processus continuait.
+    func testPidRecycleAvecNomDifferentDonneZero() {
+        let ancien = RawProcess(pid: 999, name: "ancien-processus",
+                                cpuSeconds: 0.5, rssMB: 10)
+        let nouveau = RawProcess(pid: 999, name: "nouveau-processus",
+                                 cpuSeconds: 4.5, rssMB: 10)
+        let percent = ProcessSampler.computePercent(previous: ancien,
+                                                     current: nouveau,
+                                                     elapsed: 1.0)
+        XCTAssertEqual(percent, 0)
+    }
+
+    // Un PID recycle par un homonyme (meme nom, courant pour des processus
+    // auxiliaires relances en boucle) mais dont le temps cumule a diminue est
+    // forcement un autre processus : le temps CPU ne decroit jamais pour un
+    // meme processus.
+    func testPidRecycleAvecTempsCumuleEnBaisseDonneZero() {
+        let ancien = RawProcess(pid: 999, name: "meme-nom",
+                                cpuSeconds: 10.0, rssMB: 10)
+        let nouveau = RawProcess(pid: 999, name: "meme-nom",
+                                 cpuSeconds: 2.0, rssMB: 10)
+        let percent = ProcessSampler.computePercent(previous: ancien,
+                                                     current: nouveau,
+                                                     elapsed: 1.0)
+        XCTAssertEqual(percent, 0)
+    }
+
+    // Meme PID, meme nom, temps cumule qui progresse normalement : le taux se
+    // calcule toujours, les deux garde-fous ne doivent pas bloquer le cas sain.
+    func testMemeProcessusDonneUnTauxCoherent() {
+        let avant = RawProcess(pid: 42, name: "worker",
+                               cpuSeconds: 1.0, rssMB: 10)
+        let apres = RawProcess(pid: 42, name: "worker",
+                               cpuSeconds: 2.0, rssMB: 10)
+        let percent = ProcessSampler.computePercent(previous: avant,
+                                                     current: apres,
+                                                     elapsed: 1.0)
+        XCTAssertEqual(percent, 100.0, accuracy: 0.01)
+    }
+
+    // parse(_:) est une API publique : sans entete, dropFirst() ne doit pas
+    // avaler la seule ligne de donnees disponible.
+    func testParseSansEnteteNePerdPasLaLigne() {
+        let sortie = "  235  1:23.45   776192 /usr/bin/truc"
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertEqual(procs.count, 1)
+        XCTAssertEqual(procs[0].pid, 235)
+    }
+
+    // ps n'emet jamais de duree sans ':' ; parseTime doit rejeter ce format,
+    // sinon une colonne decalee sur une ligne malformee pourrait passer pour
+    // un temps valide.
+    func testParseTimeRejetteUneValeurSansDeuxPoints() {
+        XCTAssertNil(ProcessSampler.parseTime("42"))
+    }
+
+    // Combine au filtre a quatre champs, une ligne dont le temps ne contient
+    // aucun ':' est desormais ignoree plutot qu'interpretee comme des secondes.
+    func testLigneAvecTempsSansDeuxPointsEstIgnoree() {
+        let sortie = """
+          PID     TIME      RSS COMM
+          235       42   776192 /usr/bin/truc
+        """
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertTrue(procs.isEmpty)
+    }
+}
