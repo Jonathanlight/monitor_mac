@@ -21,7 +21,7 @@ VERSION="1.0.0"
 INTERVAL=2          # secondes entre deux rafraichissements
 TOP_N=10            # nombre de processus affiches
 USE_COLOR=1
-MODE="tui"          # tui | report | selftest
+MODE="tui"          # tui | report | selftest | json
 SORT_KEY="score"    # score | cpu | mem | power
 
 # Un echantillon powermetrics est pris toutes les THERMAL_EVERY frames.
@@ -127,6 +127,56 @@ fmt_mb() {
     }'
 }
 
+# Echappe une chaine pour l'insertion dans un document JSON.
+#
+# Les noms de processus viennent de "top" et de "ps" : ce sont des chaines non
+# maitrisees, qui peuvent contenir un guillemet, un antislash, un saut de
+# ligne ou un octet de controle brut (sequence ANSI, argv forge). Un seul
+# caractere non echappe rend tout le document illisible, voire invalide au
+# sens JSON, pour le consommateur.
+#
+# L'ordre des substitutions n'est pas negociable : l'antislash d'abord, sinon
+# les antislashs introduits par l'echappement des guillemets seraient echappes
+# a leur tour. awk et non sed : le sed de macOS n'interprete pas les sequences
+# d'echappement dans un remplacement.
+#
+# RS="\0" force awk a lire toute l'entree comme un seul enregistrement : la
+# separation par defaut sur "\n" ferait disparaitre silencieusement les sauts
+# de ligne reels au lieu de les echapper. Un octet nul ne peut de toute facon
+# pas transiter dans une variable bash, donc seuls les octets 0x01-0x1F sont
+# a couvrir. La table ctrl[] est construite une fois en BEGIN plutot que
+# d'enumerer les cas dans la boucle. Les formes courtes normalisees par JSON
+# (\b \f \n \r \t) sont ecrites apres la boucle 1-31 pour l'emporter sur la
+# forme generique \uXXXX.
+#
+# "${1:-}" protege l'appel sans argument sous set -u.
+json_escape() {
+    printf '%s' "${1:-}" | awk '
+        BEGIN {
+            RS = "\0"
+            for (i = 1; i <= 31; i++) {
+                ctrl[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            }
+            ctrl[sprintf("%c", 8)]  = "\\b"
+            ctrl[sprintf("%c", 9)]  = "\\t"
+            ctrl[sprintf("%c", 10)] = "\\n"
+            ctrl[sprintf("%c", 12)] = "\\f"
+            ctrl[sprintf("%c", 13)] = "\\r"
+        }
+        {
+            gsub(/\\/, "\\\\")
+            gsub(/"/,  "\\\"")
+            out = ""
+            for (i = 1; i <= length($0); i++) {
+                c = substr($0, i, 1)
+                if (c in ctrl) out = out ctrl[c]
+                else           out = out c
+            }
+            printf "%s", out
+        }
+    '
+}
+
 # Barre de progression : bar <pourcentage> <largeur>
 bar() {
     local pct="${1%%.*}" width="$2" ch="${3:-|}"
@@ -227,7 +277,7 @@ LOAD1=0; LOAD5=0; LOAD15=0; LOAD_PCT=0
 MEM_USED_MB=0; MEM_FREE_MB=0; MEM_WIRED_MB=0; MEM_COMP_MB=0; MEM_PCT=0
 SWAP_USED_MB=0; SWAP_TOTAL_MB=0
 SPEED_LIMIT=100; THERM_LEVEL="normal"; THROTTLE_CAUSE="aucun"
-POWER_SOURCE="inconnue"; BATT_PCT=""; BATT_CONDITION=""; BATT_CYCLES=0
+POWER_SOURCE="inconnue"; BATT_PCT=""; BATT_CONDITION=""; BATT_CYCLES=""
 BATT_HEALTH_DONE=""
 TEMP_C=""; FAN_RPM=""; POWER_W=""
 PROC_FILE=""
@@ -251,6 +301,19 @@ collect_static() {
 # ---------------------------------------------------------------------------
 
 collect_top() {
+    # Sans PROC_FILE, les redirections vers "$PROC_FILE.names" et
+    # "$PROC_FILE.raw" plus bas s'ecriraient dans ".names" et ".raw", au sein
+    # du repertoire courant - la racine du depot quand le script est source en
+    # mode bibliotheque et que collect_top est appelee avant l'affectation de
+    # PROC_FILE. Refuser de travailler est la seule reponse juste : ecrire
+    # ailleurs que dans le fichier temporaire prevu produirait des fichiers
+    # que personne ne nettoie et un PROC_FILE vide que les lecteurs
+    # interpreteraient comme "aucun processus".
+    if [ -z "${PROC_FILE:-}" ]; then
+        printf 'collect_top : PROC_FILE non defini, collecte annulee.\n' >&2
+        return 1
+    fi
+
     local raw
     raw=$(top -l 2 -o cpu -n "$((TOP_N + 15))" -s 1 \
               -stats pid,command,cpu,mem,power 2>/dev/null)
@@ -503,43 +566,86 @@ collect_all() {
 # Diagnostic : traduit les mesures en verdict lisible
 # ---------------------------------------------------------------------------
 
-VERDICT=""; VERDICT_COLOR=""; DIAG_LINES=""
+VERDICT=""; VERDICT_COLOR=""; VERDICT_LEVEL=0; DIAG_LINES=""
+
+# Diagnostics : une seule source pour deux consommateurs. DIAG_LINES sert a
+# l'affichage terminal, les trois tableaux paralleles servent au mode JSON.
+# Les remplir separement les laisserait diverger a la premiere modification.
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+# Enregistre un diagnostic. Le code est un identifiant stable, insensible a la
+# reformulation du message : c'est lui que l'application teste pour declencher
+# une alerte. La severite suit l'echelle du verdict, de 0 (correct) a 3
+# (surcharge).
+diag_add() {
+    local code="$1" sev="$2" msg="$3"
+    DIAG_CODES[${#DIAG_CODES[@]}]="$code"
+    DIAG_SEVS[${#DIAG_SEVS[@]}]="$sev"
+    DIAG_MSGS[${#DIAG_MSGS[@]}]="$msg"
+    DIAG_LINES="${DIAG_LINES}${msg}\n"
+}
 
 analyze() {
     DIAG_LINES=""
+    DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+    VERDICT_LEVEL=0
     local severity=0
 
     if [ "$SPEED_LIMIT" -lt 100 ]; then
         local lost=$(( 100 - SPEED_LIMIT ))
-        DIAG_LINES="${DIAG_LINES}Le CPU est bride a ${SPEED_LIMIT}% de sa vitesse (${lost}% de performance perdue).\n"
+        # La severite d'un diagnostic suit exactement l'echelle du verdict
+        # (0 sain, 1 correct, 2 tendu, 3 surcharge) et exactement les memes
+        # paliers que le calcul de "severity" plus bas. Deux paliers ici et
+        # trois la-bas laissaient un bridage a 90% annoncer "CORRECT" dans le
+        # bandeau pendant que ses diagnostics portaient la severite 2 : une
+        # regle d'alerte qui declenche sur "severity >= 2" se serait armee
+        # sous un verdict vert.
+        local tsev
+        if   [ "$SPEED_LIMIT" -le 40 ]; then tsev=3
+        elif [ "$SPEED_LIMIT" -le 70 ]; then tsev=2
+        else                                 tsev=1
+        fi
+        diag_add "throttle" "$tsev" "Le CPU est bride a ${SPEED_LIMIT}% de sa vitesse (${lost}% de performance perdue)."
 
         collect_battery_health
         case "$THROTTLE_CAUSE" in
             chaleur)
-                DIAG_LINES="${DIAG_LINES}  Cause : la chaleur (macOS a enregistre une alerte thermique). Verifiez que les grilles ne sont pas obstruees.\n"
+                diag_add "throttle_cause_heat" "$tsev" "  Cause : la chaleur (macOS a enregistre une alerte thermique). Verifiez que les grilles ne sont pas obstruees."
                 ;;
             alimentation)
                 # Le cas trompeur : machine tiede, ventilateurs a fond, et un
                 # bridage severe qui n'a rien de thermique.
-                DIAG_LINES="${DIAG_LINES}  Cause : l'alimentation, pas la chaleur - macOS n'a enregistre aucune alerte thermique."
+                local pmsg="  Cause : l'alimentation, pas la chaleur - macOS n'a enregistre aucune alerte thermique."
                 if [ "$POWER_SOURCE" = "batterie" ]; then
-                    [ -n "$BATT_PCT" ] && DIAG_LINES="${DIAG_LINES} La machine tourne sur batterie a ${BATT_PCT}%."
-                    DIAG_LINES="${DIAG_LINES} Branchez le chargeur.\n"
+                    [ -n "$BATT_PCT" ] && pmsg="${pmsg} La machine tourne sur batterie a ${BATT_PCT}%."
+                    pmsg="${pmsg} Branchez le chargeur."
                 else
-                    [ -n "$BATT_PCT" ] && DIAG_LINES="${DIAG_LINES} Chargeur branche, batterie a ${BATT_PCT}%."
+                    [ -n "$BATT_PCT" ] && pmsg="${pmsg} Chargeur branche, batterie a ${BATT_PCT}%."
                     # Ne rien promettre ici : sur une batterie usee, recharger
                     # ne leve pas forcement le bridage, et annoncer un retour a
                     # la normale qui ne vient pas ferait douter du reste.
-                    DIAG_LINES="${DIAG_LINES} Le bridage peut persister le temps que la batterie remonte, ou tant qu'elle n'est pas remplacee.\n"
+                    pmsg="${pmsg} Le bridage peut persister le temps que la batterie remonte, ou tant qu'elle n'est pas remplacee."
                 fi
+                diag_add "throttle_cause_power" "$tsev" "$pmsg"
                 if [ "$BATT_CONDITION" = "Service Recommended" ] || \
                    [ "$BATT_CONDITION" = "Replace Soon" ] || \
                    [ "$BATT_CONDITION" = "Replace Now" ]; then
-                    DIAG_LINES="${DIAG_LINES}  Batterie declaree \"${BATT_CONDITION}\" par macOS apres ${BATT_CYCLES} cycles : elle ne fournit plus le courant demande, le bridage persistera sur batterie.\n"
+                    # BATT_CYCLES peut rester vide (lecture system_profiler
+                    # impossible) alors que BATT_CONDITION, lui, est connu.
+                    # Composer la phrase sans jamais interpoler un champ vide :
+                    # "apres  cycles" (double espace, nombre absent) serait une
+                    # phrase cassee, pas seulement une donnee manquante.
+                    local cycles_clause
+                    if [ -n "$BATT_CYCLES" ]; then
+                        cycles_clause=" apres ${BATT_CYCLES} cycles"
+                    else
+                        cycles_clause=" (nombre de cycles indisponible)"
+                    fi
+                    diag_add "battery_service" 3 "  Batterie declaree \"${BATT_CONDITION}\" par macOS${cycles_clause} : elle ne fournit plus le courant demande, le bridage persistera sur batterie."
                 fi
                 ;;
             inconnue)
-                DIAG_LINES="${DIAG_LINES}  Cause indeterminee : aucune alerte thermique enregistree alors que la machine est sur secteur.\n"
+                diag_add "throttle_cause_unknown" "$tsev" "  Cause indeterminee : aucune alerte thermique enregistree alors que la machine est sur secteur."
                 ;;
         esac
 
@@ -552,25 +658,31 @@ analyze() {
     fi
 
     if [ "$SWAP_USED_MB" -gt 1024 ]; then
-        DIAG_LINES="${DIAG_LINES}$(fmt_mb $SWAP_USED_MB) de swap actif : la RAM est saturee, le disque compense et tout ralentit.\n"
+        diag_add "swap_critical" 3 "$(fmt_mb $SWAP_USED_MB) de swap actif : la RAM est saturee, le disque compense et tout ralentit."
         [ $severity -lt 3 ] && severity=3
     elif [ "$SWAP_USED_MB" -gt 128 ]; then
-        DIAG_LINES="${DIAG_LINES}$(fmt_mb $SWAP_USED_MB) de swap utilise : la memoire commence a manquer.\n"
+        diag_add "swap_pressure" 2 "$(fmt_mb $SWAP_USED_MB) de swap utilise : la memoire commence a manquer."
         [ $severity -lt 2 ] && severity=2
     fi
 
     if [ "$MEM_PCT" -ge 90 ]; then
-        DIAG_LINES="${DIAG_LINES}Memoire a ${MEM_PCT}% : plus de marge disponible.\n"
+        diag_add "mem_critical" 3 "Memoire a ${MEM_PCT}% : plus de marge disponible."
         [ $severity -lt 3 ] && severity=3
     elif [ "$MEM_PCT" -ge 80 ]; then
+        # Sans ce diag_add, ce palier montait "severity" a 1 sans rien
+        # inscrire : le document sortait un verdict CORRECT avec
+        # "diagnostics": [], c'est-a-dire un etat non vert que rien
+        # n'expliquait. Toute elevation de severite doit laisser une trace
+        # nommee, sinon l'application ne peut ni l'afficher ni la tester.
+        diag_add "mem_pressure" 1 "Memoire a ${MEM_PCT}% : la marge se reduit."
         [ $severity -lt 1 ] && severity=1
     fi
 
     if [ "$LOAD_PCT" -ge 200 ]; then
-        DIAG_LINES="${DIAG_LINES}Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la file d'attente est saturee.\n"
+        diag_add "load_saturated" 3 "Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la file d'attente est saturee."
         [ $severity -lt 3 ] && severity=3
     elif [ "$LOAD_PCT" -ge 100 ]; then
-        DIAG_LINES="${DIAG_LINES}Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la machine est au maximum.\n"
+        diag_add "load_max" 2 "Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la machine est au maximum."
         [ $severity -lt 2 ] && severity=2
     fi
 
@@ -584,20 +696,30 @@ analyze() {
     sys_dominates=$(awk -v u="$CPU_USER" -v s="$CPU_SYS" \
         'BEGIN { print (s > 40 && s > u * 2) ? 1 : 0 }')
     if [ "$sys_dominates" = "1" ]; then
-        DIAG_LINES="${DIAG_LINES}Temps noyau ${CPU_SYS}% contre ${CPU_USER}% utilisateur : la machine se debat au lieu de travailler. Cherchez une boucle de redemarrage plutot qu'un gros processus :\n"
-        DIAG_LINES="${DIAG_LINES}  ls -t ~/Library/Logs/DiagnosticReports | head\n"
+        diag_add "sys_dominant" 2 "Temps noyau ${CPU_SYS}% contre ${CPU_USER}% utilisateur : la machine se debat au lieu de travailler. Cherchez une boucle de redemarrage plutot qu'un gros processus :\n  ls -t ~/Library/Logs/DiagnosticReports | head"
         [ $severity -lt 2 ] && severity=2
     fi
 
     local nguilty; nguilty=$(count_guilty)
     if [ "$nguilty" -gt 0 ]; then
-        DIAG_LINES="${DIAG_LINES}${nguilty} processus depasse(nt) les seuils de surcharge (marques ! ci-dessous).\n"
+        diag_add "guilty_procs" 2 "${nguilty} processus depasse(nt) les seuils de surcharge (marques ! ci-dessous)."
         [ $severity -lt 2 ] && severity=2
     fi
 
+    # VERDICT_LEVEL suit la meme source que le libelle affiche : severity.
+    # Deriver le niveau JSON en relisant VERDICT (destine a l'affichage)
+    # romprait des que ce libelle serait retouche pour l'interface.
+    VERDICT_LEVEL=$severity
+
     case $severity in
+        # "Rien a signaler" passe par diag_add comme n'importe quel autre
+        # diagnostic : ecrire directement dans DIAG_LINES le rendait visible
+        # au terminal et invisible au document JSON, qui emettait alors un
+        # tableau vide. DIAG_LINES est vide a ce point (severity 0 signifie
+        # qu'aucun diag_add n'a eu lieu), donc le texte affiche est
+        # rigoureusement le meme qu'avant : une ligne suivie d'un "\n".
         0) VERDICT="SAIN";     VERDICT_COLOR="$C_BGRN"
-           DIAG_LINES="Rien a signaler : ressources et thermique dans le vert.\n" ;;
+           diag_add "all_clear" 0 "Rien a signaler : ressources et thermique dans le vert." ;;
         1) VERDICT="CORRECT";  VERDICT_COLOR="$C_GRN" ;;
         2) VERDICT="TENDU";    VERDICT_COLOR="$C_YLW" ;;
         3) VERDICT="SURCHARGE"; VERDICT_COLOR="$C_BRED" ;;
@@ -610,9 +732,21 @@ is_guilty() {  # is_guilty <score> <cpu> <memMB>
         'BEGIN { exit !(s >= ts || c >= tc || m >= tm) }'
 }
 
+# PROC_FILE a trois lecteurs - count_guilty, render_procs et emit_json - et
+# tous trois doivent lire les memes lignes. La garde "|| [ -n ... ]" couvre la
+# derniere ligne quand elle n'est pas terminee par un saut de ligne : sans
+# elle, "read" y echoue silencieusement et le corps de la boucle ne s'execute
+# jamais pour cette ligne. Ne la poser que dans emit_json faisait diverger les
+# lecteurs : un unique processus coupable en derniere ligne etait annonce
+# "guilty": true dans "procs", mais count_guilty le comptait pour zero, donc
+# ni le diagnostic "guilty_procs" ni le niveau de verdict ne le voyaient.
+# La condition ne se declenche que si "read" a effectivement rempli au moins
+# une variable ; sur un fichier vide ou en fin de flux reelle, tous les champs
+# restent vides et la boucle s'arrete normalement.
 count_guilty() {
     local n=0 score pid cpu mem pow name
-    while IFS=$(printf '\t') read -r score pid cpu mem pow name; do
+    while IFS=$(printf '\t') read -r score pid cpu mem pow name \
+        || [ -n "$score$pid$cpu$mem$pow$name" ]; do
         [ -z "$pid" ] && continue
         if is_guilty "$score" "$cpu" "$mem"; then n=$(( n + 1 )); fi
     done < "$PROC_FILE"
@@ -703,7 +837,10 @@ render_procs() {
         "CPU%" "MEM" "ENERGIE" "SCORE" "$C_RESET"
 
     local i=1 score pid cpu mem pow name flag col shortname
-    while IFS=$(printf '\t') read -r score pid cpu mem pow name; do
+    # Meme garde de derniere ligne que count_guilty et emit_json : voir le
+    # commentaire de count_guilty.
+    while IFS=$(printf '\t') read -r score pid cpu mem pow name \
+        || [ -n "$score$pid$cpu$mem$pow$name" ]; do
         [ -z "$pid" ] && continue
 
         # Les deux marqueurs se cumulent : un processus protege peut tres bien
@@ -740,6 +877,211 @@ render_verdict() {
     printf '%b' "$DIAG_LINES" | sed 's/^/   /'
 }
 
+# Emet un nombre, ou null si la valeur est vide OU n'a pas la forme d'un
+# nombre. Un capteur indisponible n'est pas un capteur qui mesure zero : la
+# difference doit survivre au transport.
+#
+# La validation de forme n'est pas cosmetique : "$PROC_FILE" est lu par
+# "IFS=<tab> read -r score pid cpu mem pow name", et IFS ne contenant qu'un
+# seul caractere de separation, bash fusionne les tabulations consecutives
+# comme des blancs. Un champ vide avant le dernier (ex : score absent) decale
+# donc toutes les colonnes suivantes d'une position, et un nom de processus
+# peut se retrouver lu comme la valeur de "power". Emis brut, ce texte
+# produirait un JSON non quotable ni decodable ("power": procD au lieu d'une
+# chaine ou d'un nombre). Verifier ici, a la sortie de chaque champ numerique
+# du document (host, cpu, load, mem, swap, battery, sensors, procs), referme
+# le probleme a sa racine plutot que de corriger chaque lecteur en amont.
+#
+# awk plutot qu'un motif "case" : le format attendu (signe optionnel, entiers
+# et decimaux) se lit d'un coup dans une expression reguliere, alors que les
+# motifs glob de "case" ne peuvent pas exprimer "au moins un chiffre" sans
+# s'enumerer chiffre par chiffre.
+json_num_or_null() {
+    awk -v v="${1:-}" 'BEGIN {
+        if (v ~ /^[+-]?[0-9]+(\.[0-9]+)?$/) { printf "%s", v; exit }
+        printf "null"
+    }'
+}
+
+# Variante entiere, pour les champs qu'un decodeur type lit comme un entier.
+# "pid" en est le seul cas : il vient de PROC_FILE, sujet au decalage de
+# colonnes decrit ci-dessus, et le laisser brut a deux issues distinctes.
+# Du texte non quote ("pid": procD) casse le document entier ; plus
+# sournoisement, "pid": 1.0 est du JSON parfaitement valide qu'un "Int" Swift
+# refuse - et JSONDecoder abandonne alors tout le document, pas seulement ce
+# champ. On tronque donc vers l'entier plutot que d'emettre une forme
+# decimale, et on retombe sur null quand la valeur n'a pas la forme d'un
+# nombre du tout.
+json_int_or_null() {
+    awk -v v="${1:-}" 'BEGIN {
+        if (v ~ /^[+-]?[0-9]+$/)             { printf "%d", v; exit }
+        if (v ~ /^[+-]?[0-9]+\.[0-9]+$/)     { printf "%d", int(v); exit }
+        printf "null"
+    }'
+}
+
+# Emet une chaine JSON quotee, ou null si la valeur est absente. Une lecture
+# ratee vaut null, comme pour les nombres : "" est une chaine mesuree vide,
+# null est une absence de mesure, et la difference doit survivre au
+# transport. Reserve aux champs qui peuvent legitimement manquer
+# (throttle.battery.condition) : les champs a valeurs fermees de la
+# conception restent des chaines toujours presentes, sinon leur "enum" Swift
+# devrait devenir optionnel sans qu'aucune lecture ne le justifie.
+json_str_or_null() {
+    if [ -z "${1:-}" ]; then
+        printf 'null'
+    else
+        printf '"%s"' "$(json_escape "$1")"
+    fi
+}
+
+# Disponibilite des capteurs : un seul fait, deux lecteurs (le self-test et
+# emit_json). powermetrics parse trois mesures independantes dont les formats
+# varient selon le materiel ; une machine qui expose le regime ventilateur
+# sans la temperature tient de vraies mesures. Deriver la disponibilite de la
+# seule temperature faisait annoncer "available": false a cote d'un fan_rpm
+# renseigne, et l'application aurait invite a "activer les capteurs" qu'elle
+# lisait deja.
+sensors_available() {
+    [ -n "${TEMP_C:-}" ] || [ -n "${FAN_RPM:-}" ] || [ -n "${POWER_W:-}" ]
+}
+
+# Emet l'etat complet en JSON sur stdout.
+#
+# Aucune couleur, aucune sequence ANSI : ce flux est destine a un programme,
+# pas a un terminal. Les nombres sont emis sans guillemets, les chaines avec ;
+# les valeurs absentes deviennent null plutot que zero, pour qu'un capteur
+# indisponible ne se confonde pas avec un capteur qui mesure zero.
+emit_json() {
+    printf '{\n'
+    printf '  "version": 1,\n'
+    # "date +%z" rend "+0200" ; RFC 3339 - et la conception - veulent
+    # "+02:00". Les decodeurs Swift tolerent les deux, un parseur strict
+    # refuse le premier. On reinsere le deux-points avec awk : le sed de
+    # macOS conviendrait ici (pas de sequence d'echappement en jeu) mais awk
+    # garde le script sur un seul outil de texte pour ce genre de retouche.
+    printf '  "timestamp": "%s",\n' \
+        "$(date +%Y-%m-%dT%H:%M:%S%z \
+           | awk '{ n = length($0); printf "%s:%s", substr($0, 1, n - 2), substr($0, n - 1) }')"
+
+    printf '  "host": { "ncpu": %s, "mem_total_mb": %s, "os": "%s", "arch": "%s" },\n' \
+        "$(json_num_or_null "$NCPU")" "$(json_num_or_null "$MEM_TOTAL_MB")" \
+        "$(json_escape "$OSVER")" "$(json_escape "$ARCH")"
+
+    printf '  "cpu": { "busy": %s, "usr": %s, "sys": %s, "idle": %s },\n' \
+        "$(json_num_or_null "$CPU_BUSY")" "$(json_num_or_null "$CPU_USER")" \
+        "$(json_num_or_null "$CPU_SYS")" "$(json_num_or_null "$CPU_IDLE")"
+
+    printf '  "load": { "m1": %s, "m5": %s, "m15": %s, "pct": %s, "trend": "%s" },\n' \
+        "$(json_num_or_null "$LOAD1")" "$(json_num_or_null "$LOAD5")" \
+        "$(json_num_or_null "$LOAD15")" "$(json_num_or_null "$LOAD_PCT")" \
+        "$(json_escape "$(load_trend)")"
+
+    printf '  "mem": { "used_mb": %s, "total_mb": %s, "wired_mb": %s, "compressed_mb": %s, "pct": %s },\n' \
+        "$(json_num_or_null "$MEM_USED_MB")" "$(json_num_or_null "$MEM_TOTAL_MB")" \
+        "$(json_num_or_null "$MEM_WIRED_MB")" "$(json_num_or_null "$MEM_COMP_MB")" \
+        "$(json_num_or_null "$MEM_PCT")"
+
+    local swap_pct=0
+    [ "$SWAP_TOTAL_MB" -gt 0 ] && swap_pct=$(( SWAP_USED_MB * 100 / SWAP_TOTAL_MB ))
+    printf '  "swap": { "used_mb": %s, "total_mb": %s, "pct": %s },\n' \
+        "$(json_num_or_null "$SWAP_USED_MB")" "$(json_num_or_null "$SWAP_TOTAL_MB")" \
+        "$(json_num_or_null "$swap_pct")"
+
+    printf '  "throttle": {\n'
+    printf '    "speed_limit": %s,\n'   "$(json_num_or_null "$SPEED_LIMIT")"
+    printf '    "level": "%s",\n'       "$(json_escape "$THERM_LEVEL")"
+    printf '    "cause": "%s",\n'       "$(json_escape "$THROTTLE_CAUSE")"
+    printf '    "power_source": "%s",\n' "$(json_escape "$POWER_SOURCE")"
+    # "condition" passe par json_str_or_null : une lecture system_profiler
+    # ratee laissait "" la ou "cycles" - meme lecture, meme echec - valait
+    # deja null. Deux representations de la meme absence obligeaient
+    # l'application a tester les deux formes.
+    printf '    "battery": { "pct": %s, "condition": %s, "cycles": %s }\n' \
+        "$(json_num_or_null "$BATT_PCT")" \
+        "$(json_str_or_null "$BATT_CONDITION")" \
+        "$(json_num_or_null "$BATT_CYCLES")"
+    printf '  },\n'
+
+    local sensors_ok="false"
+    sensors_available && sensors_ok="true"
+    printf '  "sensors": { "temp_c": %s, "fan_rpm": %s, "power_w": %s, "available": %s },\n' \
+        "$(json_num_or_null "$TEMP_C")" \
+        "$(json_num_or_null "$FAN_RPM")" \
+        "$(json_num_or_null "$POWER_W")" \
+        "$sensors_ok"
+
+    printf '  "verdict": { "level": %s, "label": "%s" },\n' \
+        "$(json_num_or_null "$VERDICT_LEVEL")" "$(json_escape "$VERDICT")"
+
+    printf '  "procs": [\n'
+    local first=1 score pid cpu mem pow name guilty protected
+    # Garde de derniere ligne : voir le commentaire de count_guilty, qui la
+    # porte desormais aussi, comme render_procs.
+    while IFS=$(printf '\t') read -r score pid cpu mem pow name \
+        || [ -n "$score$pid$cpu$mem$pow$name" ]; do
+        [ -z "$pid" ] && continue
+        [ "$first" -eq 0 ] && printf ',\n'
+        first=0
+        if is_guilty "$score" "$cpu" "$mem"; then guilty="true"; else guilty="false"; fi
+        if is_protected "$name" "$pid"; then protected="true"; else protected="false"; fi
+        printf '    { "pid": %s, "name": "%s", "cpu": %s, "mem_mb": %s, "power": %s, "score": %s, "guilty": %s, "protected": %s }' \
+            "$(json_int_or_null "$pid")" "$(json_escape "$name")" \
+            "$(json_num_or_null "$cpu")" "$(json_num_or_null "$mem")" \
+            "$(json_num_or_null "$pow")" "$(json_num_or_null "$score")" \
+            "$guilty" "$protected"
+    done < "$PROC_FILE"
+    [ "$first" -eq 0 ] && printf '\n'
+    printf '  ],\n'
+
+    printf '  "diagnostics": [\n'
+    local i=0 n=${#DIAG_CODES[@]} msg
+    while [ "$i" -lt "$n" ]; do
+        [ "$i" -gt 0 ] && printf ',\n'
+        # DIAG_MSGS stocke un "\n" litteral (antislash suivi de la lettre n) :
+        # ce tableau alimente aussi DIAG_LINES, destine a "printf '%b'" pour
+        # l'affichage terminal. json_escape echapperait cet antislash tel
+        # quel et produirait la sequence JSON "\\n" (antislash, n) plutot que
+        # "\n" (saut de ligne) : le decodeur rendrait alors un antislash
+        # visible au lieu de couper la ligne. On convertit donc la sequence
+        # litterale en vrai saut de ligne avant l'echappement.
+        #
+        # La substitution bash ${..//motif/remplacement} est preferee a
+        # "printf '%b'" : elle ne touche que cette sequence precise, alors que
+        # printf '%b' interpreterait aussi \t, \\, \a, les echappements
+        # octaux, etc. si un message venait un jour a en contenir - un risque
+        # que la substitution litterale n'a pas.
+        msg="${DIAG_MSGS[$i]//\\n/$'\n'}"
+        printf '    { "code": "%s", "severity": %s, "message": "%s" }' \
+            "$(json_escape "${DIAG_CODES[$i]}")" \
+            "$(json_num_or_null "${DIAG_SEVS[$i]}")" \
+            "$(json_escape "$msg")"
+        i=$(( i + 1 ))
+    done
+    [ "$n" -gt 0 ] && printf '\n'
+    printf '  ]\n'
+
+    printf '}\n'
+}
+
+# Mode --json : collecte, analyse, emission, puis on rend la main.
+#
+# collect_battery_health() est appelee inconditionnellement, alors que
+# collect_throttle() et analyze() ne l'appellent que depuis leurs branches de
+# bridage. Sur une machine saine (speed_limit a 100) le document sortait
+# sinon "battery": { "pct": 34, "condition": null, "cycles": null }, et la
+# regle d'alerte "battery_service" de la conception ne pouvait
+# structurellement se declencher qu'une fois le processeur deja bride : une
+# alerte censee prevenir arrivait apres le symptome. Le cout - une seconde de
+# system_profiler - est acceptable pour une emission unique, et
+# BATT_HEALTH_DONE garantit un seul appel.
+run_json() {
+    collect_all
+    collect_battery_health
+    analyze
+    emit_json
+}
+
 render_footer() {
     printf '%s [k] arreter un processus   [p] liberer la RAM   [s] changer le tri   [r] rafraichir   [q] quitter%s\n' \
         "$C_DIM" "$C_RESET"
@@ -755,7 +1097,7 @@ proc_name_of() {
 }
 
 do_kill() {
-    tput cnorm 2>/dev/null
+    tput cnorm >&2 2>/dev/null
     printf '\n%sNumero de ligne ou PID a arreter (vide = annuler) : %s' "$C_BOLD" "$C_RESET"
     local answer; read -r answer
     [ -z "$answer" ] && return 0
@@ -814,7 +1156,7 @@ do_kill() {
 }
 
 do_purge() {
-    tput cnorm 2>/dev/null
+    tput cnorm >&2 2>/dev/null
     printf '\n%sLiberer la memoire inactive (purge) ? [o/N] : %s' "$C_BOLD" "$C_RESET"
     local confirm; read -r confirm
     case "$confirm" in
@@ -853,7 +1195,19 @@ cycle_sort() {
 # ---------------------------------------------------------------------------
 
 run_tui() {
-    tput civis 2>/dev/null
+    # Masquer le curseur et le restaurer sont les deux moities d'une meme
+    # operation, et elles doivent sortir sur le meme flux. cleanup() envoie
+    # "cnorm" sur stderr ; emettre "civis" sur stdout laissait
+    # "./monitor_mac.sh 2>/dev/null" masquer le curseur sans jamais le rendre,
+    # et le terminal restait aveugle apres la sortie. Tous les civis/cnorm du
+    # script vont donc sur stderr.
+    #
+    # Le positionnement de curseur du redessin ("\033[2J", "\033[H",
+    # "\033[J") reste sur stdout : il est indissociable du rendu, dont chaque
+    # ligne porte deja EOL ("\033[K") au milieu du texte. Le deplacer casserait
+    # l'affichage temps reel des que stderr et stdout divergent, alors que la
+    # visibilite du curseur, elle, est un etat de terminal a rendre en sortant.
+    tput civis >&2 2>/dev/null
     printf '\033[2J'
 
     while :; do
@@ -888,8 +1242,8 @@ run_tui() {
 
         case "$key" in
             q|Q) break ;;
-            k|K) tput cnorm 2>/dev/null; do_kill; tput civis 2>/dev/null; printf '\033[2J' ;;
-            p|P) tput cnorm 2>/dev/null; do_purge; tput civis 2>/dev/null; printf '\033[2J' ;;
+            k|K) tput cnorm >&2 2>/dev/null; do_kill; tput civis >&2 2>/dev/null; printf '\033[2J' ;;
+            p|P) tput cnorm >&2 2>/dev/null; do_purge; tput civis >&2 2>/dev/null; printf '\033[2J' ;;
             s|S) cycle_sort ;;
             r|R) ;;
         esac
@@ -1035,7 +1389,10 @@ run_selftest() {
         printf '  %sOK  %ssudo actif\n' "$C_GRN" "$C_RESET"
         TESTS_OK=$(( TESTS_OK + 1 ))
         collect_thermal
-        if [ -n "$TEMP_C" ] || [ -n "$FAN_RPM" ] || [ -n "$POWER_W" ]; then
+        # Meme definition que celle emise dans "sensors.available" : le
+        # self-test et le document ne peuvent pas juger differemment du meme
+        # fait.
+        if sensors_available; then
             printf '  %sOK  %spowermetrics : temp=%s fan=%s watts=%s\n' \
                 "$C_GRN" "$C_RESET" "${TEMP_C:-n/d}" "${FAN_RPM:-n/d}" "${POWER_W:-n/d}"
             TESTS_OK=$(( TESTS_OK + 1 ))
@@ -1056,6 +1413,17 @@ run_selftest() {
     check "to_mb(512M-)"     "$(to_mb 512M-)" "v == 512"
     check "to_mb(1024K)"     "$(to_mb 1024K)" "v == 1"
 
+    printf '\n%sSortie JSON%s\n' "$C_BOLD" "$C_RESET"
+    # analyze() n'est autrement appelee que par run_tui et run_report : sans
+    # cet appel, "diagnostics" et "verdict" seraient valides a vide (tableau
+    # vide, niveau 0 par defaut) au lieu de refleter l'etat reellement
+    # collecte ci-dessus. Un document valide mais incomplet ne prouve rien.
+    analyze
+    local json_status
+    json_status=$(emit_json | python3 -m json.tool >/dev/null 2>&1 && echo 1 || echo 0)
+    check "document JSON valide" "$json_status" "v == 1"
+    check "verdict.level dans les bornes" "$VERDICT_LEVEL" "v >= 0 && v <= 3"
+
     printf '\n'
     if [ "$TESTS_KO" -eq 0 ]; then
         printf '%s%s tests reussis, aucun echec.%s\n\n' "$C_BGRN" "$TESTS_OK" "$C_RESET"
@@ -1073,16 +1441,22 @@ HAS_SUDO=0
 SUDO_KEEPALIVE_PID=""
 
 ensure_sudo() {
+    # Ces trois printf s'adressent a la personne devant le terminal, pas au
+    # document JSON : stdout ne porte que les donnees produites par l'outil
+    # (le rendu temps reel/--report inclus, qui EST l'interface), stderr
+    # porte ce qui commente son fonctionnement. Sans cette distinction,
+    # "--json" invoque sans "--no-sudo" et sans ticket sudo en cache
+    # ecrirait ce texte sur le flux qu'un programme s'attend a decoder.
     if sudo -n true 2>/dev/null; then
         HAS_SUDO=1
     else
-        printf '%sCe moniteur a besoin de sudo pour lire la temperature du processeur,\n' "$C_BOLD"
-        printf 'la vitesse des ventilateurs et pour liberer la memoire.%s\n\n' "$C_RESET"
+        printf '%sCe moniteur a besoin de sudo pour lire la temperature du processeur,\n' "$C_BOLD" >&2
+        printf 'la vitesse des ventilateurs et pour liberer la memoire.%s\n\n' "$C_RESET" >&2
         if sudo -v; then
             HAS_SUDO=1
         else
             printf '%sSudo refuse. Relance sans --sudo pour un fonctionnement degrade.%s\n' \
-                "$C_RED" "$C_RESET"
+                "$C_RED" "$C_RESET" >&2
             exit 1
         fi
     fi
@@ -1092,11 +1466,48 @@ ensure_sudo() {
     SUDO_KEEPALIVE_PID=$!
 }
 
+# Elevation opportuniste : reutilise un ticket sudo deja en cache s'il en
+# existe un, n'en demande jamais, et n'echoue jamais.
+#
+# C'est le contrat du mode --json. La conception place ce mode en amont d'une
+# application graphique ("monitor_mac.sh --json -> ScriptSource") et pose que
+# cette application est utilisable sans jamais taper de mot de passe : une
+# sortie destinee a un programme ne peut pas dependre d'une invite
+# interactive. Sans ticket, "sudo -v" bloquait sur un terminal absent et le
+# script sortait en erreur sans avoir emis une seule ligne.
+#
+# Le mode degrade n'est pas silencieux pour autant : il est annonce dans le
+# document lui-meme par "sensors": { ..., "available": false }, donc en bande
+# et sur le flux que le consommateur lit deja. Rien n'est ecrit sur stderr -
+# un echantillonnage toutes les deux secondes y deverserait le meme
+# avertissement en boucle pour un etat parfaitement normal.
+#
+# Pas de keepalive ici : --json emet un document puis rend la main, la
+# fenetre de vie du processus est plus courte que le premier reveil du
+# rafraichisseur.
+try_sudo_quiet() {
+    if sudo -n true 2>/dev/null; then
+        HAS_SUDO=1
+    else
+        HAS_SUDO=0
+    fi
+    return 0
+}
+
 cleanup() {
-    tput cnorm 2>/dev/null
+    # Meme principe que dans ensure_sudo : le reaffichage du curseur et la
+    # reinitialisation couleur s'adressent au terminal qui recupere la main,
+    # pas au document produit par l'outil. Les envoyer sur stderr plutot que
+    # de les conditionner au mode (essaye d'abord, puis retire ici) regle le
+    # probleme une fois pour toutes : aucun mode present ou futur n'a besoin
+    # d'une garde specifique pour que stdout reste pur. En usage interactif,
+    # stderr rejoint le meme terminal que stdout, donc rien ne change a
+    # l'ecran ; en "--json > fichier", ce texte continue d'apparaitre sur le
+    # terminal de l'utilisateur au lieu de polluer le document capture.
+    tput cnorm >&2 2>/dev/null
+    printf '%s' "${C_RESET:-}" >&2
     [ -n "$SUDO_KEEPALIVE_PID" ] && kill "$SUDO_KEEPALIVE_PID" 2>/dev/null
     [ -n "$PROC_FILE" ] && rm -f "$PROC_FILE" "$PROC_FILE.raw" "$PROC_FILE.names" 2>/dev/null
-    printf '%s' "${C_RESET:-}"
 }
 
 usage() {
@@ -1110,6 +1521,12 @@ MODES
     (defaut)         interface temps reel, rafraichie toutes les ${INTERVAL}s
     --report         diagnostic unique puis proposition d'arreter des processus
     --self-test      verifie que chaque parseur fonctionne sur cette version de macOS
+    --json           emet l'etat complet en JSON sur la sortie standard,
+                     puis rend la main. Destine aux programmes : ni couleur,
+                     ni mise en forme. N'exige jamais sudo : sans ticket deja
+                     en cache, le document est emis en mode degrade avec
+                     "sensors.available": false. Schema documente dans
+                     docs/superpowers/specs/
 
 OPTIONS
     --interval N     intervalle de rafraichissement en secondes (defaut ${INTERVAL})
@@ -1165,12 +1582,20 @@ EOF
 # Point d'entree
 # ---------------------------------------------------------------------------
 
+# Permet de sourcer le script pour tester ses fonctions isolement :
+#   MONITOR_MAC_LIB=1 . ./monitor_mac.sh
+# Les fonctions sont alors definies, mais rien ne s'execute.
+if [ "${MONITOR_MAC_LIB:-0}" = "1" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 WANT_SUDO=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --report)     MODE="report" ;;
         --self-test|--selftest) MODE="selftest" ;;
+        --json)       MODE="json"; USE_COLOR=0 ;;
         --interval)   INTERVAL="${2:-2}"; shift ;;
         --top)        TOP_N="${2:-10}"; shift ;;
         --sort)       SORT_KEY="${2:-score}"; shift ;;
@@ -1201,10 +1626,21 @@ PROC_FILE=$(mktemp -t monitor_mac) || { printf 'mktemp a echoue.\n' >&2; exit 1;
 : > "$PROC_FILE"
 
 collect_static
-[ "$WANT_SUDO" = "1" ] && ensure_sudo
+
+# --json ne reclame jamais de privileges : au mieux il reutilise un ticket
+# deja en cache, sinon il emet le document en mode degrade. Les autres modes
+# gardent l'invite : ils s'adressent a une personne, qui peut repondre.
+if [ "$WANT_SUDO" = "1" ]; then
+    if [ "$MODE" = "json" ]; then
+        try_sudo_quiet
+    else
+        ensure_sudo
+    fi
+fi
 
 case "$MODE" in
     selftest) run_selftest ;;
     report)   run_report ;;
+    json)     run_json ;;
     tui)      run_tui ;;
 esac

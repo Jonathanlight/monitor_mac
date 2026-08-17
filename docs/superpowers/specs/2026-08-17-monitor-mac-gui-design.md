@@ -64,11 +64,11 @@ sans qu'une ligne d'interface change.
     "battery": { "pct": 26, "condition": "Service Recommended", "cycles": 1577 }
   },
   "sensors": { "temp_c": 68.32, "fan_rpm": 5619, "power_w": 4.41, "available": true },
+  "verdict": { "level": 3, "label": "SURCHARGE" },
   "procs": [
     { "pid": 235, "name": "WindowServer", "cpu": 40.0, "mem_mb": 758,
       "power": 40.0, "score": 67.4, "guilty": true, "protected": true }
   ],
-  "verdict": { "level": 3, "label": "SURCHARGE" },
   "diagnostics": [
     { "code": "throttle", "severity": 3,
       "message": "Le CPU est bridé à 20% de sa vitesse (80% de performance perdue)." },
@@ -111,8 +111,8 @@ franche qu'un état silencieusement mal interprété.
 | `throttle.level` | `normal`, `modere`, `eleve`, `critique` |
 | `throttle.cause` | `aucun`, `chaleur`, `alimentation`, `inconnue` |
 | `throttle.power_source` | `secteur`, `batterie`, `inconnue` |
-| `verdict.level` | `0` correct, `1` tension, `2` charge, `3` surcharge |
-| `verdict.label` | `CORRECT`, `TENSION`, `CHARGE`, `SURCHARGE` |
+| `verdict.level` | `0` sain, `1` correct, `2` tendu, `3` surcharge |
+| `verdict.label` | `SAIN`, `CORRECT`, `TENDU`, `SURCHARGE` |
 | `diagnostics[].severity` | même échelle 0–3 que `verdict.level` |
 
 `throttle.battery.condition` n'est **pas** une énumération : c'est la chaîne
@@ -250,10 +250,31 @@ décodage aboutit.
 
 ## 12. Limites connues
 
-**Intervalle plancher de 2 secondes.** `top -l 2 -s 1` a besoin de deux
-échantillons espacés d'une seconde pour calculer un pourcentage CPU juste. Les
-courbes auront un point toutes les 2 s. C'est adapté à un moniteur système, ce
-n'est pas un flux continu.
+**L'intervalle réel est bien pire que 2 secondes — mesuré, pas estimé.**
+
+Cette section annonçait un plancher de 2 s, en raisonnant sur `top -l 2 -s 1`
+qui a besoin de deux échantillons espacés d'une seconde. La mesure sur la
+machine réelle, une fois le mode `--json` livré, dit autre chose :
+
+| Étape | Durée mesurée |
+|---|---|
+| `top -l 2 -s 1` | **23 s** |
+| `system_profiler SPPowerDataType` | 3 s |
+| reste de la collecte | ~18 s |
+| **`--json` complet** | **44 s** |
+
+La cause est le bridage à 20 % de la vitesse nominale : chaque commande prend
+cinq fois plus de temps, et c'est précisément quand la machine souffre qu'on
+veut la regarder. Un moniteur qui met 44 secondes à rendre son verdict est
+inutilisable à l'instant où il servirait.
+
+**Conséquence pour l'étape 2.** Un `Sampler` à 2 s est hors d'atteinte avec
+`ScriptSource`. Trois issues, à trancher avant de construire l'application :
+espacer le rafraîchissement à la minute et l'assumer dans l'interface, réduire
+la collecte du mode JSON à ce qui est réellement rapide, ou basculer sur le
+moteur Swift natif — l'option écartée au moment de la conception, et que cette
+mesure remet en jeu. Le protocole `MetricsSource` a justement été prévu pour
+que ce basculement ne touche pas l'interface.
 
 **Coût en CPU.** Lancer `top` toutes les 2 secondes se voit — le script apparaît
 dans son propre classement. Sur une machine bridée, c'est perceptible. C'est
