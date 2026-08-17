@@ -553,7 +553,7 @@ collect_all() {
 # Diagnostic : traduit les mesures en verdict lisible
 # ---------------------------------------------------------------------------
 
-VERDICT=""; VERDICT_COLOR=""; DIAG_LINES=""
+VERDICT=""; VERDICT_COLOR=""; VERDICT_LEVEL=0; DIAG_LINES=""
 
 # Diagnostics : une seule source pour deux consommateurs. DIAG_LINES sert a
 # l'affichage terminal, les trois tableaux paralleles servent au mode JSON.
@@ -575,6 +575,7 @@ diag_add() {
 analyze() {
     DIAG_LINES=""
     DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+    VERDICT_LEVEL=0
     local severity=0
 
     if [ "$SPEED_LIMIT" -lt 100 ]; then
@@ -663,6 +664,11 @@ analyze() {
         diag_add "guilty_procs" 2 "${nguilty} processus depasse(nt) les seuils de surcharge (marques ! ci-dessous)."
         [ $severity -lt 2 ] && severity=2
     fi
+
+    # VERDICT_LEVEL suit la meme source que le libelle affiche : severity.
+    # Deriver le niveau JSON en relisant VERDICT (destine a l'affichage)
+    # romprait des que ce libelle serait retouche pour l'interface.
+    VERDICT_LEVEL=$severity
 
     case $severity in
         0) VERDICT="SAIN";     VERDICT_COLOR="$C_BGRN"
@@ -815,17 +821,6 @@ json_num_or_null() {
     if [ -z "$1" ]; then printf 'null'; else printf '%s' "$1"; fi
 }
 
-# Traduit le libelle du verdict en niveau numerique.
-verdict_level() {
-    case "$VERDICT" in
-        CORRECT)   printf '0' ;;
-        TENSION)   printf '1' ;;
-        CHARGE)    printf '2' ;;
-        SURCHARGE) printf '3' ;;
-        *)         printf '0' ;;
-    esac
-}
-
 # Emet l'etat complet en JSON sur stdout.
 #
 # Aucune couleur, aucune sequence ANSI : ce flux est destine a un programme,
@@ -879,7 +874,7 @@ emit_json() {
         "$sensors_ok"
 
     printf '  "verdict": { "level": %s, "label": "%s" }\n' \
-        "$(verdict_level)" "$(json_escape "$VERDICT")"
+        "$VERDICT_LEVEL" "$(json_escape "$VERDICT")"
 
     printf '}\n'
 }

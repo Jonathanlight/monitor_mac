@@ -9,6 +9,12 @@
 
 MONITOR_MAC_LIB=1 . "$(dirname "$0")/../monitor_mac.sh"
 
+# analyze() lit les variables de couleur (C_BGRN et consorts) pour composer
+# VERDICT_COLOR. En mode bibliotheque, setup_colors n'est jamais appelee par
+# le point d'entree normal : sans cet appel, set -u ferait echouer le premier
+# test qui invoque analyze() sur une variable non liee.
+setup_colors
+
 T_OK=0
 T_KO=0
 
@@ -122,7 +128,7 @@ SPEED_LIMIT=20; THERM_LEVEL="critique"; THROTTLE_CAUSE="alimentation"
 POWER_SOURCE="batterie"; BATT_PCT=26
 BATT_CONDITION="Service Recommended"; BATT_CYCLES=1577
 TEMP_C=""; FAN_RPM=""; POWER_W=""
-VERDICT="SURCHARGE"
+VERDICT="SURCHARGE"; VERDICT_LEVEL=3
 
 JSON_OUT=$(emit_json)
 
@@ -185,6 +191,58 @@ assert_eq "pourcentage swap a zero, pas null" "0" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["swap"]["pct"])')"
 
 SWAP_TOTAL_MB=2048
+
+printf '\nJSON : verdict.level derive de severity, pas du libelle\n'
+
+# VERDICT_LEVEL vient desormais de la meme source que VERDICT (severity, dans
+# analyze()), pas d'une relecture du libelle. Ce test appelle analyze() pour
+# de vrai, sur les quatre paliers, et verifie que level et label restent en
+# phase : c'est le seul test qui protegerait contre un retour de cette classe
+# de bug (deriver un niveau numerique en relisant une chaine d'affichage).
+GUILTY_PROC_FILE=$(mktemp -t monitor_mac_test); : > "$GUILTY_PROC_FILE"
+PROC_FILE="$GUILTY_PROC_FILE"
+
+# Base saine : rien ne doit declencher de diagnostic. Chaque palier ne
+# modifie qu'une seule dimension par rapport a cette base.
+NCPU=8; LOAD1=1.0; LOAD5=1.0; LOAD15=1.0; LOAD_PCT=10
+CPU_USER=10; CPU_SYS=5
+SPEED_LIMIT=100; THERM_LEVEL="normal"; THROTTLE_CAUSE="inconnue"; POWER_SOURCE="secteur"
+SWAP_USED_MB=0; SWAP_TOTAL_MB=2048
+MEM_PCT=50
+
+analyze
+JSON_OUT=$(emit_json)
+assert_eq "niveau 0 (SAIN) : level" "0" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["level"])')"
+assert_eq "niveau 0 (SAIN) : label" "SAIN" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["label"])')"
+
+MEM_PCT=85    # seule dimension modifiee : memoire entre 80 et 89%
+analyze
+JSON_OUT=$(emit_json)
+assert_eq "niveau 1 (CORRECT) : level" "1" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["level"])')"
+assert_eq "niveau 1 (CORRECT) : label" "CORRECT" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["label"])')"
+
+MEM_PCT=50; SWAP_USED_MB=200    # seule dimension modifiee : pression de swap
+analyze
+JSON_OUT=$(emit_json)
+assert_eq "niveau 2 (TENDU) : level" "2" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["level"])')"
+assert_eq "niveau 2 (TENDU) : label" "TENDU" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["label"])')"
+
+SWAP_USED_MB=0; MEM_PCT=95    # seule dimension modifiee : memoire critique
+analyze
+JSON_OUT=$(emit_json)
+assert_eq "niveau 3 (SURCHARGE) : level" "3" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["level"])')"
+assert_eq "niveau 3 (SURCHARGE) : label" "SURCHARGE" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["label"])')"
+
+MEM_PCT=50
+rm -f "$GUILTY_PROC_FILE"
 
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
 [ "$T_KO" -eq 0 ]
