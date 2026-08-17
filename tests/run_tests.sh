@@ -327,5 +327,79 @@ assert_eq "diagnostic multi-lignes : vrai saut de ligne, pas un antislash suivi 
 
 rm -f "$EMPTY_PROC_FILE"
 
+printf '\nJSON : json_num_or_null durci contre les valeurs non numeriques\n'
+
+assert_eq "chaine non numerique -> null" \
+    "null" "$(json_num_or_null 'procD')"
+
+assert_eq "entier -> emis tel quel" \
+    "42" "$(json_num_or_null '42')"
+
+assert_eq "decimal -> emis tel quel" \
+    "3.14" "$(json_num_or_null '3.14')"
+
+assert_eq "negatif -> emis tel quel" \
+    "-5" "$(json_num_or_null '-5')"
+
+assert_eq "decimal negatif -> emis tel quel" \
+    "-2.5" "$(json_num_or_null '-2.5')"
+
+assert_eq "chaine vide -> null (comportement inchange)" \
+    "null" "$(json_num_or_null '')"
+
+printf '\nJSON : desalignement de colonnes sur un champ vide non terminal\n'
+
+# Reproduction exacte du defaut signale en revue : IFS=<tab> fusionne les
+# tabulations consecutives comme des blancs, donc un champ vide avant le
+# dernier ("score" ici) decale toutes les colonnes suivantes d'une position.
+# "pow" recoit alors le nom du processus ("procD") au lieu d'un nombre. Sans
+# le durcissement de json_num_or_null, ce texte brut serait emis tel quel
+# dans le champ "power" et casserait le document (chaine non quotee dans un
+# contexte numerique).
+DESALIGNED_PROC_FILE=$(mktemp -t monitor_mac_test)
+printf '\t102\t1.0\t10\t1.0\tprocD\n' > "$DESALIGNED_PROC_FILE"
+PROC_FILE="$DESALIGNED_PROC_FILE"
+
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+JSON_OUT=$(emit_json)
+
+assert_eq "document decodable malgre le desalignement" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "champ decale vers power -> null, pas la chaine brute" \
+    "None" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][0]["power"])')"
+
+rm -f "$DESALIGNED_PROC_FILE"
+
+printf '\nJSON : derniere ligne de PROC_FILE sans saut de ligne final\n'
+
+# Piege classique de "while read ... done < fichier" : sans garde, "read"
+# echoue silencieusement sur une derniere ligne non terminee par "\n", et le
+# corps de la boucle ne s'execute jamais pour elle. Le processus disparait du
+# tableau sans qu'aucune erreur ne le signale, et le document reste "valide".
+NO_TRAILING_NL_PROC_FILE=$(mktemp -t monitor_mac_test)
+printf '67.4\t235\t40.0\t758\t40.0\tWindowServer\n12.0\t999\t5.0\t100\t5.0\tprocX' \
+    > "$NO_TRAILING_NL_PROC_FILE"
+PROC_FILE="$NO_TRAILING_NL_PROC_FILE"
+
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+JSON_OUT=$(emit_json)
+
+assert_eq "document decodable sans saut de ligne final" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "nombre de processus, derniere ligne comprise" "2" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["procs"]))')"
+
+assert_eq "le processus de la derniere ligne est bien present" "procX" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][1]["name"])')"
+
+rm -f "$NO_TRAILING_NL_PROC_FILE"
+
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
 [ "$T_KO" -eq 0 ]

@@ -815,10 +815,30 @@ render_verdict() {
     printf '%b' "$DIAG_LINES" | sed 's/^/   /'
 }
 
-# Emet un nombre, ou null si la valeur est vide. Un capteur indisponible n'est
-# pas un capteur qui mesure zero : la difference doit survivre au transport.
+# Emet un nombre, ou null si la valeur est vide OU n'a pas la forme d'un
+# nombre. Un capteur indisponible n'est pas un capteur qui mesure zero : la
+# difference doit survivre au transport.
+#
+# La validation de forme n'est pas cosmetique : "$PROC_FILE" est lu par
+# "IFS=<tab> read -r score pid cpu mem pow name", et IFS ne contenant qu'un
+# seul caractere de separation, bash fusionne les tabulations consecutives
+# comme des blancs. Un champ vide avant le dernier (ex : score absent) decale
+# donc toutes les colonnes suivantes d'une position, et un nom de processus
+# peut se retrouver lu comme la valeur de "power". Emis brut, ce texte
+# produirait un JSON non quotable ni decodable ("power": procD au lieu d'une
+# chaine ou d'un nombre). Verifier ici, a la sortie de chaque champ numerique
+# du document (host, cpu, load, mem, swap, battery, sensors, procs), referme
+# le probleme a sa racine plutot que de corriger chaque lecteur en amont.
+#
+# awk plutot qu'un motif "case" : le format attendu (signe optionnel, entiers
+# et decimaux) se lit d'un coup dans une expression reguliere, alors que les
+# motifs glob de "case" ne peuvent pas exprimer "au moins un chiffre" sans
+# s'enumerer chiffre par chiffre.
 json_num_or_null() {
-    if [ -z "$1" ]; then printf 'null'; else printf '%s' "$1"; fi
+    awk -v v="${1:-}" 'BEGIN {
+        if (v ~ /^[+-]?[0-9]+(\.[0-9]+)?$/) { printf "%s", v; exit }
+        printf "null"
+    }'
 }
 
 # Emet l'etat complet en JSON sur stdout.
@@ -878,7 +898,15 @@ emit_json() {
 
     printf '  "procs": [\n'
     local first=1 score pid cpu mem pow name guilty protected
-    while IFS=$(printf '\t') read -r score pid cpu mem pow name; do
+    # "|| [ -n ... ]" couvre la derniere ligne quand elle n'est pas terminee
+    # par un saut de ligne : sans cela, "read" y echoue silencieusement (code
+    # de retour non nul) et le corps de la boucle ne s'execute jamais pour
+    # elle, le dernier processus disparaissant du tableau sans erreur. La
+    # condition ne se declenche que si "read" a effectivement rempli au moins
+    # une variable ; sur un fichier vide ou en fin de flux reelle, tous les
+    # champs restent vides et la boucle s'arrete normalement.
+    while IFS=$(printf '\t') read -r score pid cpu mem pow name \
+        || [ -n "$score$pid$cpu$mem$pow$name" ]; do
         [ -z "$pid" ] && continue
         [ "$first" -eq 0 ] && printf ',\n'
         first=0
