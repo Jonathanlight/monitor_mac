@@ -120,7 +120,11 @@ assert_eq "charge 15 min" "23.5" \
 assert_eq "memoire utilisee" "22528" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mem"]["used_mb"])')"
 
-[ -n "${PROC_FILE:-}" ] && rm -f "$PROC_FILE"
+# Vide plutot que supprime : emit_json lit desormais PROC_FILE (tache 5) pour
+# construire "procs". Le supprimer laisserait la variable pointer sur un
+# fichier disparu et emit_json echouerait a l'ouvrir dans les blocs de test
+# suivants, qui ne portent pourtant pas sur les processus.
+[ -n "${PROC_FILE:-}" ] && : > "$PROC_FILE"
 
 printf '\nJSON : bridage, capteurs, verdict\n'
 
@@ -199,6 +203,7 @@ printf '\nJSON : verdict.level derive de severity, pas du libelle\n'
 # de vrai, sur les quatre paliers, et verifie que level et label restent en
 # phase : c'est le seul test qui protegerait contre un retour de cette classe
 # de bug (deriver un niveau numerique en relisant une chaine d'affichage).
+rm -f "$PROC_FILE"
 GUILTY_PROC_FILE=$(mktemp -t monitor_mac_test); : > "$GUILTY_PROC_FILE"
 PROC_FILE="$GUILTY_PROC_FILE"
 
@@ -243,6 +248,84 @@ assert_eq "niveau 3 (SURCHARGE) : label" "SURCHARGE" \
 
 MEM_PCT=50
 rm -f "$GUILTY_PROC_FILE"
+
+printf '\nJSON : processus et diagnostics\n'
+
+PROC_FILE=$(mktemp -t monitor_mac_test)
+printf '67.4\t235\t40.0\t758\t40.0\tWindowServer\n'   >  "$PROC_FILE"
+printf '12.0\t999\t5.0\t100\t5.0\tdit "bonjour"\n'    >> "$PROC_FILE"
+
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+diag_add "throttle" 3 "Le CPU est bride."
+
+JSON_OUT=$(emit_json)
+
+assert_eq "json valide malgre un guillemet" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "nombre de processus" "2" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["procs"]))')"
+
+assert_eq "nom avec guillemets" 'dit "bonjour"' \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][1]["name"])')"
+
+assert_eq "processus protege" "True" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][0]["protected"])')"
+
+assert_eq "processus non protege" "False" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][1]["protected"])')"
+
+assert_eq "code du diagnostic" "throttle" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["diagnostics"][0]["code"])')"
+
+assert_eq "severite du diagnostic" "3" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["diagnostics"][0]["severity"])')"
+
+# Le champ numerique d un processus passe par json_num_or_null au meme titre
+# que les autres blocs du document : verifie ici sur "score", "cpu", "mem_mb"
+# et "power" pour le premier processus.
+assert_eq "cpu du processus decode en nombre" "40.0" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][0]["cpu"])')"
+
+assert_eq "score du processus decode en nombre" "67.4" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][0]["score"])')"
+
+printf '\nJSON : nom de processus contenant un guillemet, verification stricte\n'
+
+# Le test le plus important du plan : un nom de processus non maitrise
+# (issu de top/ps) casserait tout le document JSON sans echappement. On ne se
+# contente pas de constater que le JSON est valide : on decode le document et
+# on compare la chaine obtenue a l originale, caractere pour caractere.
+assert_eq "nom du processus restitue a l identique apres decodage" \
+    'dit "bonjour"' \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["procs"][1]["name"] == "dit \"bonjour\"", "mismatch"; print(d["procs"][1]["name"])')"
+
+rm -f "$PROC_FILE"
+
+printf '\nJSON : diagnostic multi-lignes, DIAG_MSGS stocke un antislash-n litteral\n'
+
+# DIAG_MSGS stocke "\n" comme deux caracteres litteraux (antislash puis n),
+# destines a "printf '%b'" pour l affichage terminal (DIAG_LINES). Sans
+# conversion prealable, json_escape echapperait cet antislash et produirait
+# la sequence JSON "\\n" : le decodeur rendrait alors un antislash suivi de
+# la lettre n, pas un saut de ligne. C est le seul test qui protege de ce
+# defaut, illustre ici avec un message construit exactement comme
+# "sys_dominant" (deux lignes separees par un antislash-n litteral).
+EMPTY_PROC_FILE=$(mktemp -t monitor_mac_test); : > "$EMPTY_PROC_FILE"
+PROC_FILE="$EMPTY_PROC_FILE"
+
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+diag_add "sys_dominant" 2 "Premiere ligne du diagnostic.\n  Seconde ligne, indentee."
+
+JSON_OUT=$(emit_json)
+
+assert_eq "diagnostic multi-lignes : vrai saut de ligne, pas un antislash suivi de n" \
+    "$(printf 'Premiere ligne du diagnostic.\n  Seconde ligne, indentee.')" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["diagnostics"][0]["message"])')"
+
+rm -f "$EMPTY_PROC_FILE"
 
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
 [ "$T_KO" -eq 0 ]

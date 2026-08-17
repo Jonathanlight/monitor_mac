@@ -873,8 +873,52 @@ emit_json() {
         "$(json_num_or_null "$POWER_W")" \
         "$sensors_ok"
 
-    printf '  "verdict": { "level": %s, "label": "%s" }\n' \
+    printf '  "verdict": { "level": %s, "label": "%s" },\n' \
         "$VERDICT_LEVEL" "$(json_escape "$VERDICT")"
+
+    printf '  "procs": [\n'
+    local first=1 score pid cpu mem pow name guilty protected
+    while IFS=$(printf '\t') read -r score pid cpu mem pow name; do
+        [ -z "$pid" ] && continue
+        [ "$first" -eq 0 ] && printf ',\n'
+        first=0
+        if is_guilty "$score" "$cpu" "$mem"; then guilty="true"; else guilty="false"; fi
+        if is_protected "$name" "$pid"; then protected="true"; else protected="false"; fi
+        printf '    { "pid": %s, "name": "%s", "cpu": %s, "mem_mb": %s, "power": %s, "score": %s, "guilty": %s, "protected": %s }' \
+            "$pid" "$(json_escape "$name")" \
+            "$(json_num_or_null "$cpu")" "$(json_num_or_null "$mem")" \
+            "$(json_num_or_null "$pow")" "$(json_num_or_null "$score")" \
+            "$guilty" "$protected"
+    done < "$PROC_FILE"
+    [ "$first" -eq 0 ] && printf '\n'
+    printf '  ],\n'
+
+    printf '  "diagnostics": [\n'
+    local i=0 n=${#DIAG_CODES[@]} msg
+    while [ "$i" -lt "$n" ]; do
+        [ "$i" -gt 0 ] && printf ',\n'
+        # DIAG_MSGS stocke un "\n" litteral (antislash suivi de la lettre n) :
+        # ce tableau alimente aussi DIAG_LINES, destine a "printf '%b'" pour
+        # l'affichage terminal. json_escape echapperait cet antislash tel
+        # quel et produirait la sequence JSON "\\n" (antislash, n) plutot que
+        # "\n" (saut de ligne) : le decodeur rendrait alors un antislash
+        # visible au lieu de couper la ligne. On convertit donc la sequence
+        # litterale en vrai saut de ligne avant l'echappement.
+        #
+        # La substitution bash ${..//motif/remplacement} est preferee a
+        # "printf '%b'" : elle ne touche que cette sequence precise, alors que
+        # printf '%b' interpreterait aussi \t, \\, \a, les echappements
+        # octaux, etc. si un message venait un jour a en contenir - un risque
+        # que la substitution litterale n'a pas.
+        msg="${DIAG_MSGS[$i]//\\n/$'\n'}"
+        printf '    { "code": "%s", "severity": %s, "message": "%s" }' \
+            "$(json_escape "${DIAG_CODES[$i]}")" \
+            "${DIAG_SEVS[$i]}" \
+            "$(json_escape "$msg")"
+        i=$(( i + 1 ))
+    done
+    [ "$n" -gt 0 ] && printf '\n'
+    printf '  ]\n'
 
     printf '}\n'
 }
