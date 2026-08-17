@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+
+# Swift / SwiftPM
+app/.build/
+app/.swiftpm/
+*.xcodeproj
+*.xcworkspace
+
+# Bundle assemble par make_app.sh
+*.app/
+
+# Historique produit par l'application a l'execution
+*.jsonl
