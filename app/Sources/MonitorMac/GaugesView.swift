@@ -1,0 +1,63 @@
+import MonitorCore
+import SwiftUI
+
+/// Cinq jauges : CPU, charge, memoire, swap, bridage.
+///
+/// Chaque jauge affiche une mesure absente comme absente. Une barre a zero et
+/// une mesure illisible se ressemblent trop pour partager le meme rendu — la
+/// seconde ecrit un tiret cadratin.
+struct GaugesView: View {
+    let snapshot: Snapshot
+    let cpu: [Double]
+    let mem: [Double]
+    let load: [Double]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            gauge("CPU", value: snapshot.cpu.busy, unit: "%",
+                  detail: String(format: "usr %.0f · sys %.0f",
+                                 snapshot.cpu.user, snapshot.cpu.system),
+                  history: cpu, maximum: 100)
+
+            gauge("CHARGE", value: snapshot.load.map { Double($0.percent) }, unit: "%",
+                  detail: snapshot.load.map {
+                      String(format: "%.2f pour %d threads", $0.m1, snapshot.ncpu)
+                  } ?? "getloadavg muet",
+                  history: load, maximum: 200)
+
+            gauge("MÉMOIRE", value: snapshot.memory.map { Double($0.percent) }, unit: "%",
+                  detail: snapshot.memory.map { "\($0.usedMB) / \($0.totalMB) Mo" }
+                          ?? "host_statistics64 muet",
+                  history: mem, maximum: 100)
+
+            gauge("SWAP", value: snapshot.swap.map { Double($0.percent) }, unit: "%",
+                  detail: snapshot.swap.map { "\($0.usedMB) Mo actifs" }
+                          ?? "vm.swapusage muet",
+                  history: [], maximum: 100)
+
+            gauge("BRIDAGE", value: snapshot.throttle.speedLimit.map(Double.init), unit: "%",
+                  detail: snapshot.throttle.cause?.rawValue ?? "IOPM muet",
+                  history: [], maximum: 100)
+        }
+        .padding(.horizontal)
+    }
+
+    @ViewBuilder
+    private func gauge(_ title: String, value: Double?, unit: String,
+                       detail: String, history: [Double], maximum: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            if let value {
+                Text(String(format: "%.0f%@", value, unit))
+                    .font(.system(.title2, design: .rounded).monospacedDigit())
+            } else {
+                // Mesure absente : un tiret, jamais un zero.
+                Text("—").font(.system(.title2, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Sparkline(values: history, maximum: maximum)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
