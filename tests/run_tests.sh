@@ -156,5 +156,35 @@ assert_eq "capteurs disponibles" "True" \
 assert_eq "temperature mesuree" "68.32" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sensors"]["temp_c"])')"
 
+printf '\nJSON : champs scalaires vides -> null\n'
+
+# Aucune fonction collect_* ne laisse aujourd'hui un scalaire vide, mais rien
+# dans emit_json ne s'en protege localement. Ce test force le cas pour
+# verifier que le document reste decodable et que le champ absent se
+# distingue d'un champ a zero.
+CPU_BUSY=""
+JSON_OUT=$(emit_json)
+
+assert_eq "json valide meme avec un scalaire vide" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "scalaire vide emis en null" "None" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cpu"]["busy"])')"
+
+CPU_BUSY=46.1
+
+printf '\nJSON : swap total nul\n'
+
+SWAP_TOTAL_MB=0
+JSON_OUT=$(emit_json)
+
+assert_eq "json valide avec swap total nul" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "pourcentage swap a zero, pas null" "0" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["swap"]["pct"])')"
+
+SWAP_TOTAL_MB=2048
+
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
 [ "$T_KO" -eq 0 ]

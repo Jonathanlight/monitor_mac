@@ -838,21 +838,26 @@ emit_json() {
     printf '  "timestamp": "%s",\n' "$(date +%Y-%m-%dT%H:%M:%S%z)"
 
     printf '  "host": { "ncpu": %s, "mem_total_mb": %s, "os": "%s", "arch": "%s" },\n' \
-        "$NCPU" "$MEM_TOTAL_MB" "$(json_escape "$OSVER")" "$(json_escape "$ARCH")"
+        "$(json_num_or_null "$NCPU")" "$(json_num_or_null "$MEM_TOTAL_MB")" \
+        "$(json_escape "$OSVER")" "$(json_escape "$ARCH")"
 
     printf '  "cpu": { "busy": %s, "usr": %s, "sys": %s, "idle": %s },\n' \
-        "$CPU_BUSY" "$CPU_USER" "$CPU_SYS" "$CPU_IDLE"
+        "$(json_num_or_null "$CPU_BUSY")" "$(json_num_or_null "$CPU_USER")" \
+        "$(json_num_or_null "$CPU_SYS")" "$(json_num_or_null "$CPU_IDLE")"
 
     printf '  "load": { "m1": %s, "m5": %s, "m15": %s, "pct": %s, "trend": "%s" },\n' \
-        "$LOAD1" "$LOAD5" "$LOAD15" "$LOAD_PCT" "$(load_trend)"
+        "$(json_num_or_null "$LOAD1")" "$(json_num_or_null "$LOAD5")" \
+        "$(json_num_or_null "$LOAD15")" "$(json_num_or_null "$LOAD_PCT")" "$(load_trend)"
 
     printf '  "mem": { "used_mb": %s, "total_mb": %s, "wired_mb": %s, "compressed_mb": %s, "pct": %s },\n' \
-        "$MEM_USED_MB" "$MEM_TOTAL_MB" "$MEM_WIRED_MB" "$MEM_COMP_MB" "$MEM_PCT"
+        "$(json_num_or_null "$MEM_USED_MB")" "$(json_num_or_null "$MEM_TOTAL_MB")" \
+        "$(json_num_or_null "$MEM_WIRED_MB")" "$(json_num_or_null "$MEM_COMP_MB")" \
+        "$(json_num_or_null "$MEM_PCT")"
 
     local swap_pct=0
     [ "$SWAP_TOTAL_MB" -gt 0 ] && swap_pct=$(( SWAP_USED_MB * 100 / SWAP_TOTAL_MB ))
     printf '  "swap": { "used_mb": %s, "total_mb": %s, "pct": %s },\n' \
-        "$SWAP_USED_MB" "$SWAP_TOTAL_MB" "$swap_pct"
+        "$(json_num_or_null "$SWAP_USED_MB")" "$(json_num_or_null "$SWAP_TOTAL_MB")" "$swap_pct"
 
     printf '  "throttle": {\n'
     printf '    "speed_limit": %s,\n'   "$SPEED_LIMIT"
