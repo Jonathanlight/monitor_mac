@@ -50,7 +50,8 @@ public struct PowerMetrics: Sendable {
         if thermalPressure { return .chaleur }
         if source == .batterie { return .alimentation }
 
-        let degradee = ["Service Recommended", "Replace Soon", "Replace Now"]
+        let degradee = ["Service Recommended", "Replace Soon", "Replace Now",
+                        "Check Battery", "Service Battery"]
         if let c = condition, degradee.contains(c) { return .alimentation }
         if let p = percent, p < 20 { return .alimentation }
         return .inconnue
@@ -109,11 +110,13 @@ public struct PowerMetrics: Sendable {
     /// texte a l'awk) donnent "Condition: Service Recommended" au meme
     /// instant, sur la meme batterie. Les deux modes de `system_profiler` ne
     /// derivent pas la meme categorisation a partir du meme etat materiel.
-    /// La liste `degradee` de `cause(...)` est calibree sur le vocabulaire du
-    /// mode texte ("Service Recommended", "Replace Soon", "Replace Now") ;
-    /// lire le JSON produirait une chaine hors de cette liste et ferait
-    /// manquer le diagnostic d'alimentation. On lit donc le mode texte, pas
-    /// le JSON, malgre le code du brief.
+    /// La liste `degradee` de `cause(...)` couvre desormais le vocabulaire
+    /// des deux modes ("Service Recommended", "Replace Soon", "Replace Now",
+    /// "Check Battery", "Service Battery" — ronde de correction 1) : le mode
+    /// lu ici reste le texte, mais rien ne garantit qu'une autre machine ou
+    /// version de macOS ne produirait pas l'un ou l'autre vocabulaire par ce
+    /// meme mode texte. On lit le mode texte, pas le JSON, malgre le code du
+    /// brief.
     public func batteryHealth() -> (condition: String?, cycles: Int?) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
@@ -123,25 +126,44 @@ public struct PowerMetrics: Sendable {
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return (nil, nil) }
 
+        // `system_profiler` peut se bloquer indefiniment (cache de
+        // preferences corrompu, cas connu). Cette lecture n'a lieu qu'une
+        // fois, au demarrage : un blocage ici gelerait le lancement de
+        // l'application sans recours. On borne donc le sous-processus a 10
+        // secondes ; au-dela, on le termine. `readDataToEndOfFile()` se
+        // debloque alors, puisque terminer le processus ferme son extremite
+        // du tube ; on distingue ensuite cette sortie forcee d'une sortie
+        // normale via le code de retour, pour ne jamais interpreter une
+        // lecture tronquee par le watchdog comme une lecture reussie.
+        let watchdog = DispatchWorkItem { [p] in p.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: watchdog)
+
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        watchdog.cancel()
 
+        guard p.terminationReason == .exit, p.terminationStatus == 0 else { return (nil, nil) }
         guard let text = String(data: data, encoding: .utf8) else { return (nil, nil) }
 
+        // Premiere occurrence, comme l'awk du script de reference
+        // (`{ ...; print $2; exit }`) : sur une configuration multi-batterie,
+        // les deux lecteurs doivent s'arreter a la meme ligne plutot que
+        // l'un a la premiere et l'autre a la derniere.
         var condition: String?
         var cycles: Int?
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("Condition:") {
+            if condition == nil, line.hasPrefix("Condition:") {
                 condition = line
                     .dropFirst("Condition:".count)
                     .trimmingCharacters(in: .whitespaces)
-            } else if line.hasPrefix("Cycle Count:") {
+            } else if cycles == nil, line.hasPrefix("Cycle Count:") {
                 let value = line
                     .dropFirst("Cycle Count:".count)
                     .trimmingCharacters(in: .whitespaces)
                 cycles = Int(value)
             }
+            if condition != nil, cycles != nil { break }
         }
         return (condition, cycles)
     }

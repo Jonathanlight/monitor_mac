@@ -46,6 +46,44 @@ final class PowerMetricsTests: XCTestCase {
                        .inconnue)
     }
 
+    // Le champ JSON de system_profiler ("Check Battery") et le vocabulaire du
+    // mode texte ("Service Recommended", etc.) ne sont pas garantis
+    // identiques d'une machine ou d'une version de macOS a l'autre (verifie
+    // en direct a la tache 3, etape 5, ou les deux modes divergeaient sur
+    // cette meme machine). La liste doit donc couvrir les deux vocabulaires
+    // connus, pas seulement celui observe ici.
+    func testCauseAvecChaqueLibelleDegrade() {
+        let libellesDegrades = ["Service Recommended", "Replace Soon", "Replace Now",
+                                "Check Battery", "Service Battery"]
+        for libelle in libellesDegrades {
+            XCTAssertEqual(PowerMetrics.cause(speedLimit: 20, thermalPressure: false,
+                                              source: .secteur, condition: libelle, percent: 100),
+                           .alimentation, "libelle non reconnu comme degrade : \(libelle)")
+        }
+    }
+
+    func testCauseBornes() {
+        // Le seuil teste percent < 20 : exactement 20 ne doit pas declencher
+        // .alimentation par ce chemin.
+        XCTAssertEqual(PowerMetrics.cause(speedLimit: 50, thermalPressure: false,
+                                          source: .secteur, condition: nil, percent: 20),
+                       .inconnue)
+
+        // La garde teste speedLimit < 100 : 99 doit entrer dans le corps de
+        // la fonction (pas de court-circuit a .aucun), meme avec une
+        // batterie par ailleurs saine et chargee.
+        XCTAssertEqual(PowerMetrics.cause(speedLimit: 99, thermalPressure: false,
+                                          source: .secteur, condition: "Normal", percent: 80),
+                       .inconnue)
+
+        // Ni condition ni pourcentage lisibles (capteurs absents), mais un
+        // CPU bride : l'absence de donnee de batterie ne doit jamais se
+        // traduire par une fausse .alimentation, seulement par .inconnue.
+        XCTAssertEqual(PowerMetrics.cause(speedLimit: 50, thermalPressure: false,
+                                          source: .secteur, condition: nil, percent: nil),
+                       .inconnue)
+    }
+
     // Integration : on verifie la plausibilite, pas une valeur.
     func testLectureReelleDuBridage() throws {
         let sl = try XCTUnwrap(PowerMetrics().speedLimit(),
