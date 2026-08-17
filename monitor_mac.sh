@@ -573,33 +573,47 @@ VERDICT=""; VERDICT_COLOR=""; VERDICT_LEVEL=0; DIAG_LINES=""
 # Les remplir separement les laisserait diverger a la premiere modification.
 DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
 
+# Severite maximale enregistree, tenue par diag_add lui-meme.
+#
+# Le verdict se derivait d'un accumulateur "severity" mis a jour a la main a
+# cote de chaque diag_add. Un seul appel avait ete oublie - "battery_service",
+# severite 3 - et le bandeau annoncait donc CORRECT sur une machine dont les
+# diagnostics disaient que la batterie ne fournit plus le courant demande. Le
+# defaut n'etait pas dans la valeur mais dans le fait qu'elle soit portee deux
+# fois : le jour ou l'on ajoute un diagnostic sans penser a l'accumulateur, il
+# devient invisible au verdict. Une seule ecriture, donc, dans diag_add.
+DIAG_MAX_SEV=0
+
 # Enregistre un diagnostic. Le code est un identifiant stable, insensible a la
 # reformulation du message : c'est lui que l'application teste pour declencher
 # une alerte. La severite suit l'echelle du verdict, de 0 (correct) a 3
-# (surcharge).
+# (surcharge), et eleve le verdict par ce seul chemin.
 diag_add() {
     local code="$1" sev="$2" msg="$3"
     DIAG_CODES[${#DIAG_CODES[@]}]="$code"
     DIAG_SEVS[${#DIAG_SEVS[@]}]="$sev"
     DIAG_MSGS[${#DIAG_MSGS[@]}]="$msg"
     DIAG_LINES="${DIAG_LINES}${msg}\n"
+    [ "$sev" -gt "$DIAG_MAX_SEV" ] && DIAG_MAX_SEV="$sev"
+    return 0
 }
 
 analyze() {
     DIAG_LINES=""
     DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
     VERDICT_LEVEL=0
+    DIAG_MAX_SEV=0
     local severity=0
 
     if [ "$SPEED_LIMIT" -lt 100 ]; then
         local lost=$(( 100 - SPEED_LIMIT ))
-        # La severite d'un diagnostic suit exactement l'echelle du verdict
-        # (0 sain, 1 correct, 2 tendu, 3 surcharge) et exactement les memes
-        # paliers que le calcul de "severity" plus bas. Deux paliers ici et
-        # trois la-bas laissaient un bridage a 90% annoncer "CORRECT" dans le
-        # bandeau pendant que ses diagnostics portaient la severite 2 : une
-        # regle d'alerte qui declenche sur "severity >= 2" se serait armee
-        # sous un verdict vert.
+        # La severite d'un diagnostic suit l'echelle du verdict (0 sain,
+        # 1 correct, 2 tendu, 3 surcharge). Ces paliers etaient autrefois
+        # ecrits deux fois - ici et dans le calcul du verdict - et deux
+        # paliers d'un cote contre trois de l'autre laissaient un bridage a
+        # 90% annoncer "CORRECT" pendant que ses diagnostics portaient la
+        # severite 2. Le verdict se derive desormais de ces severites-ci,
+        # elles sont donc la seule echelle.
         local tsev
         if   [ "$SPEED_LIMIT" -le 40 ]; then tsev=3
         elif [ "$SPEED_LIMIT" -le 70 ]; then tsev=2
@@ -648,26 +662,16 @@ analyze() {
                 diag_add "throttle_cause_unknown" "$tsev" "  Cause indeterminee : aucune alerte thermique enregistree alors que la machine est sur secteur."
                 ;;
         esac
-
-        if [ "$SPEED_LIMIT" -le 40 ]; then severity=3
-        elif [ "$SPEED_LIMIT" -le 70 ]; then
-            [ $severity -lt 2 ] && severity=2
-        else
-            [ $severity -lt 1 ] && severity=1
-        fi
     fi
 
     if [ "$SWAP_USED_MB" -gt 1024 ]; then
         diag_add "swap_critical" 3 "$(fmt_mb $SWAP_USED_MB) de swap actif : la RAM est saturee, le disque compense et tout ralentit."
-        [ $severity -lt 3 ] && severity=3
     elif [ "$SWAP_USED_MB" -gt 128 ]; then
         diag_add "swap_pressure" 2 "$(fmt_mb $SWAP_USED_MB) de swap utilise : la memoire commence a manquer."
-        [ $severity -lt 2 ] && severity=2
     fi
 
     if [ "$MEM_PCT" -ge 90 ]; then
         diag_add "mem_critical" 3 "Memoire a ${MEM_PCT}% : plus de marge disponible."
-        [ $severity -lt 3 ] && severity=3
     elif [ "$MEM_PCT" -ge 80 ]; then
         # Sans ce diag_add, ce palier montait "severity" a 1 sans rien
         # inscrire : le document sortait un verdict CORRECT avec
@@ -675,15 +679,12 @@ analyze() {
         # n'expliquait. Toute elevation de severite doit laisser une trace
         # nommee, sinon l'application ne peut ni l'afficher ni la tester.
         diag_add "mem_pressure" 1 "Memoire a ${MEM_PCT}% : la marge se reduit."
-        [ $severity -lt 1 ] && severity=1
     fi
 
     if [ "$LOAD_PCT" -ge 200 ]; then
         diag_add "load_saturated" 3 "Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la file d'attente est saturee."
-        [ $severity -lt 3 ] && severity=3
     elif [ "$LOAD_PCT" -ge 100 ]; then
         diag_add "load_max" 2 "Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la machine est au maximum."
-        [ $severity -lt 2 ] && severity=2
     fi
 
     # Temps noyau qui ecrase le temps utilisateur : la machine s'occupe d'
@@ -697,14 +698,18 @@ analyze() {
         'BEGIN { print (s > 40 && s > u * 2) ? 1 : 0 }')
     if [ "$sys_dominates" = "1" ]; then
         diag_add "sys_dominant" 2 "Temps noyau ${CPU_SYS}% contre ${CPU_USER}% utilisateur : la machine se debat au lieu de travailler. Cherchez une boucle de redemarrage plutot qu'un gros processus :\n  ls -t ~/Library/Logs/DiagnosticReports | head"
-        [ $severity -lt 2 ] && severity=2
     fi
 
     local nguilty; nguilty=$(count_guilty)
     if [ "$nguilty" -gt 0 ]; then
         diag_add "guilty_procs" 2 "${nguilty} processus depasse(nt) les seuils de surcharge (marques ! ci-dessous)."
-        [ $severity -lt 2 ] && severity=2
     fi
+
+    # Le verdict est la severite maximale des diagnostics emis, sans autre
+    # source. Un diagnostic ne peut donc plus exister sans peser sur le
+    # bandeau, et un bandeau ne peut plus s'elever sans qu'un diagnostic le
+    # nomme : les deux moities du meme fait ne peuvent plus diverger.
+    severity=$DIAG_MAX_SEV
 
     # VERDICT_LEVEL suit la meme source que le libelle affiche : severity.
     # Deriver le niveau JSON en relisant VERDICT (destine a l'affichage)

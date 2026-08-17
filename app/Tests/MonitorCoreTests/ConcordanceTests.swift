@@ -139,5 +139,32 @@ final class ConcordanceTests: XCTestCase {
             XCTAssertTrue(natif.diagnostics.contains { $0.code == "battery_service" },
                           "le script signale une batterie hors service, pas le moteur natif")
         }
+
+        // --- Severites : la meme echelle des deux cotes -------------------
+        //
+        // Les deux moteurs n'emettent pas forcement les memes diagnostics au
+        // meme instant, mais ceux qu'ils emettent tous les deux doivent porter
+        // la meme gravite. Une echelle qui diverge, c'est la meme machine
+        // annoncee verte par un outil et rouge par l'autre.
+        var severitesDuScript: [String: Int] = [:]
+        for d in script["diagnostics"] as? [[String: Any]] ?? [] {
+            guard let code = d["code"] as? String,
+                  let severity = d["severity"] as? Int else { continue }
+            severitesDuScript[code] = severity
+        }
+        for d in natif.diagnostics {
+            guard let attendue = severitesDuScript[d.code] else { continue }
+            XCTAssertEqual(d.severity, attendue,
+                           "\(d.code) : severite \(d.severity) cote natif "
+                           + "contre \(attendue) cote script")
+        }
+
+        // Le verdict lui-meme n'est pas asserte : les deux moteurs classent
+        // les processus differemment (le script pondere par l'impact
+        // energetique de `top`, inaccessible a `ps` — Ruling 5), donc
+        // `guilty_procs` peut apparaitre d'un cote seulement. Ce qui est
+        // verrouille ci-dessus, c'est que le verdict se derive de la meme
+        // echelle des deux cotes ; le reste est une divergence de mesure,
+        // pas de jugement.
     }
 }
