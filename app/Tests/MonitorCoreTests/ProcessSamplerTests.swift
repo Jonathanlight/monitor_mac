@@ -79,4 +79,73 @@ final class ProcessSamplerTests: XCTestCase {
         XCTAssertTrue(rates.allSatisfy { $0.cpuPercent == 0 },
                       "un premier echantillon ne peut pas connaitre de taux")
     }
+
+    // Un PID recycle par un processus different porte un nom different : rien
+    // ne permet de comparer les temps cumules, le taux doit rester a zero
+    // plutot que d'inventer un pic comme si l'ancien processus continuait.
+    func testPidRecycleAvecNomDifferentDonneZero() {
+        let ancien = RawProcess(pid: 999, name: "ancien-processus",
+                                cpuSeconds: 0.5, rssMB: 10)
+        let nouveau = RawProcess(pid: 999, name: "nouveau-processus",
+                                 cpuSeconds: 4.5, rssMB: 10)
+        let percent = ProcessSampler.computePercent(previous: ancien,
+                                                     current: nouveau,
+                                                     elapsed: 1.0)
+        XCTAssertEqual(percent, 0)
+    }
+
+    // Un PID recycle par un homonyme (meme nom, courant pour des processus
+    // auxiliaires relances en boucle) mais dont le temps cumule a diminue est
+    // forcement un autre processus : le temps CPU ne decroit jamais pour un
+    // meme processus.
+    func testPidRecycleAvecTempsCumuleEnBaisseDonneZero() {
+        let ancien = RawProcess(pid: 999, name: "meme-nom",
+                                cpuSeconds: 10.0, rssMB: 10)
+        let nouveau = RawProcess(pid: 999, name: "meme-nom",
+                                 cpuSeconds: 2.0, rssMB: 10)
+        let percent = ProcessSampler.computePercent(previous: ancien,
+                                                     current: nouveau,
+                                                     elapsed: 1.0)
+        XCTAssertEqual(percent, 0)
+    }
+
+    // Meme PID, meme nom, temps cumule qui progresse normalement : le taux se
+    // calcule toujours, les deux garde-fous ne doivent pas bloquer le cas sain.
+    func testMemeProcessusDonneUnTauxCoherent() {
+        let avant = RawProcess(pid: 42, name: "worker",
+                               cpuSeconds: 1.0, rssMB: 10)
+        let apres = RawProcess(pid: 42, name: "worker",
+                               cpuSeconds: 2.0, rssMB: 10)
+        let percent = ProcessSampler.computePercent(previous: avant,
+                                                     current: apres,
+                                                     elapsed: 1.0)
+        XCTAssertEqual(percent, 100.0, accuracy: 0.01)
+    }
+
+    // parse(_:) est une API publique : sans entete, dropFirst() ne doit pas
+    // avaler la seule ligne de donnees disponible.
+    func testParseSansEnteteNePerdPasLaLigne() {
+        let sortie = "  235  1:23.45   776192 /usr/bin/truc"
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertEqual(procs.count, 1)
+        XCTAssertEqual(procs[0].pid, 235)
+    }
+
+    // ps n'emet jamais de duree sans ':' ; parseTime doit rejeter ce format,
+    // sinon une colonne decalee sur une ligne malformee pourrait passer pour
+    // un temps valide.
+    func testParseTimeRejetteUneValeurSansDeuxPoints() {
+        XCTAssertNil(ProcessSampler.parseTime("42"))
+    }
+
+    // Combine au filtre a quatre champs, une ligne dont le temps ne contient
+    // aucun ':' est desormais ignoree plutot qu'interpretee comme des secondes.
+    func testLigneAvecTempsSansDeuxPointsEstIgnoree() {
+        let sortie = """
+          PID     TIME      RSS COMM
+          235       42   776192 /usr/bin/truc
+        """
+        let procs = ProcessSampler.parse(sortie)
+        XCTAssertTrue(procs.isEmpty)
+    }
 }

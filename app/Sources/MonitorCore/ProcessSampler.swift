@@ -23,7 +23,9 @@ public struct ProcessRate: Sendable, Equatable {
 /// moniteur.
 public final class ProcessSampler: @unchecked Sendable {
 
-    private var previous: [Int32: Double] = [:]
+    // Le releve precedent complet (pas seulement le temps cumule) : un delta
+    // de temps CPU ne veut rien dire si le PID a ete recycle entre-temps.
+    private var previous: [Int32: RawProcess] = [:]
     private var previousDate: Date?
 
     public init() {}
@@ -47,7 +49,17 @@ public final class ProcessSampler: @unchecked Sendable {
 
     public static func parse(_ output: String) -> [RawProcess] {
         var result: [RawProcess] = []
-        for line in output.split(separator: "\n").dropFirst() {
+        let allLines = output.split(separator: "\n")
+        // `raw()` fournit toujours l'entete de `ps`, mais `parse(_:)` est une
+        // API publique : ne retirer la premiere ligne que si c'est bien un
+        // entete (elle ne commence pas par un chiffre une fois les espaces de
+        // tete supprimes), sinon la seule ligne de donnees serait perdue.
+        let firstLooksLikeHeader = allLines.first.map { line -> Bool in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.first?.isNumber != true
+        } ?? false
+        let lines = firstLooksLikeHeader ? allLines.dropFirst() : allLines[...]
+        for line in lines {
             // Trois premiers champs numeriques, puis le reste est le chemin —
             // qui peut contenir des espaces, d'ou le decoupage borne.
             let parts = line.split(separator: " ", maxSplits: 3,
@@ -70,7 +82,11 @@ public final class ProcessSampler: @unchecked Sendable {
     }
 
     /// `ps` ecrit les durees en `MM:SS.ss` ou `HH:MM:SS` selon leur longueur.
+    /// `ps` n'emet jamais de duree sans `:` ; l'exiger evite qu'un champ
+    /// numerique errone (colonne decalee sur une ligne malformee) ne soit
+    /// pris pour un temps en secondes.
     static func parseTime(_ s: String) -> Double? {
+        guard s.contains(":") else { return nil }
         let parts = s.split(separator: ":")
         guard !parts.isEmpty else { return nil }
         var total: Double = 0
@@ -79,6 +95,27 @@ public final class ProcessSampler: @unchecked Sendable {
             total = total * 60 + v
         }
         return total
+    }
+
+    /// Taux CPU entre deux releves d'un meme PID. Isole en fonction pure pour
+    /// etre teste sans dependre d'un vrai sous-processus `ps`.
+    ///
+    /// Un PID recycle entre deux echantillons produirait un delta invente si
+    /// on comparait aveuglement les temps cumules : deux garde-fous, aucun ne
+    /// suffisant seul.
+    /// - Le nom doit correspondre : un nom different au meme PID signifie un
+    ///   autre processus, taux a zero comme pour un nouveau venu.
+    /// - Le temps CPU cumule ne decroit jamais pour un meme processus : s'il a
+    ///   baisse, c'est forcement un autre processus, meme homonyme (courant
+    ///   avec des processus auxiliaires relances en boucle).
+    static func computePercent(previous: RawProcess?, current: RawProcess,
+                                elapsed: TimeInterval) -> Double {
+        guard elapsed > 0, let before = previous else { return 0 }
+        guard before.name == current.name else { return 0 }
+        guard current.cpuSeconds >= before.cpuSeconds else { return 0 }
+        let delta = current.cpuSeconds - before.cpuSeconds
+        guard delta > 0 else { return 0 }
+        return delta / elapsed * 100
     }
 
     /// Taux d'occupation depuis l'echantillon precedent. Le premier appel
@@ -92,16 +129,13 @@ public final class ProcessSampler: @unchecked Sendable {
         let elapsed = previousDate.map { now.timeIntervalSince($0) } ?? 0
 
         for p in procs {
-            var percent = 0.0
-            if elapsed > 0, let before = previous[p.pid] {
-                let delta = p.cpuSeconds - before
-                if delta > 0 { percent = delta / elapsed * 100 }
-            }
+            let percent = Self.computePercent(previous: previous[p.pid],
+                                              current: p, elapsed: elapsed)
             rates.append(ProcessRate(pid: p.pid, name: p.name,
                                      cpuPercent: percent, memMB: p.rssMB))
         }
 
-        previous = Dictionary(procs.map { ($0.pid, $0.cpuSeconds) },
+        previous = Dictionary(procs.map { ($0.pid, $0) },
                               uniquingKeysWith: { a, _ in a })
         previousDate = now
         return rates
