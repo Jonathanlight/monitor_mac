@@ -111,8 +111,8 @@ franche qu'un état silencieusement mal interprété.
 | `throttle.level` | `normal`, `modere`, `eleve`, `critique` |
 | `throttle.cause` | `aucun`, `chaleur`, `alimentation`, `inconnue` |
 | `throttle.power_source` | `secteur`, `batterie`, `inconnue` |
-| `verdict.level` | `0` correct, `1` tension, `2` charge, `3` surcharge |
-| `verdict.label` | `CORRECT`, `TENSION`, `CHARGE`, `SURCHARGE` |
+| `verdict.level` | `0` sain, `1` correct, `2` tendu, `3` surcharge |
+| `verdict.label` | `SAIN`, `CORRECT`, `TENDU`, `SURCHARGE` |
 | `diagnostics[].severity` | même échelle 0–3 que `verdict.level` |
 
 `throttle.battery.condition` n'est **pas** une énumération : c'est la chaîne
