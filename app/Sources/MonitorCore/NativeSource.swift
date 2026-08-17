@@ -118,10 +118,15 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         // (tache 1) ; `version` garde sa valeur par defaut (1, seule valeur
         // autorisee aujourd'hui par le contrat), `os` et `arch` sont
         // renseignes ici.
+        //
+        // `procsSampledAt: Date()` est provisoire : la tache 2 introduira le
+        // rafraichissement differencie des processus et rendra cette date
+        // juste (celle de l'echantillon `ps`, pas celle de l'instantane).
         return Snapshot(timestamp: Date(), ncpu: ncpu, os: os, arch: arch,
                         cpu: cpu, load: load,
                         memory: memory, swap: swap, throttle: throttle,
                         processes: ranked, procsAvailable: rates != nil,
+                        procsSampledAt: Date(),
                         diagnostics: diagnostics, verdict: verdict)
     }
 

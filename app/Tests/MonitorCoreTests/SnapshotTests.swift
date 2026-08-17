@@ -46,23 +46,23 @@ final class SnapshotTests: XCTestCase {
     }
 
     private func exempleSnapshot() -> Snapshot {
-        Snapshot(
-            timestamp: Date(),
+        let t = Date()
+        return Snapshot(
+            timestamp: t,
             ncpu: 8,
             os: "14.5",
             arch: "arm64",
             cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
             load: LoadSample(m1: 1.0, m5: 1.2, m15: 1.1, percent: 12, trend: .stable),
             memory: MemorySample(usedMB: 4096, totalMB: 16384, wiredMB: 1024,
-                                  compressedMB: 512, percent: 25),
+                                 compressedMB: 512, percent: 25),
             swap: SwapSample(usedMB: 0, totalMB: 1024, percent: 0),
             throttle: ThrottleSample(speedLimit: 100, level: .normal, cause: .aucun,
-                                      powerSource: .secteur,
-                                      battery: BatterySample(percent: nil, condition: nil, cycles: nil)),
-            processes: [],
-            diagnostics: [],
-            verdict: .sain
-        )
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: true, procsSampledAt: t,
+            diagnostics: [], verdict: .sain)
     }
 
     // version, os et arch sont des proprietes de la machine (spec §4.1) : elles
@@ -130,7 +130,7 @@ final class SnapshotTests: XCTestCase {
                                      powerSource: .inconnue,
                                      battery: BatterySample(percent: nil, condition: nil,
                                                             cycles: nil)),
-            processes: [], procsAvailable: false,
+            processes: [], procsAvailable: false, procsSampledAt: Date(),
             diagnostics: [Diagnostic(code: "throttle_unavailable", severity: 1,
                                      message: "Bridage CPU illisible.")],
             verdict: .correct)
@@ -146,5 +146,91 @@ final class SnapshotTests: XCTestCase {
         XCTAssertFalse(back.procsAvailable,
                        "une liste vide seule ne distingue pas ps muet d'une machine calme")
         XCTAssertEqual(back.verdict, .correct)
+    }
+
+    // Le document produit doit etre celui de la spec 4.1, cle pour cle : c'est
+    // le meme schema que monitor_mac.sh --json, et l'historique du jalon 3
+    // l'ecrira tel quel sur disque.
+    func testEncodageAuSchemaDeLaSpec() throws {
+        let data = try JSONEncoder().encode(exempleSnapshot())
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(Set(obj.keys), [
+            "version", "timestamp", "host", "cpu", "load", "mem", "swap",
+            "throttle", "sensors", "verdict", "procs", "diagnostics",
+            "procs_available", "procs_sampled_at",
+        ])
+
+        let host = try XCTUnwrap(obj["host"] as? [String: Any])
+        XCTAssertEqual(host["ncpu"] as? Int, 8)
+        XCTAssertEqual(host["mem_total_mb"] as? Int, 16384)
+        XCTAssertEqual(host["os"] as? String, "14.5")
+        XCTAssertEqual(host["arch"] as? String, "arm64")
+
+        let cpu = try XCTUnwrap(obj["cpu"] as? [String: Any])
+        XCTAssertEqual(Set(cpu.keys), ["busy", "usr", "sys", "idle"])
+
+        let mem = try XCTUnwrap(obj["mem"] as? [String: Any])
+        XCTAssertEqual(mem["used_mb"] as? Int, 4096)
+        XCTAssertEqual(mem["compressed_mb"] as? Int, 512)
+
+        let throttle = try XCTUnwrap(obj["throttle"] as? [String: Any])
+        XCTAssertEqual(throttle["speed_limit"] as? Int, 100)
+        XCTAssertEqual(throttle["power_source"] as? String, "secteur")
+
+        let sensors = try XCTUnwrap(obj["sensors"] as? [String: Any])
+        XCTAssertEqual(sensors["available"] as? Bool, false)
+        XCTAssertTrue(sensors["temp_c"] is NSNull,
+                      "un capteur absent s'ecrit null, pas une cle manquante")
+    }
+
+    // Une mesure absente s'ecrit null explicitement. JSONEncoder omet les cles
+    // nulles par defaut ; le script, lui, ecrit null. Deux representations de
+    // la meme absence obligeraient le lecteur a tester les deux formes.
+    func testLesAbsencesSEcriventNull() throws {
+        let degrade = Snapshot(
+            timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
+            load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .inconnue,
+                                     battery: BatterySample(percent: nil,
+                                                            condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: false, procsSampledAt: Date(),
+            diagnostics: [], verdict: .correct)
+
+        let data = try JSONEncoder().encode(degrade)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertTrue(obj["load"] is NSNull)
+        XCTAssertTrue(obj["mem"] is NSNull)
+        XCTAssertTrue(obj["swap"] is NSNull)
+
+        let host = try XCTUnwrap(obj["host"] as? [String: Any])
+        XCTAssertTrue(host["mem_total_mb"] is NSNull,
+                      "memoire illisible : la taille totale l'est aussi")
+
+        let throttle = try XCTUnwrap(obj["throttle"] as? [String: Any])
+        XCTAssertTrue(throttle["speed_limit"] is NSNull)
+        XCTAssertTrue(throttle["level"] is NSNull)
+        XCTAssertTrue(throttle["cause"] is NSNull)
+    }
+
+    // L'aller-retour reste vrai apres le changement de schema : ce qui est
+    // ecrit doit pouvoir etre relu, sinon l'historique du jalon 3 est un
+    // fichier mort.
+    func testRoundTripAuNouveauSchema() throws {
+        let original = exempleSnapshot()
+        let data = try JSONEncoder().encode(original)
+        let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertEqual(back.ncpu, original.ncpu)
+        XCTAssertEqual(back.os, original.os)
+        XCTAssertEqual(back.verdict, original.verdict)
+        XCTAssertEqual(back.memory?.totalMB, original.memory?.totalMB)
+        XCTAssertEqual(back.sensors.available, original.sensors.available)
+        XCTAssertEqual(back.procsAvailable, original.procsAvailable)
     }
 }

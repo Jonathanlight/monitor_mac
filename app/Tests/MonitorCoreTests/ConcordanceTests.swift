@@ -167,4 +167,42 @@ final class ConcordanceTests: XCTestCase {
         // echelle des deux cotes ; le reste est une divergence de mesure,
         // pas de jugement.
     }
+
+    // Les deux moteurs emettent le meme schema (spec 16.1) : leurs documents
+    // doivent avoir exactement la meme forme, aux deux cles supplementaires du
+    // moteur natif pres. Un champ renomme d'un cote se voit ici, pas six mois
+    // plus tard dans l'application.
+    func testLesDeuxDocumentsOntLaMemeForme() throws {
+        let script = try sortieDuScript()
+
+        let source = NativeSource()
+        _ = try source.snapshot()
+        Thread.sleep(forTimeInterval: 0.5)
+        let natif = try source.snapshot()
+
+        let encodeur = JSONEncoder()
+        encodeur.dateEncodingStrategy = .iso8601
+        let data = try encodeur.encode(natif)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        let supplements: Set<String> = ["procs_available", "procs_sampled_at"]
+        XCTAssertEqual(Set(obj.keys).subtracting(supplements),
+                       Set(script.keys),
+                       "les deux documents n'ont pas les memes cles de premier niveau")
+
+        for bloc in ["host", "cpu", "mem", "swap", "throttle", "sensors", "verdict"] {
+            guard let cote = script[bloc] as? [String: Any] else { continue }
+            let natif = try XCTUnwrap(obj[bloc] as? [String: Any],
+                                      "bloc \(bloc) absent du document natif")
+            XCTAssertEqual(Set(natif.keys), Set(cote.keys),
+                           "le bloc \(bloc) n'a pas les memes cles des deux cotes")
+        }
+
+        if let procScript = (script["procs"] as? [[String: Any]])?.first,
+           let procNatif = (obj["procs"] as? [[String: Any]])?.first {
+            XCTAssertEqual(Set(procNatif.keys), Set(procScript.keys),
+                           "une entree de procs n'a pas les memes cles")
+        }
+    }
 }
