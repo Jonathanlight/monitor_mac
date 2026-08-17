@@ -62,6 +62,22 @@ assert_eq "backspace et form feed" \
 assert_eq "sans argument" \
     '' "$(json_escape)"
 
+printf '\nDiagnostics structures\n'
+
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+diag_add "throttle" 3 "Le CPU est bride."
+diag_add "swap" 2 "Swap actif."
+
+assert_eq "nombre de codes"    "2"        "${#DIAG_CODES[@]}"
+assert_eq "nombre de severites" "2"       "${#DIAG_SEVS[@]}"
+assert_eq "nombre de messages"  "2"       "${#DIAG_MSGS[@]}"
+assert_eq "premier code"       "throttle" "${DIAG_CODES[0]}"
+assert_eq "seconde severite"   "2"        "${DIAG_SEVS[1]}"
+assert_eq "second message"     "Swap actif." "${DIAG_MSGS[1]}"
+assert_eq "texte d affichage"  "Le CPU est bride.\nSwap actif.\n" "$DIAG_LINES"
+
 [ -n "${PROC_FILE:-}" ] && rm -f "$PROC_FILE"
 
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"

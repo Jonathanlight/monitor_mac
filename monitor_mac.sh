@@ -555,41 +555,61 @@ collect_all() {
 
 VERDICT=""; VERDICT_COLOR=""; DIAG_LINES=""
 
+# Diagnostics : une seule source pour deux consommateurs. DIAG_LINES sert a
+# l'affichage terminal, les trois tableaux paralleles servent au mode JSON.
+# Les remplir separement les laisserait diverger a la premiere modification.
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+# Enregistre un diagnostic. Le code est un identifiant stable, insensible a la
+# reformulation du message : c'est lui que l'application teste pour declencher
+# une alerte. La severite suit l'echelle du verdict, de 0 (correct) a 3
+# (surcharge).
+diag_add() {
+    local code="$1" sev="$2" msg="$3"
+    DIAG_CODES[${#DIAG_CODES[@]}]="$code"
+    DIAG_SEVS[${#DIAG_SEVS[@]}]="$sev"
+    DIAG_MSGS[${#DIAG_MSGS[@]}]="$msg"
+    DIAG_LINES="${DIAG_LINES}${msg}\n"
+}
+
 analyze() {
     DIAG_LINES=""
+    DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
     local severity=0
 
     if [ "$SPEED_LIMIT" -lt 100 ]; then
         local lost=$(( 100 - SPEED_LIMIT ))
-        DIAG_LINES="${DIAG_LINES}Le CPU est bride a ${SPEED_LIMIT}% de sa vitesse (${lost}% de performance perdue).\n"
+        local tsev; if [ "$SPEED_LIMIT" -le 40 ]; then tsev=3; else tsev=2; fi
+        diag_add "throttle" "$tsev" "Le CPU est bride a ${SPEED_LIMIT}% de sa vitesse (${lost}% de performance perdue)."
 
         collect_battery_health
         case "$THROTTLE_CAUSE" in
             chaleur)
-                DIAG_LINES="${DIAG_LINES}  Cause : la chaleur (macOS a enregistre une alerte thermique). Verifiez que les grilles ne sont pas obstruees.\n"
+                diag_add "throttle_cause_heat" "$tsev" "  Cause : la chaleur (macOS a enregistre une alerte thermique). Verifiez que les grilles ne sont pas obstruees."
                 ;;
             alimentation)
                 # Le cas trompeur : machine tiede, ventilateurs a fond, et un
                 # bridage severe qui n'a rien de thermique.
-                DIAG_LINES="${DIAG_LINES}  Cause : l'alimentation, pas la chaleur - macOS n'a enregistre aucune alerte thermique."
+                local pmsg="  Cause : l'alimentation, pas la chaleur - macOS n'a enregistre aucune alerte thermique."
                 if [ "$POWER_SOURCE" = "batterie" ]; then
-                    [ -n "$BATT_PCT" ] && DIAG_LINES="${DIAG_LINES} La machine tourne sur batterie a ${BATT_PCT}%."
-                    DIAG_LINES="${DIAG_LINES} Branchez le chargeur.\n"
+                    [ -n "$BATT_PCT" ] && pmsg="${pmsg} La machine tourne sur batterie a ${BATT_PCT}%."
+                    pmsg="${pmsg} Branchez le chargeur."
                 else
-                    [ -n "$BATT_PCT" ] && DIAG_LINES="${DIAG_LINES} Chargeur branche, batterie a ${BATT_PCT}%."
+                    [ -n "$BATT_PCT" ] && pmsg="${pmsg} Chargeur branche, batterie a ${BATT_PCT}%."
                     # Ne rien promettre ici : sur une batterie usee, recharger
                     # ne leve pas forcement le bridage, et annoncer un retour a
                     # la normale qui ne vient pas ferait douter du reste.
-                    DIAG_LINES="${DIAG_LINES} Le bridage peut persister le temps que la batterie remonte, ou tant qu'elle n'est pas remplacee.\n"
+                    pmsg="${pmsg} Le bridage peut persister le temps que la batterie remonte, ou tant qu'elle n'est pas remplacee."
                 fi
+                diag_add "throttle_cause_power" "$tsev" "$pmsg"
                 if [ "$BATT_CONDITION" = "Service Recommended" ] || \
                    [ "$BATT_CONDITION" = "Replace Soon" ] || \
                    [ "$BATT_CONDITION" = "Replace Now" ]; then
-                    DIAG_LINES="${DIAG_LINES}  Batterie declaree \"${BATT_CONDITION}\" par macOS apres ${BATT_CYCLES} cycles : elle ne fournit plus le courant demande, le bridage persistera sur batterie.\n"
+                    diag_add "battery_service" 3 "  Batterie declaree \"${BATT_CONDITION}\" par macOS apres ${BATT_CYCLES} cycles : elle ne fournit plus le courant demande, le bridage persistera sur batterie."
                 fi
                 ;;
             inconnue)
-                DIAG_LINES="${DIAG_LINES}  Cause indeterminee : aucune alerte thermique enregistree alors que la machine est sur secteur.\n"
+                diag_add "throttle_cause_unknown" "$tsev" "  Cause indeterminee : aucune alerte thermique enregistree alors que la machine est sur secteur."
                 ;;
         esac
 
@@ -602,25 +622,25 @@ analyze() {
     fi
 
     if [ "$SWAP_USED_MB" -gt 1024 ]; then
-        DIAG_LINES="${DIAG_LINES}$(fmt_mb $SWAP_USED_MB) de swap actif : la RAM est saturee, le disque compense et tout ralentit.\n"
+        diag_add "swap_critical" 3 "$(fmt_mb $SWAP_USED_MB) de swap actif : la RAM est saturee, le disque compense et tout ralentit."
         [ $severity -lt 3 ] && severity=3
     elif [ "$SWAP_USED_MB" -gt 128 ]; then
-        DIAG_LINES="${DIAG_LINES}$(fmt_mb $SWAP_USED_MB) de swap utilise : la memoire commence a manquer.\n"
+        diag_add "swap_pressure" 2 "$(fmt_mb $SWAP_USED_MB) de swap utilise : la memoire commence a manquer."
         [ $severity -lt 2 ] && severity=2
     fi
 
     if [ "$MEM_PCT" -ge 90 ]; then
-        DIAG_LINES="${DIAG_LINES}Memoire a ${MEM_PCT}% : plus de marge disponible.\n"
+        diag_add "mem_critical" 3 "Memoire a ${MEM_PCT}% : plus de marge disponible."
         [ $severity -lt 3 ] && severity=3
     elif [ "$MEM_PCT" -ge 80 ]; then
         [ $severity -lt 1 ] && severity=1
     fi
 
     if [ "$LOAD_PCT" -ge 200 ]; then
-        DIAG_LINES="${DIAG_LINES}Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la file d'attente est saturee.\n"
+        diag_add "load_saturated" 3 "Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la file d'attente est saturee."
         [ $severity -lt 3 ] && severity=3
     elif [ "$LOAD_PCT" -ge 100 ]; then
-        DIAG_LINES="${DIAG_LINES}Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la machine est au maximum.\n"
+        diag_add "load_max" 2 "Charge moyenne ${LOAD1} pour ${NCPU} threads ($(load_trend)) : la machine est au maximum."
         [ $severity -lt 2 ] && severity=2
     fi
 
@@ -634,14 +654,13 @@ analyze() {
     sys_dominates=$(awk -v u="$CPU_USER" -v s="$CPU_SYS" \
         'BEGIN { print (s > 40 && s > u * 2) ? 1 : 0 }')
     if [ "$sys_dominates" = "1" ]; then
-        DIAG_LINES="${DIAG_LINES}Temps noyau ${CPU_SYS}% contre ${CPU_USER}% utilisateur : la machine se debat au lieu de travailler. Cherchez une boucle de redemarrage plutot qu'un gros processus :\n"
-        DIAG_LINES="${DIAG_LINES}  ls -t ~/Library/Logs/DiagnosticReports | head\n"
+        diag_add "sys_dominant" 2 "Temps noyau ${CPU_SYS}% contre ${CPU_USER}% utilisateur : la machine se debat au lieu de travailler. Cherchez une boucle de redemarrage plutot qu'un gros processus :\n  ls -t ~/Library/Logs/DiagnosticReports | head"
         [ $severity -lt 2 ] && severity=2
     fi
 
     local nguilty; nguilty=$(count_guilty)
     if [ "$nguilty" -gt 0 ]; then
-        DIAG_LINES="${DIAG_LINES}${nguilty} processus depasse(nt) les seuils de surcharge (marques ! ci-dessous).\n"
+        diag_add "guilty_procs" 2 "${nguilty} processus depasse(nt) les seuils de surcharge (marques ! ci-dessous)."
         [ $severity -lt 2 ] && severity=2
     fi
 
