@@ -36,28 +36,16 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         }
         previousTicks = ticks
 
+        // Les trois releves suivants sont optionnels de bout en bout : ni
+        // substitut neutre ici, ni releve fabrique pour le calcul. Un
+        // `MemorySample` a zero eteint `mem_pressure` et `mem_critical`, un
+        // `SwapSample` a zero eteint `swap_pressure` et `swap_critical`, une
+        // charge a zero eteint `load_max` — chaque fois, une mesure manquante
+        // se lit comme une machine qui a de la marge. `Scoring.analyze` prend
+        // desormais les optionnels et emet son propre diagnostic d'absence
+        // pour chacun (ronde de correction de branche).
         let memory = system.memory()
-            ?? MemorySample(usedMB: 0, totalMB: 0, wiredMB: 0, compressedMB: 0, percent: 0)
-
-        // Ecart au brief : `load(ncpu:)` renvoie `LoadSample?` (tache 2), pas
-        // une valeur garantie — `getloadavg` peut echouer, meme si c'est
-        // rarissime sur macOS (aucun cas observe, non testable de maniere
-        // fiable : cf. rapport tache 2). Le champ expose dans le `Snapshot`
-        // reste `nil` dans ce cas : une charge illisible n'est jamais un zero
-        // qui se ferait passer pour une machine au repos.
-        //
-        // `Scoring.analyze` (tache 5), lui, exige une `LoadSample` concrete —
-        // c'est une fonction pure qui ne connait pas la notion d'echec de
-        // lecture. On lui fournit un releve neutre a 0% uniquement pour ce
-        // calcul interne : inoffensif, puisque les seuils de diagnostic
-        // (`load_max` >= 100%, `load_saturated` >= 200%) ne se declenchent
-        // jamais a 0%. L'absence de mesure ne peut donc jamais se travestir
-        // en diagnostic favorable ; elle est en plus signalee explicitement
-        // ci-dessous par un diagnostic dedie.
         let load = system.load(ncpu: ncpu)
-        let loadForScoring = load
-            ?? LoadSample(m1: 0, m5: 0, m15: 0, percent: 0, trend: .stable)
-
         // Le swap n'a pas d'API publique simple ; sysctl le donne.
         let swap = Self.swapSample()
 
@@ -65,21 +53,42 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         let battery = BatterySample(percent: power.batteryPercent(),
                                     condition: health?.condition,
                                     cycles: health?.cycles)
-        let speedLimit = power.speedLimit() ?? 100
+        // `speedLimit` valait `?? 100` — c'est-a-dire que la disparition du
+        // symbole `IOPMCopyCPUPowerStatus` s'annoncait comme un processeur a
+        // pleine vitesse, exactement le contraire de ce qu'on sait. Les trois
+        // champs derives restent donc absents ensemble.
         let source = power.powerSource()
-        let throttle = ThrottleSample(
-            speedLimit: speedLimit,
-            level: PowerMetrics.level(speedLimit: speedLimit),
-            cause: PowerMetrics.cause(speedLimit: speedLimit,
-                                      thermalPressure: power.thermalPressure(),
-                                      source: source,
-                                      condition: battery.condition,
-                                      percent: battery.percent),
-            powerSource: source,
-            battery: battery)
+        let speedLimit = power.speedLimit()
+        let throttle: ThrottleSample
+        if let speedLimit {
+            // `pmset -g therm` n'est lance que si le CPU est effectivement
+            // bride : hors bridage, `cause` vaut `.aucun` sans regarder le
+            // thermique, et payer 50-60 ms de sous-processus a chaque
+            // rafraichissement pour une reponse ignoree n'aurait pas de sens.
+            let thermal = speedLimit < 100 ? power.thermalWarningRecorded() : nil
+            throttle = ThrottleSample(
+                speedLimit: speedLimit,
+                level: PowerMetrics.level(speedLimit: speedLimit),
+                cause: PowerMetrics.cause(speedLimit: speedLimit,
+                                          thermalWarning: thermal,
+                                          source: source,
+                                          condition: battery.condition,
+                                          percent: battery.percent),
+                powerSource: source,
+                battery: battery)
+        } else {
+            throttle = ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                      powerSource: source, battery: battery)
+        }
 
-        let rates = try processes.sample()
-        var samples: [ProcessSample] = rates.map { r in
+        // `ps` qui ne repond pas ne fait plus echouer l'instantane entier :
+        // toutes les autres mesures restent valables, et le classement vide
+        // est signale par `procsAvailable` plutot que confondu avec une
+        // machine sans processus. `guiltyCount` passe a `nil` pour que
+        // `Scoring` dise qu'aucun coupable n'a pu etre cherche, au lieu de
+        // conclure qu'il n'y en a aucun.
+        let rates = try? processes.sample()
+        var samples: [ProcessSample] = (rates ?? []).map { r in
             let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
             return ProcessSample(
                 pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
@@ -88,23 +97,22 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
                 isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
         }
         samples.sort { $0.score > $1.score }
+        // Le classement est tronque a `rankingSize` **avant** le comptage des
+        // coupables, pour que le nombre annonce par `guilty_procs` porte
+        // exactement sur la liste que l'interface montre. Compter sur les 782
+        // processus de la machine produisait un diagnostic inverifiable :
+        // "3 processus depassent les seuils" sans qu'aucun des trois
+        // n'apparaisse nulle part.
+        let ranked = Array(samples.prefix(Scoring.rankingSize))
 
         // Ecart au brief : `analyze` exige desormais `ncpu:` (tache 5), sans
         // valeur par defaut — c'est ce qui permet aux messages de charge de
         // dire "pour N threads" plutot qu'un chiffre nu.
-        let (diags, verdict) = Scoring.analyze(
-            cpu: cpu, load: loadForScoring, memory: memory, swap: swap,
+        let (diagnostics, verdict) = Scoring.analyze(
+            cpu: cpu, load: load, memory: memory, swap: swap,
             throttle: throttle,
-            guiltyCount: samples.filter(\.guilty).count,
+            guiltyCount: rates == nil ? nil : ranked.filter(\.guilty).count,
             ncpu: ncpu)
-
-        var diagnostics = diags
-        if load == nil {
-            diagnostics.append(Diagnostic(
-                code: "load_unavailable", severity: 0,
-                message: "Charge systeme illisible (getloadavg a echoue) : "
-                       + "aucune donnee de charge pour cet instantane."))
-        }
 
         // Ecart au brief : le contrat porte aussi `version`, `os` et `arch`
         // (tache 1) ; `version` garde sa valeur par defaut (1, seule valeur
@@ -113,14 +121,19 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         return Snapshot(timestamp: Date(), ncpu: ncpu, os: os, arch: arch,
                         cpu: cpu, load: load,
                         memory: memory, swap: swap, throttle: throttle,
-                        processes: samples, diagnostics: diagnostics, verdict: verdict)
+                        processes: ranked, procsAvailable: rates != nil,
+                        diagnostics: diagnostics, verdict: verdict)
     }
 
-    static func swapSample() -> SwapSample {
+    /// `nil` si `vm.swapusage` n'a pas repondu. Cette fonction rendait un
+    /// echantillon a zero dans ce cas, c'est-a-dire la signature exacte d'une
+    /// machine qui ne pagine pas — le meilleur des etats annonce a partir
+    /// d'une absence de mesure.
+    static func swapSample() -> SwapSample? {
         var usage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
         guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else {
-            return SwapSample(usedMB: 0, totalMB: 0, percent: 0)
+            return nil
         }
         let used = Int(usage.xsu_used / 1_048_576)
         let total = Int(usage.xsu_total / 1_048_576)

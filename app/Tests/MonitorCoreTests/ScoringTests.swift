@@ -222,4 +222,147 @@ final class ScoringTests: XCTestCase {
         XCTAssertTrue(diags.map(\.code).contains("sys_dominant"),
                       "system 45% > 40 et > 2x user (0) : doit declencher sys_dominant")
     }
+
+    // --- Mesures absentes ---------------------------------------------
+
+    private func mesureAbsente(memory: MemorySample?,
+                               load: LoadSample?,
+                               swap: SwapSample?,
+                               guiltyCount: Int?,
+                               throttle: ThrottleSample? = nil)
+        -> (diagnostics: [Diagnostic], verdict: VerdictLabel) {
+        Scoring.analyze(
+            cpu: CPUSample(busy: 10, user: 8, system: 2, idle: 90),
+            load: load, memory: memory, swap: swap,
+            throttle: throttle ?? ThrottleSample(
+                speedLimit: 100, level: .normal, cause: .aucun,
+                powerSource: .secteur,
+                battery: BatterySample(percent: 90, condition: nil, cycles: nil)),
+            guiltyCount: guiltyCount, ncpu: 8)
+    }
+
+    // Une mesure manquante ne doit jamais se lire comme une mesure rassurante.
+    // Chaque `nil` porte son propre diagnostic, et aucun d'eux ne laisse le
+    // verdict au vert franc.
+    func testChaqueMesureAbsenteEstDite() {
+        let cas: [(String, (diagnostics: [Diagnostic], verdict: VerdictLabel))] = [
+            ("mem_unavailable", mesureAbsente(memory: nil,
+                                              load: LoadSample(m1: 1, m5: 1, m15: 1,
+                                                               percent: 10, trend: .stable),
+                                              swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+                                              guiltyCount: 0)),
+            ("swap_unavailable", mesureAbsente(memory: MemorySample(usedMB: 8000, totalMB: 32768,
+                                                                    wiredMB: 2000, compressedMB: 100,
+                                                                    percent: 25),
+                                               load: LoadSample(m1: 1, m5: 1, m15: 1,
+                                                                percent: 10, trend: .stable),
+                                               swap: nil, guiltyCount: 0)),
+            ("load_unavailable", mesureAbsente(memory: MemorySample(usedMB: 8000, totalMB: 32768,
+                                                                    wiredMB: 2000, compressedMB: 100,
+                                                                    percent: 25),
+                                               load: nil,
+                                               swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+                                               guiltyCount: 0)),
+            ("procs_unavailable", mesureAbsente(memory: MemorySample(usedMB: 8000, totalMB: 32768,
+                                                                      wiredMB: 2000, compressedMB: 100,
+                                                                      percent: 25),
+                                                load: LoadSample(m1: 1, m5: 1, m15: 1,
+                                                                 percent: 10, trend: .stable),
+                                                swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+                                                guiltyCount: nil)),
+        ]
+        for (code, resultat) in cas {
+            XCTAssertTrue(resultat.diagnostics.map(\.code).contains(code),
+                          "mesure absente sans diagnostic : \(code)")
+            XCTAssertNotEqual(resultat.verdict, .sain,
+                              "\(code) : vert franc accorde a une machine qu'on n'a pas regardee")
+            XCTAssertFalse(resultat.diagnostics.map(\.code).contains("all_clear"),
+                           "\(code) : \"rien a signaler\" alors qu'une mesure manque")
+        }
+    }
+
+    // Le cas qui vide le diagnostic central de ce projet : si
+    // IOPMCopyCPUPowerStatus disparait, `throttle`, `throttle_cause_*` et
+    // `battery_service` s'effacent d'un coup. Sans phrase pour le dire, le
+    // verdict passait au vert le jour ou le symbole disparait.
+    func testBridageIllisibleNeDonneJamaisUnVertFranc() {
+        let (diags, verdict) = mesureAbsente(
+            memory: MemorySample(usedMB: 8000, totalMB: 32768, wiredMB: 2000,
+                                 compressedMB: 100, percent: 25),
+            load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 10, trend: .stable),
+            swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+            guiltyCount: 0,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: 90, condition: nil,
+                                                            cycles: nil)))
+        XCTAssertTrue(diags.map(\.code).contains("throttle_unavailable"))
+        XCTAssertNotEqual(verdict, .sain)
+        XCTAssertFalse(diags.map(\.code).contains("all_clear"))
+    }
+
+    // Le chemin "bridage illisible" doit traverser exactement les memes regles
+    // que le chemin normal : c'est la raison d'etre du helper `rest`. Un retour
+    // anticipe qui sauterait la memoire ou la charge rendrait une cecite sur le
+    // bridage aveugle a tout le reste.
+    func testBridageIllisibleNEmpechePasLesAutresDiagnostics() {
+        let (diags, verdict) = mesureAbsente(
+            memory: MemorySample(usedMB: 31129, totalMB: 32768, wiredMB: 3000,
+                                 compressedMB: 500, percent: 95),
+            load: LoadSample(m1: 16, m5: 16, m15: 16, percent: 200, trend: .enHausse),
+            swap: SwapSample(usedMB: 2000, totalMB: 2048, percent: 97),
+            guiltyCount: 3,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: 90, condition: nil,
+                                                            cycles: nil)))
+        let codes = diags.map(\.code)
+        for attendu in ["throttle_unavailable", "mem_critical", "load_saturated",
+                        "swap_critical", "guilty_procs"] {
+            XCTAssertTrue(codes.contains(attendu), "diagnostic perdu : \(attendu)")
+        }
+        XCTAssertEqual(verdict, .surcharge)
+    }
+
+    // Un bridage constate dont la cause n'a pas pu etre lue : le bridage se
+    // dit quand meme, et l'ignorance sur sa cause aussi. Sans cette branche,
+    // un CPU a 20 % s'affichait sans la moindre explication.
+    func testBridageSansCauseLisible() {
+        let (diags, _) = mesureAbsente(
+            memory: MemorySample(usedMB: 8000, totalMB: 32768, wiredMB: 2000,
+                                 compressedMB: 100, percent: 25),
+            load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 10, trend: .stable),
+            swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+            guiltyCount: 0,
+            throttle: ThrottleSample(speedLimit: 20, level: .critique, cause: nil,
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: 90, condition: nil,
+                                                            cycles: nil)))
+        let codes = diags.map(\.code)
+        XCTAssertTrue(codes.contains("throttle"))
+        XCTAssertTrue(codes.contains("throttle_cause_unavailable"))
+        XCTAssertFalse(codes.contains("throttle_cause_heat"),
+                       "une cause illisible n'est pas une cause thermique")
+    }
+
+    // Le vocabulaire des batteries degradees est partage entre la fonction qui
+    // conclut `.alimentation` et celle qui l'explique. Deux listes divergentes
+    // faisaient conclure a l'alimentation sans jamais dire pourquoi.
+    func testChaqueLibelleDegradeProduitBatteryService() {
+        for libelle in PowerMetrics.degradedBatteryConditions {
+            let (diags, _) = mesureAbsente(
+                memory: MemorySample(usedMB: 8000, totalMB: 32768, wiredMB: 2000,
+                                     compressedMB: 100, percent: 25),
+                load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 10, trend: .stable),
+                swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+                guiltyCount: 0,
+                throttle: ThrottleSample(speedLimit: 20, level: .critique,
+                                         cause: .alimentation, powerSource: .secteur,
+                                         battery: BatterySample(percent: 90,
+                                                                condition: libelle,
+                                                                cycles: 1579)))
+            XCTAssertTrue(diags.map(\.code).contains("battery_service"),
+                          "\(libelle) conclut a l'alimentation sans l'expliquer")
+        }
+    }
 }

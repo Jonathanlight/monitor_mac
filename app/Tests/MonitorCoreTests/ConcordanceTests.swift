@@ -1,0 +1,143 @@
+import XCTest
+@testable import MonitorCore
+
+/// Les deux moteurs, cote a cote, sur la meme machine.
+///
+/// Ce test est celui qui manquait. Le moteur natif a passe six revues par
+/// tache et 55 tests en concluant `chaleur` la ou le script conclut
+/// `alimentation` : il lisait `ProcessInfo.thermalState`, que macOS derive en
+/// partie du bridage lui-meme, donc tout bridage devenait de la chaleur. Aucun
+/// test unitaire ne pouvait le voir, parce que chacun des deux moteurs etait
+/// coherent avec lui-meme. Seule la comparaison des deux sorties le montre.
+///
+/// Il coute cher — le script met 35 a 45 secondes la ou le moteur natif met
+/// 300 ms, et c'est precisement la raison d'etre du portage. Ce cout est
+/// assume : ce test est le seul filet qui protege l'accord entre l'outil
+/// eprouve et son remplacant.
+///
+/// Ce qui est compare, et ce qui ne l'est pas : seules les grandeurs que les
+/// deux moteurs doivent lire identiquement. Le verdict et le classement des
+/// processus divergent par conception (le script pondere le score par
+/// l'impact energetique de `top`, inaccessible a `ps` — cf. Ruling 5), et
+/// ne sont donc pas assertes.
+final class ConcordanceTests: XCTestCase {
+
+    private var scriptPath: String {
+        // .../app/Tests/MonitorCoreTests/ConcordanceTests.swift -> racine
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // MonitorCoreTests
+            .deletingLastPathComponent()   // Tests
+            .deletingLastPathComponent()   // app
+            .deletingLastPathComponent()   // racine du depot
+            .appendingPathComponent("monitor_mac.sh")
+            .path
+    }
+
+    private func sortieDuScript() throws -> [String: Any] {
+        guard FileManager.default.isExecutableFile(atPath: scriptPath) else {
+            throw XCTSkip("monitor_mac.sh introuvable ou non executable : \(scriptPath)")
+        }
+        // Borne large : le script met 35 a 45 s sur cette machine bridee a
+        // 20 %, et davantage sous charge.
+        guard let data = GuardedProcess.run(executable: scriptPath,
+                                            arguments: ["--json", "--no-sudo"],
+                                            softTimeout: 180, hardTimeout: 185)
+        else { throw XCTSkip("monitor_mac.sh n'a pas rendu de JSON dans les temps") }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw XCTSkip("sortie de monitor_mac.sh illisible") }
+        return obj
+    }
+
+    func testLesDeuxMoteursConcluentPareil() throws {
+        let script = try sortieDuScript()
+
+        let source = NativeSource()
+        _ = try source.snapshot()
+        Thread.sleep(forTimeInterval: 0.5)
+        let natif = try source.snapshot()
+
+        // --- Proprietes de la machine : identiques ou le portage est faux ---
+
+        let host = try XCTUnwrap(script["host"] as? [String: Any])
+        XCTAssertEqual(host["ncpu"] as? Int, natif.ncpu)
+        XCTAssertEqual(host["arch"] as? String, natif.arch)
+        XCTAssertEqual(host["os"] as? String, natif.os)
+
+        let mem = try XCTUnwrap(script["mem"] as? [String: Any])
+        XCTAssertEqual(mem["total_mb"] as? Int, try XCTUnwrap(natif.memory).totalMB,
+                       "les deux moteurs ne voient pas la meme machine")
+
+        // --- Bridage : le coeur du sujet ---
+
+        let throttle = try XCTUnwrap(script["throttle"] as? [String: Any])
+
+        // Les deux lectures ne sont pas simultanees : le bridage peut bouger
+        // de quelques points entre les deux. Ce qui ne doit jamais differer,
+        // c'est la conclusion — bride ou non.
+        let scriptLimit = try XCTUnwrap(throttle["speed_limit"] as? Int)
+        let natifLimit = try XCTUnwrap(natif.throttle.speedLimit,
+                                       "IOPMCopyCPUPowerStatus muet cote natif")
+        XCTAssertEqual(scriptLimit < 100, natifLimit < 100,
+                       "script \(scriptLimit)% contre natif \(natifLimit)% : "
+                       + "un moteur voit un bridage que l'autre ne voit pas")
+
+        XCTAssertEqual(throttle["power_source"] as? String,
+                       natif.throttle.powerSource.rawValue)
+
+        // Le defaut C1 en une assertion. Les deux moteurs doivent nommer la
+        // meme cause : c'est elle qui decide si l'utilisateur nettoie ses
+        // grilles d'aeration ou fait remplacer sa batterie.
+        XCTAssertEqual(throttle["cause"] as? String,
+                       try XCTUnwrap(natif.throttle.cause).rawValue,
+                       "les deux moteurs ne donnent pas la meme cause au bridage")
+
+        if scriptLimit == natifLimit {
+            XCTAssertEqual(throttle["level"] as? String,
+                           try XCTUnwrap(natif.throttle.level).rawValue)
+        }
+
+        // --- Batterie : meme etat materiel, meme lecture ---
+
+        let batterie = try XCTUnwrap(throttle["battery"] as? [String: Any])
+        XCTAssertEqual(batterie["condition"] as? String, natif.throttle.battery.condition,
+                       "la sante batterie diverge entre les deux lecteurs de system_profiler")
+        XCTAssertEqual(batterie["cycles"] as? Int, natif.throttle.battery.cycles)
+
+        // --- Diagnostics : meme vocabulaire de codes ---
+
+        // Les deux moteurs n'emettent pas forcement les memes diagnostics au
+        // meme instant (charge et memoire bougent). Mais tout code emis par le
+        // moteur natif doit exister dans le vocabulaire du script, sinon
+        // l'interface afficherait un code que l'outil de reference ignore.
+        let codesDuScript = Set(
+            (script["diagnostics"] as? [[String: Any]] ?? [])
+                .compactMap { $0["code"] as? String })
+        let codesDAbsence: Set<String> = [
+            // Propres au moteur natif : le script n'a pas de notion de mesure
+            // absente, il ecrit zero (c'est un des defauts que ce portage
+            // corrige).
+            "throttle_unavailable", "throttle_cause_unavailable",
+            "mem_unavailable", "swap_unavailable", "load_unavailable",
+            "procs_unavailable",
+        ]
+        let vocabulaireConnu: Set<String> = [
+            "throttle", "throttle_cause_heat", "throttle_cause_power",
+            "throttle_cause_unknown", "battery_service",
+            "swap_pressure", "swap_critical", "mem_pressure", "mem_critical",
+            "load_max", "load_saturated", "sys_dominant", "guilty_procs",
+            "all_clear",
+        ]
+        for code in natif.diagnostics.map(\.code) where !codesDAbsence.contains(code) {
+            XCTAssertTrue(vocabulaireConnu.contains(code),
+                          "code inconnu du script : \(code)")
+        }
+
+        // Si le script constate un bridage d'origine electrique, le moteur
+        // natif doit le constater aussi — c'est exactement le diagnostic que
+        // C1 faisait disparaitre.
+        if codesDuScript.contains("battery_service") {
+            XCTAssertTrue(natif.diagnostics.contains { $0.code == "battery_service" },
+                          "le script signale une batterie hors service, pas le moteur natif")
+        }
+    }
+}

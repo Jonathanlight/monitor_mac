@@ -37,35 +37,104 @@ public struct PowerMetrics: Sendable {
         }
     }
 
+    /// Vocabulaire des conditions de batterie degradees, en un seul endroit.
+    ///
+    /// Deux listes existaient : cinq libelles ici pour conclure a
+    /// `.alimentation`, trois dans `Scoring.analyze` pour emettre
+    /// `battery_service`. Une batterie declaree "Check Battery" faisait donc
+    /// conclure `.alimentation` sans que rien n'explique pourquoi — un verdict
+    /// sans sa raison. Les deux lecteurs partagent desormais cette liste.
+    ///
+    /// Elle couvre le vocabulaire des deux modes de `system_profiler` : le
+    /// mode texte ("Service Recommended", "Replace Soon", "Replace Now") et le
+    /// mode `-json` ("Check Battery", "Service Battery"), qui divergeaient au
+    /// meme instant sur cette machine (tache 3, etape 5).
+    public static let degradedBatteryConditions: Set<String> = [
+        "Service Recommended", "Replace Soon", "Replace Now",
+        "Check Battery", "Service Battery",
+    ]
+
     /// La chaleur est la cause la plus connue du bridage, pas la seule : une
     /// batterie usee qui ne fournit plus le courant crete fait brider tout
     /// autant, sur une machine tiede. Les deux pannes ne se soignent pas de la
     /// meme facon, donc on ne conclut pas a la chaleur sans l'avoir verifie.
+    ///
+    /// - Parameter thermalWarning: macOS a-t-il **enregistre** une alerte
+    ///   thermique (cf. `thermalWarningRecorded()`) ? `nil` si le signal n'a
+    ///   pas pu etre lu — on ne peut alors ni conclure a la chaleur ni
+    ///   l'ecarter, et repondre `.alimentation` reviendrait a affirmer une
+    ///   absence d'alerte qu'on n'a pas constatee.
     public static func cause(speedLimit: Int,
-                             thermalPressure: Bool,
+                             thermalWarning: Bool?,
                              source: PowerSource,
                              condition: String?,
                              percent: Int?) -> ThrottleCause {
         guard speedLimit < 100 else { return .aucun }
-        if thermalPressure { return .chaleur }
+        guard let thermalWarning else { return .inconnue }
+        if thermalWarning { return .chaleur }
         if source == .batterie { return .alimentation }
 
-        let degradee = ["Service Recommended", "Replace Soon", "Replace Now",
-                        "Check Battery", "Service Battery"]
-        if let c = condition, degradee.contains(c) { return .alimentation }
+        if let c = condition, degradedBatteryConditions.contains(c) { return .alimentation }
         if let p = percent, p < 20 { return .alimentation }
         return .inconnue
     }
 
-    /// Pression thermique du systeme. `thermalState` ne dit pas la meme chose
-    /// que l'ancienne alerte de `pmset -g therm`, mais elle est publique et
-    /// suffit a repondre a la seule question qui compte ici : la machine
-    /// signale-t-elle qu'elle a chaud ?
-    public func thermalPressure() -> Bool {
-        switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical: return true
-        default: return false
+    /// macOS a-t-il enregistre une alerte thermique ?
+    ///
+    /// C'est la question que pose `monitor_mac.sh` (`pmset -g therm`), et ce
+    /// n'est pas celle a laquelle repond `ProcessInfo.thermalState`, lu ici
+    /// jusqu'a la revue finale. `thermalState` est une **pression thermique
+    /// instantanee**, que macOS derive en partie du `CPU_Speed_Limit`
+    /// lui-meme : le signal est circulaire, tout bridage finit par etre
+    /// annonce comme "chaleur". Mesure sur cette machine, en continu, le
+    /// moteur natif concluait `chaleur` la ou le script conclut
+    /// `alimentation` — et envoyait verifier des grilles d'aeration alors que
+    /// la batterie est declaree `Service Recommended` apres 1579 cycles.
+    ///
+    /// Aucune API IOKit publique ne porte le meme signal : `IOPMrootDomain`
+    /// n'expose ni le niveau d'alerte enregistre ni son historique, et la
+    /// notification `kIOPMThermalWarningNotificationKey` ne renseigne que
+    /// l'etat courant, pas le fait qu'une alerte ait ete enregistree. Le
+    /// signal du script n'a donc qu'une seule source accessible sans
+    /// privileges : `pmset -g therm`. Le sous-processus est un cout accepte —
+    /// mesure a 50-60 ms sur cette machine bridee a 20 % — et il n'est paye
+    /// que lorsque le CPU est effectivement bride (cf. `NativeSource`).
+    ///
+    /// Ce n'est pas une entorse a la regle "ne jamais parser de l'affichage" :
+    /// `pmset -g therm` est la seule publication de ce signal, comme `ps` est
+    /// la seule liste de processus lisible sans privileges (spec §3.1). La
+    /// regle interdit de *deriver une donnee d'une chaine destinee a
+    /// l'affichage alors qu'une mesure existe ailleurs* ; ici, il n'y a pas
+    /// d'ailleurs.
+    ///
+    /// - Returns: `true` si une alerte est enregistree, `false` si macOS dit
+    ///   explicitement le contraire, `nil` si `pmset` n'a pas pu etre lu.
+    public func thermalWarningRecorded() -> Bool? {
+        guard let data = GuardedProcess.run(executable: "/usr/bin/pmset",
+                                            arguments: ["-g", "therm"],
+                                            softTimeout: 3, hardTimeout: 4),
+              let text = String(data: data, encoding: .utf8)
+        else { return nil }
+        return Self.parseThermalWarning(text)
+    }
+
+    /// Reproduit terme a terme le `case` de `collect_throttle`
+    /// (monitor_mac.sh:475-481) : la phrase de negation l'emporte, puis le
+    /// motif `*[Tt]hermal*warning*`. Une sortie vide vaut `nil` — le script
+    /// abandonne aussi la lecture dans ce cas (`[ -z "$out" ] && return 0`).
+    static func parseThermalWarning(_ output: String) -> Bool? {
+        guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
         }
+        if output.contains("No thermal warning level has been recorded") {
+            return false
+        }
+        // Le motif shell accepte n'importe quelle occurrence de
+        // "thermal"/"Thermal" suivie plus loin de "warning" ; on cherche donc
+        // le dernier "warning" et on regarde ce qui le precede.
+        guard let w = output.range(of: "warning", options: .backwards) else { return false }
+        let head = output[..<w.lowerBound]
+        return head.contains("thermal") || head.contains("Thermal")
     }
 
     // MARK: Batterie
@@ -123,35 +192,20 @@ public struct PowerMetrics: Sendable {
     /// processus qui l'ignore (`signal(SIGTERM, SIG_IGN)`) reste bloque
     /// indefiniment, verifie experimentalement par le relecteur (30s
     /// observees sur un binaire de test, potentiellement sans limite). A 10s,
-    /// on envoie `SIGTERM` (sortie propre si le processus cooperer) ; s'il
+    /// on envoie `SIGTERM` (sortie propre si le processus coopere) ; s'il
     /// tourne toujours 2 secondes plus tard, on envoie `SIGKILL`, qui ne peut
     /// etre ni ignore ni differe par un gestionnaire de signal, donc termine
     /// inconditionnellement le processus au plus tard a 12 secondes. Passe
     /// ce delai, la fonction renvoie `(nil, nil)` : une sante batterie
-    /// inconnue est un etat prevu par le contrat.
+    /// inconnue est un etat prevu par le contrat. L'escalade elle-meme vit
+    /// desormais dans `GuardedProcess`, partagee avec `ps` et `pmset`.
     public func batteryHealth() -> (condition: String?, cycles: Int?) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        p.arguments = ["SPPowerDataType"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return (nil, nil) }
-
-        let sigterm = DispatchWorkItem { [p] in p.terminate() }
-        let sigkill = DispatchWorkItem { [p] in
-            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: sigterm)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 12, execute: sigkill)
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        sigterm.cancel()
-        sigkill.cancel()
-
-        guard p.terminationReason == .exit, p.terminationStatus == 0 else { return (nil, nil) }
-        guard let text = String(data: data, encoding: .utf8) else { return (nil, nil) }
+        guard let data = GuardedProcess.run(
+                executable: "/usr/sbin/system_profiler",
+                arguments: ["SPPowerDataType"],
+                softTimeout: 10, hardTimeout: 12),
+              let text = String(data: data, encoding: .utf8)
+        else { return (nil, nil) }
 
         // Premiere occurrence, comme l'awk du script de reference
         // (`{ ...; print $2; exit }`) : sur une configuration multi-batterie,
