@@ -130,21 +130,49 @@ fmt_mb() {
 # Echappe une chaine pour l'insertion dans un document JSON.
 #
 # Les noms de processus viennent de "top" et de "ps" : ce sont des chaines non
-# maitrisees, qui peuvent contenir un guillemet ou un antislash. Un seul
-# caractere non echappe rend tout le document illisible pour le consommateur.
+# maitrisees, qui peuvent contenir un guillemet, un antislash, un saut de
+# ligne ou un octet de controle brut (sequence ANSI, argv forge). Un seul
+# caractere non echappe rend tout le document illisible, voire invalide au
+# sens JSON, pour le consommateur.
 #
 # L'ordre des substitutions n'est pas negociable : l'antislash d'abord, sinon
 # les antislashs introduits par l'echappement des guillemets seraient echappes
 # a leur tour. awk et non sed : le sed de macOS n'interprete pas les sequences
 # d'echappement dans un remplacement.
+#
+# RS="\0" force awk a lire toute l'entree comme un seul enregistrement : la
+# separation par defaut sur "\n" ferait disparaitre silencieusement les sauts
+# de ligne reels au lieu de les echapper. Un octet nul ne peut de toute facon
+# pas transiter dans une variable bash, donc seuls les octets 0x01-0x1F sont
+# a couvrir. La table ctrl[] est construite une fois en BEGIN plutot que
+# d'enumerer les cas dans la boucle. Les formes courtes normalisees par JSON
+# (\b \f \n \r \t) sont ecrites apres la boucle 1-31 pour l'emporter sur la
+# forme generique \uXXXX.
+#
+# "${1:-}" protege l'appel sans argument sous set -u.
 json_escape() {
-    printf '%s' "$1" | awk '
+    printf '%s' "${1:-}" | awk '
+        BEGIN {
+            RS = "\0"
+            for (i = 1; i <= 31; i++) {
+                ctrl[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            }
+            ctrl[sprintf("%c", 8)]  = "\\b"
+            ctrl[sprintf("%c", 9)]  = "\\t"
+            ctrl[sprintf("%c", 10)] = "\\n"
+            ctrl[sprintf("%c", 12)] = "\\f"
+            ctrl[sprintf("%c", 13)] = "\\r"
+        }
         {
             gsub(/\\/, "\\\\")
             gsub(/"/,  "\\\"")
-            gsub(/\t/, "\\t")
-            gsub(/\r/, "\\r")
-            printf "%s", $0
+            out = ""
+            for (i = 1; i <= length($0); i++) {
+                c = substr($0, i, 1)
+                if (c in ctrl) out = out ctrl[c]
+                else           out = out c
+            }
+            printf "%s", out
         }
     '
 }

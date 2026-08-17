@@ -47,6 +47,21 @@ assert_eq "chaine vide" \
 assert_eq "tabulation" \
     'a\tb' "$(json_escape "$(printf 'a\tb')")"
 
+assert_eq "caractere ESC (0x1B)" \
+    'a\u001bb' "$(json_escape "$(printf 'a\033b')")"
+
+assert_eq "octet 0x1F" \
+    'a\u001fb' "$(json_escape "$(printf 'a\x1fb')")"
+
+assert_eq "saut de ligne reel" \
+    'line1\nline2' "$(json_escape "$(printf 'line1\nline2')")"
+
+assert_eq "backspace et form feed" \
+    'a\bb\fc' "$(json_escape "$(printf 'a\bb\fc')")"
+
+assert_eq "sans argument" \
+    '' "$(json_escape)"
+
 [ -n "${PROC_FILE:-}" ] && rm -f "$PROC_FILE"
 
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
