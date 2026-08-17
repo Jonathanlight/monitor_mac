@@ -9,7 +9,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "MonitorCore"),
+        .target(name: "MonitorApp", dependencies: ["MonitorCore"]),
         .executableTarget(name: "monitor-native", dependencies: ["MonitorCore"]),
         .testTarget(name: "MonitorCoreTests", dependencies: ["MonitorCore"]),
+        .testTarget(name: "MonitorAppTests", dependencies: ["MonitorApp"]),
     ]
 )
