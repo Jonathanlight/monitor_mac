@@ -809,6 +809,23 @@ render_verdict() {
     printf '%b' "$DIAG_LINES" | sed 's/^/   /'
 }
 
+# Emet un nombre, ou null si la valeur est vide. Un capteur indisponible n'est
+# pas un capteur qui mesure zero : la difference doit survivre au transport.
+json_num_or_null() {
+    if [ -z "$1" ]; then printf 'null'; else printf '%s' "$1"; fi
+}
+
+# Traduit le libelle du verdict en niveau numerique.
+verdict_level() {
+    case "$VERDICT" in
+        CORRECT)   printf '0' ;;
+        TENSION)   printf '1' ;;
+        CHARGE)    printf '2' ;;
+        SURCHARGE) printf '3' ;;
+        *)         printf '0' ;;
+    esac
+}
+
 # Emet l'etat complet en JSON sur stdout.
 #
 # Aucune couleur, aucune sequence ANSI : ce flux est destine a un programme,
@@ -834,8 +851,30 @@ emit_json() {
 
     local swap_pct=0
     [ "$SWAP_TOTAL_MB" -gt 0 ] && swap_pct=$(( SWAP_USED_MB * 100 / SWAP_TOTAL_MB ))
-    printf '  "swap": { "used_mb": %s, "total_mb": %s, "pct": %s }\n' \
+    printf '  "swap": { "used_mb": %s, "total_mb": %s, "pct": %s },\n' \
         "$SWAP_USED_MB" "$SWAP_TOTAL_MB" "$swap_pct"
+
+    printf '  "throttle": {\n'
+    printf '    "speed_limit": %s,\n'   "$SPEED_LIMIT"
+    printf '    "level": "%s",\n'       "$(json_escape "$THERM_LEVEL")"
+    printf '    "cause": "%s",\n'       "$(json_escape "$THROTTLE_CAUSE")"
+    printf '    "power_source": "%s",\n' "$(json_escape "$POWER_SOURCE")"
+    printf '    "battery": { "pct": %s, "condition": "%s", "cycles": %s }\n' \
+        "$(json_num_or_null "$BATT_PCT")" \
+        "$(json_escape "$BATT_CONDITION")" \
+        "$(json_num_or_null "$BATT_CYCLES")"
+    printf '  },\n'
+
+    local sensors_ok="false"
+    [ -n "$TEMP_C" ] && sensors_ok="true"
+    printf '  "sensors": { "temp_c": %s, "fan_rpm": %s, "power_w": %s, "available": %s },\n' \
+        "$(json_num_or_null "$TEMP_C")" \
+        "$(json_num_or_null "$FAN_RPM")" \
+        "$(json_num_or_null "$POWER_W")" \
+        "$sensors_ok"
+
+    printf '  "verdict": { "level": %s, "label": "%s" }\n' \
+        "$(verdict_level)" "$(json_escape "$VERDICT")"
 
     printf '}\n'
 }

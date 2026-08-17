@@ -116,5 +116,45 @@ assert_eq "memoire utilisee" "22528" \
 
 [ -n "${PROC_FILE:-}" ] && rm -f "$PROC_FILE"
 
+printf '\nJSON : bridage, capteurs, verdict\n'
+
+SPEED_LIMIT=20; THERM_LEVEL="critique"; THROTTLE_CAUSE="alimentation"
+POWER_SOURCE="batterie"; BATT_PCT=26
+BATT_CONDITION="Service Recommended"; BATT_CYCLES=1577
+TEMP_C=""; FAN_RPM=""; POWER_W=""
+VERDICT="SURCHARGE"
+
+JSON_OUT=$(emit_json)
+
+assert_eq "json toujours valide" "ok" \
+    "$(printf '%s' "$JSON_OUT" | python3 -m json.tool >/dev/null 2>&1 && echo ok || echo invalide)"
+
+assert_eq "cause du bridage" "alimentation" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["throttle"]["cause"])')"
+
+assert_eq "condition batterie" "Service Recommended" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["throttle"]["battery"]["condition"])')"
+
+assert_eq "cycles batterie" "1577" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["throttle"]["battery"]["cycles"])')"
+
+assert_eq "capteurs indisponibles" "False" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sensors"]["available"])')"
+
+assert_eq "temperature nulle et non zero" "None" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sensors"]["temp_c"])')"
+
+assert_eq "niveau du verdict" "3" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["level"])')"
+
+TEMP_C=68.32; FAN_RPM=5619; POWER_W=4.41
+JSON_OUT=$(emit_json)
+
+assert_eq "capteurs disponibles" "True" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sensors"]["available"])')"
+
+assert_eq "temperature mesuree" "68.32" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sensors"]["temp_c"])')"
+
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
 [ "$T_KO" -eq 0 ]
