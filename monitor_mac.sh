@@ -606,7 +606,18 @@ analyze() {
                 if [ "$BATT_CONDITION" = "Service Recommended" ] || \
                    [ "$BATT_CONDITION" = "Replace Soon" ] || \
                    [ "$BATT_CONDITION" = "Replace Now" ]; then
-                    diag_add "battery_service" 3 "  Batterie declaree \"${BATT_CONDITION}\" par macOS apres ${BATT_CYCLES} cycles : elle ne fournit plus le courant demande, le bridage persistera sur batterie."
+                    # BATT_CYCLES peut rester vide (lecture system_profiler
+                    # impossible) alors que BATT_CONDITION, lui, est connu.
+                    # Composer la phrase sans jamais interpoler un champ vide :
+                    # "apres  cycles" (double espace, nombre absent) serait une
+                    # phrase cassee, pas seulement une donnee manquante.
+                    local cycles_clause
+                    if [ -n "$BATT_CYCLES" ]; then
+                        cycles_clause=" apres ${BATT_CYCLES} cycles"
+                    else
+                        cycles_clause=" (nombre de cycles indisponible)"
+                    fi
+                    diag_add "battery_service" 3 "  Batterie declaree \"${BATT_CONDITION}\" par macOS${cycles_clause} : elle ne fournit plus le courant demande, le bridage persistera sur batterie."
                 fi
                 ;;
             inconnue)
@@ -1268,9 +1279,15 @@ run_selftest() {
     check "to_mb(1024K)"     "$(to_mb 1024K)" "v == 1"
 
     printf '\n%sSortie JSON%s\n' "$C_BOLD" "$C_RESET"
+    # analyze() n'est autrement appelee que par run_tui et run_report : sans
+    # cet appel, "diagnostics" et "verdict" seraient valides a vide (tableau
+    # vide, niveau 0 par defaut) au lieu de refleter l'etat reellement
+    # collecte ci-dessus. Un document valide mais incomplet ne prouve rien.
+    analyze
     local json_status
     json_status=$(emit_json | python3 -m json.tool >/dev/null 2>&1 && echo 1 || echo 0)
     check "document JSON valide" "$json_status" "v == 1"
+    check "verdict.level dans les bornes" "$VERDICT_LEVEL" "v >= 0 && v <= 3"
 
     printf '\n'
     if [ "$TESTS_KO" -eq 0 ]; then
@@ -1289,16 +1306,22 @@ HAS_SUDO=0
 SUDO_KEEPALIVE_PID=""
 
 ensure_sudo() {
+    # Ces trois printf s'adressent a la personne devant le terminal, pas au
+    # document JSON : stdout ne porte que les donnees produites par l'outil
+    # (le rendu temps reel/--report inclus, qui EST l'interface), stderr
+    # porte ce qui commente son fonctionnement. Sans cette distinction,
+    # "--json" invoque sans "--no-sudo" et sans ticket sudo en cache
+    # ecrirait ce texte sur le flux qu'un programme s'attend a decoder.
     if sudo -n true 2>/dev/null; then
         HAS_SUDO=1
     else
-        printf '%sCe moniteur a besoin de sudo pour lire la temperature du processeur,\n' "$C_BOLD"
-        printf 'la vitesse des ventilateurs et pour liberer la memoire.%s\n\n' "$C_RESET"
+        printf '%sCe moniteur a besoin de sudo pour lire la temperature du processeur,\n' "$C_BOLD" >&2
+        printf 'la vitesse des ventilateurs et pour liberer la memoire.%s\n\n' "$C_RESET" >&2
         if sudo -v; then
             HAS_SUDO=1
         else
             printf '%sSudo refuse. Relance sans --sudo pour un fonctionnement degrade.%s\n' \
-                "$C_RED" "$C_RESET"
+                "$C_RED" "$C_RESET" >&2
             exit 1
         fi
     fi
@@ -1309,14 +1332,17 @@ ensure_sudo() {
 }
 
 cleanup() {
-    # En mode --json, stdout porte le document et rien d'autre : la sequence
-    # de reaffichage du curseur ("tput cnorm") et la reinitialisation couleur
-    # visent un terminal, pas un parseur JSON. Les emettre casserait le
-    # document (donnees supplementaires apres l'accolade fermante).
-    if [ "$MODE" != "json" ]; then
-        tput cnorm 2>/dev/null
-        printf '%s' "${C_RESET:-}"
-    fi
+    # Meme principe que dans ensure_sudo : le reaffichage du curseur et la
+    # reinitialisation couleur s'adressent au terminal qui recupere la main,
+    # pas au document produit par l'outil. Les envoyer sur stderr plutot que
+    # de les conditionner au mode (essaye d'abord, puis retire ici) regle le
+    # probleme une fois pour toutes : aucun mode present ou futur n'a besoin
+    # d'une garde specifique pour que stdout reste pur. En usage interactif,
+    # stderr rejoint le meme terminal que stdout, donc rien ne change a
+    # l'ecran ; en "--json > fichier", ce texte continue d'apparaitre sur le
+    # terminal de l'utilisateur au lieu de polluer le document capture.
+    tput cnorm >&2 2>/dev/null
+    printf '%s' "${C_RESET:-}" >&2
     [ -n "$SUDO_KEEPALIVE_PID" ] && kill "$SUDO_KEEPALIVE_PID" 2>/dev/null
     [ -n "$PROC_FILE" ] && rm -f "$PROC_FILE" "$PROC_FILE.raw" "$PROC_FILE.names" 2>/dev/null
 }

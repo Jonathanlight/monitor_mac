@@ -260,6 +260,15 @@ assert_eq "niveau 3 (SURCHARGE) : level" "3" \
 assert_eq "niveau 3 (SURCHARGE) : label" "SURCHARGE" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"]["label"])')"
 
+# run_selftest() appelle desormais analyze() avant de valider son document
+# JSON (correction de la ronde 1) : sans cet appel, "diagnostics" resterait
+# un tableau vide et "verdict" resterait au niveau par defaut, quel que soit
+# l'etat reel de la machine. Ce test reproduit le meme enchainement
+# (analyze() puis emit_json()) sur un scenario qui garantit un diagnostic,
+# pour couvrir cette regression precisement.
+assert_eq "niveau 3 (SURCHARGE) : diagnostics non vide" "True" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["diagnostics"]) > 0)')"
+
 MEM_PCT=50
 rm -f "$GUILTY_PROC_FILE"
 
@@ -414,6 +423,65 @@ assert_eq "le processus de la derniere ligne est bien present" "procX" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["procs"][1]["name"])')"
 
 rm -f "$NO_TRAILING_NL_PROC_FILE"
+
+printf '\nJSON : condition batterie connue, cycles inconnus -> message correct\n'
+
+# Regression de la ronde 1 : en faisant passer BATT_CYCLES de 0 (une mesure)
+# a vide (une absence de mesure) pour que le document JSON emette null, le
+# message de diagnostic affiche s'est retrouve casse ("apres  cycles",
+# double espace, nombre manquant). BATT_HEALTH_DONE=1 empeche analyze()
+# d'appeler pour de vrai collect_battery_health() (donc system_profiler) et
+# d'ecraser les valeurs forcees ci-dessous.
+GUILTY_PROC_FILE=$(mktemp -t monitor_mac_test); : > "$GUILTY_PROC_FILE"
+PROC_FILE="$GUILTY_PROC_FILE"
+DIAG_LINES=""
+DIAG_CODES=(); DIAG_SEVS=(); DIAG_MSGS=()
+
+NCPU=8; LOAD1=1.0; LOAD5=1.0; LOAD15=1.0; LOAD_PCT=10
+CPU_USER=10; CPU_SYS=5
+SWAP_USED_MB=0; SWAP_TOTAL_MB=2048
+MEM_PCT=50
+BATT_HEALTH_DONE=1
+SPEED_LIMIT=50; THERM_LEVEL="modere"; THROTTLE_CAUSE="alimentation"; POWER_SOURCE="batterie"
+BATT_PCT=40; BATT_CONDITION="Service Recommended"; BATT_CYCLES=""
+
+analyze
+
+BATT_MSG=""
+i=0
+while [ "$i" -lt "${#DIAG_CODES[@]}" ]; do
+    [ "${DIAG_CODES[$i]}" = "battery_service" ] && BATT_MSG="${DIAG_MSGS[$i]}"
+    i=$(( i + 1 ))
+done
+
+assert_eq "message batterie sans double espace ni nombre manquant" \
+    '  Batterie declaree "Service Recommended" par macOS (nombre de cycles indisponible) : elle ne fournit plus le courant demande, le bridage persistera sur batterie.' \
+    "$BATT_MSG"
+
+BATT_CYCLES=1577
+BATT_HEALTH_DONE=""
+MEM_PCT=50
+rm -f "$GUILTY_PROC_FILE"
+
+printf '\n--json sans --no-sudo, stdin ferme : jamais de texte humain sur stdout\n'
+
+# ensure_sudo() peut echouer (pas de ticket sudo en cache, pas de terminal
+# pour un mot de passe) : reproduit ici avec stdin ferme. Avant la ronde 1,
+# ses trois printf de texte humain partaient sur stdout, donc "--json" sans
+# "--no-sudo" ne produisait jamais de document. On ne peut pas presumer de
+# l'etat sudo de la machine qui execute ce test (les deux issues sont
+# legitimes) : la seule chose a interdire absolument, c'est du texte humain
+# sur le flux qu'un programme s'attend a decoder.
+NOSUDO_OUT=$("$(dirname "$0")/../monitor_mac.sh" --json </dev/null 2>/dev/null)
+if [ -z "$NOSUDO_OUT" ]; then
+    NOSUDO_RESULT="ok"
+elif printf '%s' "$NOSUDO_OUT" | python3 -m json.tool >/dev/null 2>&1; then
+    NOSUDO_RESULT="ok"
+else
+    NOSUDO_RESULT="texte humain sur stdout"
+fi
+
+assert_eq "stdout jamais du texte humain quand sudo est indisponible" "ok" "$NOSUDO_RESULT"
 
 printf '\n%d tests reussis, %d echecs\n\n' "$T_OK" "$T_KO"
 [ "$T_KO" -eq 0 ]
