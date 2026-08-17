@@ -21,7 +21,7 @@ VERSION="1.0.0"
 INTERVAL=2          # secondes entre deux rafraichissements
 TOP_N=10            # nombre de processus affiches
 USE_COLOR=1
-MODE="tui"          # tui | report | selftest
+MODE="tui"          # tui | report | selftest | json
 SORT_KEY="score"    # score | cpu | mem | power
 
 # Un echantillon powermetrics est pris toutes les THERMAL_EVERY frames.
@@ -277,7 +277,7 @@ LOAD1=0; LOAD5=0; LOAD15=0; LOAD_PCT=0
 MEM_USED_MB=0; MEM_FREE_MB=0; MEM_WIRED_MB=0; MEM_COMP_MB=0; MEM_PCT=0
 SWAP_USED_MB=0; SWAP_TOTAL_MB=0
 SPEED_LIMIT=100; THERM_LEVEL="normal"; THROTTLE_CAUSE="aucun"
-POWER_SOURCE="inconnue"; BATT_PCT=""; BATT_CONDITION=""; BATT_CYCLES=0
+POWER_SOURCE="inconnue"; BATT_PCT=""; BATT_CONDITION=""; BATT_CYCLES=""
 BATT_HEALTH_DONE=""
 TEMP_C=""; FAN_RPM=""; POWER_W=""
 PROC_FILE=""
@@ -1267,6 +1267,11 @@ run_selftest() {
     check "to_mb(512M-)"     "$(to_mb 512M-)" "v == 512"
     check "to_mb(1024K)"     "$(to_mb 1024K)" "v == 1"
 
+    printf '\n%sSortie JSON%s\n' "$C_BOLD" "$C_RESET"
+    local json_status
+    json_status=$(emit_json | python3 -m json.tool >/dev/null 2>&1 && echo 1 || echo 0)
+    check "document JSON valide" "$json_status" "v == 1"
+
     printf '\n'
     if [ "$TESTS_KO" -eq 0 ]; then
         printf '%s%s tests reussis, aucun echec.%s\n\n' "$C_BGRN" "$TESTS_OK" "$C_RESET"
@@ -1304,10 +1309,16 @@ ensure_sudo() {
 }
 
 cleanup() {
-    tput cnorm 2>/dev/null
+    # En mode --json, stdout porte le document et rien d'autre : la sequence
+    # de reaffichage du curseur ("tput cnorm") et la reinitialisation couleur
+    # visent un terminal, pas un parseur JSON. Les emettre casserait le
+    # document (donnees supplementaires apres l'accolade fermante).
+    if [ "$MODE" != "json" ]; then
+        tput cnorm 2>/dev/null
+        printf '%s' "${C_RESET:-}"
+    fi
     [ -n "$SUDO_KEEPALIVE_PID" ] && kill "$SUDO_KEEPALIVE_PID" 2>/dev/null
     [ -n "$PROC_FILE" ] && rm -f "$PROC_FILE" "$PROC_FILE.raw" "$PROC_FILE.names" 2>/dev/null
-    printf '%s' "${C_RESET:-}"
 }
 
 usage() {
@@ -1321,6 +1332,10 @@ MODES
     (defaut)         interface temps reel, rafraichie toutes les ${INTERVAL}s
     --report         diagnostic unique puis proposition d'arreter des processus
     --self-test      verifie que chaque parseur fonctionne sur cette version de macOS
+    --json           emet l'etat complet en JSON sur la sortie standard,
+                     puis rend la main. Destine aux programmes : ni couleur,
+                     ni mise en forme. Schema documente dans
+                     docs/superpowers/specs/
 
 OPTIONS
     --interval N     intervalle de rafraichissement en secondes (defaut ${INTERVAL})
@@ -1389,6 +1404,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --report)     MODE="report" ;;
         --self-test|--selftest) MODE="selftest" ;;
+        --json)       MODE="json"; USE_COLOR=0 ;;
         --interval)   INTERVAL="${2:-2}"; shift ;;
         --top)        TOP_N="${2:-10}"; shift ;;
         --sort)       SORT_KEY="${2:-score}"; shift ;;
@@ -1424,5 +1440,6 @@ collect_static
 case "$MODE" in
     selftest) run_selftest ;;
     report)   run_report ;;
+    json)     collect_all; analyze; emit_json ;;
     tui)      run_tui ;;
 esac

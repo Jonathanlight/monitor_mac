@@ -148,6 +148,20 @@ assert_eq "condition batterie" "Service Recommended" \
 assert_eq "cycles batterie" "1577" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["throttle"]["battery"]["cycles"])')"
 
+# collect_battery_health() laisse BATT_CYCLES a sa valeur d'initialisation
+# quand system_profiler echoue (return anticipe avant toute affectation).
+# Cette valeur d'initialisation doit etre vide, pas "0" : "0 cycle" est une
+# mesure, une lecture impossible est une absence de mesure. Comme
+# json_num_or_null, sensors.available et battery.pct traitent deja cette
+# distinction, throttle.battery.cycles doit la traiter de la meme facon.
+BATT_CYCLES=""
+JSON_OUT=$(emit_json)
+
+assert_eq "lecture batterie echouee : cycles = null, pas 0" "None" \
+    "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["throttle"]["battery"]["cycles"])')"
+
+BATT_CYCLES=1577
+
 assert_eq "capteurs indisponibles" "False" \
     "$(printf '%s' "$JSON_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sensors"]["available"])')"
 
