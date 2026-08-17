@@ -21,26 +21,52 @@ aurait signalé la boucle le premier jour.
 | Décision | Choix | Raison |
 |---|---|---|
 | Forme | Fenêtre native SwiftUI | place à l'écran pour la liste des processus et les courbes ; vraie `.app` double-cliquable |
-| Moteur | `monitor_mac.sh --json` | réutilise une logique validée par 20 tests ; le script reste utilisable seul |
+| Moteur | API macOS natives + `ps` pour les processus | mesuré : 1,1 s par échantillon contre 44 s par le script (voir §12) |
 | Privilèges | à la demande, action par action | l'app est utilisable sans jamais taper de mot de passe |
 | Périmètre v1 | courbes, alertes, historique persistant, export | les quatre retenus |
 
 ## 3. Architecture
 
 ```
-monitor_mac.sh --json ──► ScriptSource ──► Sampler ──┬──► Vues SwiftUI
-   (logique validée)       (Codable)      (timer 2s) ├──► HistoryStore ──► disque
-                                                      └──► AlertEngine ──► notifications
+API macOS ────┐
+              ├──► NativeSource ──► Sampler ──┬──► Vues SwiftUI
+ps -Ao ───────┘   (MetricsSource)  (timer)    ├──► HistoryStore ──► disque
+                                               └──► AlertEngine ──► notifications
 ```
 
-**Règle structurante : l'application ne parse jamais de l'affichage.** Le script
-gagne un mode `--json` qui émet les données brutes. Le rendu texte existant reste
-intact et indépendant : les deux front-ends consomment la même collecte, aucun ne
-dépend de la mise en forme de l'autre.
+**Règle structurante : l'application ne parse jamais de l'affichage.** Elle lit
+les mesures là où le système les publie, et ne dépend d'aucune mise en forme
+destinée à un humain.
 
-`ScriptSource` implémente un protocole `MetricsSource`. C'est la seule couche qui
-sait qu'un shell existe. Un futur moteur Swift natif serait un second conformant,
-sans qu'une ligne d'interface change.
+`NativeSource` implémente le protocole `MetricsSource`, seule couche qui sache
+comment les mesures sont obtenues. `ScriptSource`, qui lit `monitor_mac.sh
+--json`, reste un second conformant utilisable pour comparer les deux moteurs ou
+diagnostiquer un écart.
+
+### 3.1 D'où vient chaque mesure
+
+| Mesure | Source | Coût mesuré |
+|---|---|---|
+| CPU global (usr/sys/idle) | `host_statistics` HOST_CPU_LOAD_INFO | 18 ms |
+| Mémoire, wired, compressée | `host_statistics64` HOST_VM_INFO64 | < 1 ms |
+| Charge 1/5/15 min | `getloadavg` | < 1 ms |
+| Bridage (`CPU_Speed_Limit`) | `IOPMCopyCPUPowerStatus` | 32 ms |
+| Batterie (charge, source) | `IOPSCopyPowerSourcesInfo` | 15 ms |
+| Liste des processus | `ps -Ao pid,pcpu,rss,comm` | 1035 ms |
+| Santé batterie (cycles, condition) | `system_profiler` | 3 s, lu une fois |
+| Température, ventilateurs | `powermetrics` | privilèges requis, à la demande |
+
+**Pourquoi `ps` et non les API natives pour les processus.** `proc_pid_rusage`
+et `proc_pidinfo` sont refusés par macOS sur les processus appartenant à un autre
+utilisateur. Mesuré sur cette machine : 445 processus lisibles sur 750, et les
+absents sont précisément `WindowServer`, `kernel_task` et `launchd` — les premiers
+consommateurs. Une liste amputée de son sommet ne vaut rien pour un moniteur. `ps`
+les voit tous, sans privilèges, pour 1 s.
+
+**Le pourcentage CPU par processus** se calcule par différence de temps cumulé
+entre deux échantillons consécutifs, jamais en lisant la colonne `%CPU` de `ps` —
+celle-ci rapporte une moyenne depuis le lancement du processus, ce qui masque
+aussi bien un pic récent qu'une accalmie.
 
 ## 4. Contrat JSON
 
@@ -125,7 +151,11 @@ application, avec repli sur « inconnue » plutôt qu'échec.
 | Composant | Responsabilité | Dépend de |
 |---|---|---|
 | `MetricsSource` | protocole : produire un `Snapshot` | — |
-| `ScriptSource` | lance `monitor_mac.sh --json`, décode | `MetricsSource` |
+| `NativeSource` | lit les API macOS et `ps`, assemble le `Snapshot` | `MetricsSource` |
+| `SystemMetrics` | CPU, mémoire, charge, bridage, batterie via API | — |
+| `ProcessSampler` | `ps` + différence de temps cumulé entre échantillons | — |
+| `Scoring` | seuils, score, processus protégés, diagnostics | `Snapshot` |
+| `ScriptSource` | lance `monitor_mac.sh --json`, décode (comparaison, diagnostic) | `MetricsSource` |
 | `Sampler` | boucle de rafraîchissement, publie l'état | `MetricsSource` |
 | `HistoryStore` | anneau mémoire + persistance disque | `Snapshot` |
 | `AlertEngine` | règles de seuil, détection de boucle de crash | `Snapshot` |
@@ -268,37 +298,51 @@ cinq fois plus de temps, et c'est précisément quand la machine souffre qu'on
 veut la regarder. Un moniteur qui met 44 secondes à rendre son verdict est
 inutilisable à l'instant où il servirait.
 
-**Conséquence pour l'étape 2.** Un `Sampler` à 2 s est hors d'atteinte avec
-`ScriptSource`. Trois issues, à trancher avant de construire l'application :
-espacer le rafraîchissement à la minute et l'assumer dans l'interface, réduire
-la collecte du mode JSON à ce qui est réellement rapide, ou basculer sur le
-moteur Swift natif — l'option écartée au moment de la conception, et que cette
-mesure remet en jeu. Le protocole `MetricsSource` a justement été prévu pour
-que ce basculement ne touche pas l'interface.
+**Décision prise : le moteur passe en natif.** Le protocole `MetricsSource`
+avait justement été prévu pour rendre ce basculement possible sans toucher
+l'interface. Mesures comparées, même machine, même bridage :
 
-**Coût en CPU.** Lancer `top` toutes les 2 secondes se voit — le script apparaît
-dans son propre classement. Sur une machine bridée, c'est perceptible. C'est
-précisément ce qu'un moteur Swift natif règlerait, et le protocole
-`MetricsSource` garde cette porte ouverte sans rien réécrire de l'interface.
+| Moteur | Coût par échantillon | Processus visibles |
+|---|---|---|
+| `monitor_mac.sh --json` | 44 000 ms | tous |
+| **API natives + `ps`** | **1 100 ms** | **tous** |
+| API natives seules | 100 ms | 445 / 750 |
+
+**Limite qui subsiste : `ps` coûte 1 seconde.** C'est le poste dominant du
+nouveau moteur, et il n'y a pas mieux sans privilèges — les API natives par
+processus sont refusées sur ce qui ne nous appartient pas. Un rafraîchissement à
+2 s reste donc atteignable, mais avec une seconde de collecte à chaque tour.
+
+Deux conséquences pour l'interface : les jauges globales (CPU, mémoire, charge,
+bridage) peuvent se rafraîchir bien plus vite que la liste des processus, et il
+serait dommage de les faire attendre — les deux cadences doivent être découplées.
+Et sur une machine non bridée, ces mesures sont environ cinq fois plus basses ;
+elles décrivent le pire cas, pas le cas courant.
 
 ## 13. Découpage de l'implémentation
 
 Le périmètre est conséquent pour un seul cycle. Quatre étapes livrables
 séparément, chacune vérifiable :
 
-1. **Mode `--json`** — sortie structurée et diagnostics structurés dans le
-   script, validés par le self-test. Aucun code Swift. Livrable utile seul :
-   `monitor_mac.sh --json` devient scriptable.
-2. **Application minimale** — `MetricsSource`, `ScriptSource`, `Sampler`, les
-   jauges et la liste de processus, le bundle `.app`. Pas d'alertes, pas
-   d'historique disque.
-3. **Actions et privilèges** — arrêt de processus, purge mémoire, activation des
+1. ~~**Mode `--json`**~~ — **livré** (fusionné le 17 août 2026, 15 commits,
+   120 tests unitaires et 22 tests système). `monitor_mac.sh --json` est
+   scriptable et son contrat est verrouillé par des tests. Il n'est plus le
+   moteur de l'application, mais reste utile en ligne de commande et comme
+   référence pour valider le moteur natif.
+2. **Moteur natif** — `MetricsSource`, `NativeSource`, `SystemMetrics`,
+   `ProcessSampler`, `Scoring`. Aucune interface graphique : un exécutable en
+   ligne de commande qui produit le même `Snapshot`, comparable au JSON du
+   script. C'est l'étape qui doit être juste, tout le reste en dépend.
+3. **Application minimale** — `Sampler`, jauges, liste de processus, bundle
+   `.app`. Pas d'alertes, pas d'historique disque.
+4. **Actions et privilèges** — arrêt de processus, purge mémoire, activation des
    capteurs, `PrivilegedRunner`.
-4. **Alertes et historique** — `AlertEngine`, `CrashLoopDetector`,
+5. **Alertes et historique** — `AlertEngine`, `CrashLoopDetector`,
    `HistoryStore`, export du rapport.
 
-L'ordre n'est pas arbitraire : chaque étape s'appuie sur la précédente, et
-l'étape 1 est celle qui doit être juste — tout le reste en dépend.
+Le moteur natif précède l'interface, et sans écran : il se valide en comparant
+sa sortie à celle du script, déjà éprouvée. Construire les vues d'abord
+reviendrait à déboguer deux choses inconnues à la fois.
 
 ## 14. Hors périmètre v1
 
