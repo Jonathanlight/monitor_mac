@@ -3,20 +3,41 @@ import XCTest
 @testable import MonitorCore
 
 /// Source de test : rend ce qu'on lui dit, compte ce qu'on lui demande.
+///
+/// Ronde de correction de la tache 4 : le protocole distingue maintenant
+/// `snapshot()` et `refreshProcesses()`. Les compteurs sont accessibles
+/// depuis le fil `@MainActor` du test alors qu'ils sont incrementes depuis
+/// les fils detaches du `Sampler` : un `NSLock` les protege, sans quoi les
+/// tests de cadence ajoutes ici compteraient faux (Mineur 10 de la relecture).
 final class FakeSource: MetricsSource, @unchecked Sendable {
-    var refreshCount = 0
-    var totalCount = 0
-    var erreurALaProchaine = false
+    private let lock = NSLock()
+    private var _snapshotCount = 0
+    private var _refreshCount = 0
+    private var _erreurALaProchaine = false
+
+    /// Delai simule par `refreshProcesses()` : sert a verifier que les
+    /// jauges continuent de battre pendant que la liste de processus est
+    /// lente a revenir (la propriete centrale du composant, spec 16.3).
+    var refreshDelay: TimeInterval = 0
+
+    var erreurALaProchaine: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _erreurALaProchaine }
+        set { lock.lock(); _erreurALaProchaine = newValue; lock.unlock() }
+    }
+
+    var snapshotCount: Int { lock.lock(); defer { lock.unlock() }; return _snapshotCount }
+    var refreshCount: Int { lock.lock(); defer { lock.unlock() }; return _refreshCount }
 
     struct Boom: Error {}
 
-    func snapshot(refreshingProcesses: Bool) throws -> Snapshot {
-        totalCount += 1
-        if refreshingProcesses { refreshCount += 1 }
-        if erreurALaProchaine {
-            erreurALaProchaine = false
-            throw Boom()
-        }
+    func snapshot() throws -> Snapshot {
+        lock.lock()
+        _snapshotCount += 1
+        let echoue = _erreurALaProchaine
+        if echoue { _erreurALaProchaine = false }
+        lock.unlock()
+        if echoue { throw Boom() }
+
         let t = Date()
         return Snapshot(
             timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
@@ -32,6 +53,13 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
             processes: [], procsAvailable: true, procsSampledAt: t,
             diagnostics: [Diagnostic(code: "all_clear", severity: 0, message: "ok")],
             verdict: .sain)
+    }
+
+    func refreshProcesses() throws {
+        if refreshDelay > 0 { Thread.sleep(forTimeInterval: refreshDelay) }
+        lock.lock()
+        _refreshCount += 1
+        lock.unlock()
     }
 }
 
@@ -58,7 +86,7 @@ final class SamplerTests: XCTestCase {
 
         XCTAssertNotNil(sampler.latest)
         XCTAssertEqual(sampler.latest?.cpu.busy, 42)
-        XCTAssertGreaterThan(source.totalCount, 0)
+        XCTAssertGreaterThan(source.snapshotCount, 0)
     }
 
     // Les sparklines se nourrissent des jauges, une valeur par tour.
@@ -94,10 +122,20 @@ final class SamplerTests: XCTestCase {
             if sampler.lastError != nil { erreurVue = true; break }
             try await Task.sleep(for: .milliseconds(5))
         }
-        sampler.stop()
-
         XCTAssertTrue(erreurVue, "l'erreur n'est pas signalee")
         XCTAssertNotNil(sampler.latest, "l'etat precedent a ete efface par une erreur")
+
+        // Le commentaire de ce test annonce que la boucle ne casse pas : ni
+        // la version d'origine ni la premiere reecriture ne le verifiaient.
+        // Le tour suivant doit reussir et effacer lastError.
+        var repartie = false
+        for _ in 0..<400 {
+            if sampler.lastError == nil { repartie = true; break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        sampler.stop()
+
+        XCTAssertTrue(repartie, "la boucle ne redemarre pas apres l'echec")
     }
 
     func testStopArreteLesHorloges() async throws {
@@ -106,10 +144,57 @@ final class SamplerTests: XCTestCase {
         sampler.start()
         try await Task.sleep(for: .milliseconds(200))
         sampler.stop()
-        let apresArret = source.totalCount
+        let snapshotsApresArret = source.snapshotCount
+        let refreshApresArret = source.refreshCount
         try await Task.sleep(for: .milliseconds(200))
 
-        XCTAssertEqual(source.totalCount, apresArret,
-                       "les horloges tournent encore apres stop()")
+        XCTAssertEqual(source.snapshotCount, snapshotsApresArret,
+                       "l'horloge des jauges tourne encore apres stop()")
+        XCTAssertEqual(source.refreshCount, refreshApresArret,
+                       "l'horloge des processus tourne encore apres stop()")
+    }
+
+    // Rien ne verifiait explicitement que l'horloge des jauges appelle
+    // snapshot() et celle des processus refreshProcesses() : intervertir les
+    // deux dans start() laissait les autres tests verts tout en relancant ps
+    // a la cadence des jauges, ce qui detruit la raison d'etre de la tache.
+    func testChaqueHorlogeAppelleLeBonVerbe() async throws {
+        let source = FakeSource()
+        let sampler = Sampler(source: source, gaugeInterval: 0.05)
+        sampler.start()
+        try await Task.sleep(for: .milliseconds(300))
+        sampler.stop()
+
+        // A 50 ms, l'horloge des jauges doit avoir appele snapshot() plus
+        // d'une fois. L'horloge des processus, plafonnee a 2 s minimum entre
+        // deux tours (source quasi instantanee ici), ne doit en avoir appele
+        // refreshProcesses() qu'une seule fois : le tour immediat de
+        // demarrage.
+        XCTAssertGreaterThan(source.snapshotCount, 1,
+                             "l'horloge des jauges n'appelle pas snapshot() a sa cadence")
+        XCTAssertEqual(source.refreshCount, 1,
+                       "l'horloge des processus a appele refreshProcesses() plus d'une "
+                       + "fois en 300 ms : elle ne respecte pas son propre plancher de 2 s")
+    }
+
+    // La propriete centrale du composant : la liste de processus peut couter
+    // jusqu'a 1,5 s sans jamais bloquer les jauges. Avant la separation des
+    // deux verbes, les deux horloges appelaient la meme methode sur la meme
+    // source ; ce test aurait pu rester vert par accident si l'une bloquait
+    // l'autre a une cadence qui masquait le probleme. Ici, refreshProcesses()
+    // dort volontairement plus longtemps que la fenetre d'observation.
+    func testLesJaugesContinuentPendantUneListeLente() async throws {
+        let source = FakeSource()
+        source.refreshDelay = 0.5
+        let sampler = Sampler(source: source, gaugeInterval: 0.05)
+        sampler.start()
+        try await Task.sleep(for: .milliseconds(400))
+        sampler.stop()
+
+        // 400 ms se situent pendant les 500 ms que dort refreshProcesses().
+        // Si la liste bloquait la boucle des jauges, snapshot() n'aurait ete
+        // appele qu'une fois (le tour immediat de demarrage).
+        XCTAssertGreaterThan(source.snapshotCount, 1,
+                             "les jauges se sont arretees pendant la collecte des processus")
     }
 }

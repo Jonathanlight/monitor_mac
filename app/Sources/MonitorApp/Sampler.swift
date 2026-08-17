@@ -12,6 +12,25 @@ import MonitorCore
 ///
 /// La collecte tourne hors du fil principal ; seul l'etat publie revient
 /// dessus. Une seconde de `ps` ne peut donc jamais figer l'interface.
+///
+/// Ronde de correction de la tache 4 — deux defauts corriges ici :
+///
+/// 1. Les deux horloges appelaient `MetricsSource.snapshot(refreshingProcesses:)`
+///    sur la MEME instance. Comme l'`await` sur la collecte detachee rend la
+///    main a l'acteur principal, les deux fils entraient dans `snapshot`
+///    pendant que l'autre y etait deja — sur machine bridee, `ps` dure 1,5 s
+///    pour des jauges a 1,1 s, le recouvrement est la regle, pas
+///    l'exception. Le protocole distingue maintenant deux verbes
+///    (`snapshot()` et `refreshProcesses()`) : seule l'horloge des jauges
+///    appelle `snapshot()` et publie ; celle des processus appelle
+///    `refreshProcesses()` et ne publie rien. Un seul publieur, donc plus de
+///    publication hors ordre qui ecraserait `latest` par un instantane plus
+///    vieux, et l'anneau d'historique n'est plus nourri qu'une fois par tour
+///    de jauge — il retrouve ses six minutes a 1 s.
+/// 2. `[weak self]` avec un `guard` place hors de la boucle ne protege rien :
+///    `self` reste retenu fortement pour toute la duree de vie de la tache,
+///    tenue elle-meme par `self`. Le `guard` est maintenant a l'interieur du
+///    `while`, repete a chaque tour.
 @MainActor
 public final class Sampler: ObservableObject {
 
@@ -58,18 +77,24 @@ public final class Sampler: ObservableObject {
         guard gaugeTask == nil else { return }
 
         gaugeTask = Task { [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
-                await self.tick(refreshingProcesses: false)
-                try? await Task.sleep(for: .seconds(self.gaugeInterval))
+                guard let self else { return }
+                // Le cout du tour est mesure et deduit du sommeil : sans ca,
+                // la periode reelle vaut intervalle + cout et derive d'autant
+                // plus que la machine souffre — exactement l'inverse de ce
+                // qu'une jauge doit faire.
+                let debut = Date()
+                await self.gaugeTick()
+                let cout = Date().timeIntervalSince(debut)
+                try? await Task.sleep(for: .seconds(max(0, self.gaugeInterval - cout)))
             }
         }
 
         processTask = Task { [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
+                guard let self else { return }
                 let debut = Date()
-                await self.tick(refreshingProcesses: true)
+                await self.processTick()
                 let cout = Date().timeIntervalSince(debut)
                 try? await Task.sleep(for: .seconds(Self.nextProcessDelay(cost: cout)))
             }
@@ -81,11 +106,13 @@ public final class Sampler: ObservableObject {
         processTask?.cancel(); processTask = nil
     }
 
-    private func tick(refreshingProcesses: Bool) async {
+    /// Tour de l'horloge des jauges : le seul verbe qui lit l'etat complet et
+    /// le seul qui publie.
+    private func gaugeTick() async {
         let source = self.source
         // La collecte quitte le fil principal ; l'etat y revient.
         let resultat = await Task.detached(priority: .utility) { () -> Result<Snapshot, Error> in
-            do { return .success(try source.snapshot(refreshingProcesses: refreshingProcesses)) }
+            do { return .success(try source.snapshot()) }
             catch { return .failure(error) }
         }.value
 
@@ -99,6 +126,20 @@ public final class Sampler: ObservableObject {
             // etat valable, avec son age.
             lastError = String(describing: error)
         }
+    }
+
+    /// Tour de l'horloge des processus : relance `ps` via `refreshProcesses()`
+    /// et ne touche a rien de publie. La liste rafraichie n'apparait dans
+    /// l'interface qu'au prochain tour de jauge, qui la lira depuis le cache
+    /// de la source. Une erreur ici n'interrompt pas la boucle : la liste
+    /// precedente reste en cache cote source, ce que `snapshot()` continuera
+    /// de rendre.
+    private func processTick() async {
+        let source = self.source
+        _ = await Task.detached(priority: .utility) { () -> Result<Void, Error> in
+            do { try source.refreshProcesses(); return .success(()) }
+            catch { return .failure(error) }
+        }.value
     }
 
     private func record(_ snap: Snapshot) {

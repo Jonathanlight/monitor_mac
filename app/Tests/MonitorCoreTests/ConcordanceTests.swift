@@ -52,9 +52,11 @@ final class ConcordanceTests: XCTestCase {
         let script = try sortieDuScript()
 
         let source = NativeSource()
-        _ = try source.snapshot(refreshingProcesses: true)
+        try source.refreshProcesses()
+        _ = try source.snapshot()
         Thread.sleep(forTimeInterval: 0.5)
-        let natif = try source.snapshot(refreshingProcesses: true)
+        try source.refreshProcesses()
+        let natif = try source.snapshot()
 
         // --- Proprietes de la machine : identiques ou le portage est faux ---
 
@@ -176,9 +178,11 @@ final class ConcordanceTests: XCTestCase {
         let script = try sortieDuScript()
 
         let source = NativeSource()
-        _ = try source.snapshot(refreshingProcesses: true)
+        try source.refreshProcesses()
+        _ = try source.snapshot()
         Thread.sleep(forTimeInterval: 0.5)
-        let natif = try source.snapshot(refreshingProcesses: true)
+        try source.refreshProcesses()
+        let natif = try source.snapshot()
 
         let encodeur = JSONEncoder()
         encodeur.dateEncodingStrategy = .iso8601

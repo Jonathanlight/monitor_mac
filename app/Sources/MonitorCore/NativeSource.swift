@@ -3,30 +3,64 @@ import Foundation
 
 /// Assemble les mesures en un instantané.
 ///
-/// Deux cadences cohabitent : les compteurs CPU et les temps par processus
-/// demandent une reference precedente, tandis que la sante de la batterie ne
-/// change pas d'une seconde a l'autre et coute 3 secondes a lire — elle n'est
-/// donc lue qu'une fois. `os` et `arch` ne changent jamais non plus : memes
-/// lus a cout negligeable (aucun sous-processus), ils sont mis en cache par
-/// coherence avec le meme principe.
+/// Deux cadences cohabitent, portees par deux verbes separes (`snapshot()` et
+/// `refreshProcesses()`, ronde de correction de la tache 4) : les compteurs
+/// CPU et les temps par processus demandent une reference precedente, tandis
+/// que la sante de la batterie ne change pas d'une seconde a l'autre et coute
+/// 3 secondes a lire — elle n'est donc lue qu'une fois. `os` et `arch` ne
+/// changent jamais non plus : memes lus a cout negligeable (aucun sous-
+/// processus), ils sont calcules une fois dans `init` par coherence avec le
+/// meme principe.
 public final class NativeSource: MetricsSource, @unchecked Sendable {
 
     private let system = SystemMetrics()
     private let power = PowerMetrics()
     private let processes = ProcessSampler()
 
+    /// Proprietaire exclusif du delta CPU. Ronde de correction de la tache 4 :
+    /// dans la conception du `Sampler`, seule l'horloge des jauges appelle
+    /// `snapshot()` — cette propriete n'a donc plus besoin de verrou, mais
+    /// elle ne doit plus jamais etre touchee que par cette seule methode : la
+    /// partager avec un second appelant est precisement ce qui rendait un
+    /// `CPUSample` a zero quand les deux cadences se rejoignaient.
     private var previousTicks: CPUTicks?
-    private var health: (condition: String?, cycles: Int?)?
 
+    /// Cache de processus : ecrit par `refreshProcesses()` (horloge des
+    /// processus), lu par `snapshot()` (horloge des jauges). Ces deux
+    /// methodes tournent sur des fils distincts et se recouvrent des que `ps`
+    /// (250 ms a 1,5 s) deborde un tour de jauge (~1 s) — le cas courant sur
+    /// machine bridee. Sans verrou, une lecture Swift pendant une ecriture
+    /// est une course sur le compteur de references du tableau : sur-
+    /// liberation possible, donc un crash, pas seulement une valeur fausse.
+    private let processLock = NSLock()
     private var lastProcesses: [ProcessSample]?
     private var lastProcessesAt: Date?
 
-    private lazy var os: String = Self.osVersion()
-    private lazy var arch: String = Self.architecture()
+    /// Meme risque que le cache de processus si `health` restait mutable
+    /// sans protection ; verrouille pour la meme raison. Jamais tenu pendant
+    /// les 3 s que coute `batteryHealth()` : on lit hors verrou, on n'ecrit
+    /// sous verrou que le resultat deja obtenu.
+    private let healthLock = NSLock()
+    private var health: (condition: String?, cycles: Int?)?
 
-    public init() {}
+    // `os`/`arch` ne changent jamais pendant la vie du processus : les
+    // calculer une fois dans `init` les rend immuables, donc surs a lire
+    // depuis n'importe quel fil sans verrou — contrairement a `lazy var`,
+    // dont l'initialisation au premier acces n'est pas atomique et pouvait
+    // s'executer deux fois en parallele.
+    private let os: String
+    private let arch: String
 
-    public func snapshot(refreshingProcesses: Bool) throws -> Snapshot {
+    public init() {
+        os = Self.osVersion()
+        arch = Self.architecture()
+    }
+
+    /// Instantane complet. Reutilise TOUJOURS le cache de processus pose par
+    /// `refreshProcesses()` : cette methode ne relance jamais `ps` elle-meme,
+    /// et reste seule proprietaire du delta CPU (`previousTicks`) — voir la
+    /// documentation de la propriete.
+    public func snapshot() throws -> Snapshot {
         let ncpu = ProcessInfo.processInfo.activeProcessorCount
 
         // CPU : sans relevé precedent, on ne peut pas calculer de taux.
@@ -52,10 +86,22 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         // Le swap n'a pas d'API publique simple ; sysctl le donne.
         let swap = Self.swapSample()
 
-        if health == nil { health = power.batteryHealth() }
+        healthLock.lock()
+        var currentHealth = health
+        healthLock.unlock()
+        if currentHealth == nil {
+            // Hors verrou : `batteryHealth()` coute jusqu'a 3 s, et un verrou
+            // tenu pendant ce temps bloquerait `refreshProcesses()` pour rien
+            // — ce champ n'a rien a voir avec la liste de processus.
+            let mesure = power.batteryHealth()
+            healthLock.lock()
+            if health == nil { health = mesure }
+            currentHealth = health
+            healthLock.unlock()
+        }
         let battery = BatterySample(percent: power.batteryPercent(),
-                                    condition: health?.condition,
-                                    cycles: health?.cycles)
+                                    condition: currentHealth?.condition,
+                                    cycles: currentHealth?.cycles)
         // `speedLimit` valait `?? 100` — c'est-a-dire que la disparition du
         // symbole `IOPMCopyCPUPowerStatus` s'annoncait comme un processeur a
         // pleine vitesse, exactement le contraire de ce qu'on sait. Les trois
@@ -84,32 +130,13 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
                                       powerSource: source, battery: battery)
         }
 
-        // `ps` n'est relance que si on le demande. Entre deux echantillons, la
-        // liste precedente est rendue telle quelle avec sa date : une mesure
-        // reutilisee est une mesure datee, jamais une mesure presentee comme
-        // neuve.
-        if refreshingProcesses {
-            if let rates = try? processes.sample() {
-                var samples: [ProcessSample] = rates.map { r in
-                    let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
-                    return ProcessSample(
-                        pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
-                        score: sc,
-                        guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
-                                                 memMB: r.memMB),
-                        isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
-                }
-                samples.sort { $0.score > $1.score }
-                lastProcesses = samples
-                lastProcessesAt = Date()
-            } else {
-                lastProcesses = nil
-                lastProcessesAt = Date()
-            }
-        }
-
+        // La liste vient toujours du cache : c'est `refreshProcesses()` qui
+        // relance `ps`. Une mesure reutilisee est une mesure datee, jamais
+        // une mesure presentee comme neuve.
+        processLock.lock()
         let samples = lastProcesses
         let sampledAt = lastProcessesAt ?? Date()
+        processLock.unlock()
 
         // Le comptage porte sur le classement montre par defaut, pas sur les
         // 780 processus de la machine : un coupable annonce doit etre trouvable
@@ -135,6 +162,37 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
                         processes: samples ?? [], procsAvailable: samples != nil,
                         procsSampledAt: sampledAt,
                         diagnostics: diagnostics, verdict: verdict)
+    }
+
+    /// Relance `ps` et ne met a jour QUE le cache de processus. Ne touche ni
+    /// `previousTicks`, ni rien d'autre : c'est ce qui permet aux deux
+    /// horloges de tourner en parallele sans jamais se disputer autre chose
+    /// que ce cache, protege par `processLock`.
+    public func refreshProcesses() throws {
+        // `ps` s'execute hors verrou : le tenir pendant les 250 ms a 1,5 s
+        // que coute le sous-processus bloquerait `snapshot()`, qui doit
+        // rester libre de battre a sa propre cadence pendant ce temps.
+        if let rates = try? processes.sample() {
+            var samples: [ProcessSample] = rates.map { r in
+                let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
+                return ProcessSample(
+                    pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
+                    score: sc,
+                    guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
+                                             memMB: r.memMB),
+                    isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
+            }
+            samples.sort { $0.score > $1.score }
+            processLock.lock()
+            lastProcesses = samples
+            lastProcessesAt = Date()
+            processLock.unlock()
+        } else {
+            processLock.lock()
+            lastProcesses = nil
+            lastProcessesAt = Date()
+            processLock.unlock()
+        }
     }
 
     /// `nil` si `vm.swapusage` n'a pas repondu. Cette fonction rendait un

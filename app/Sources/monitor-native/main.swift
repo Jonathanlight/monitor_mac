@@ -9,13 +9,17 @@ let args = CommandLine.arguments.dropFirst()
 let source = NativeSource()
 
 if args.contains("--bench") {
-    // Le premier instantane amorce les compteurs : il ne compte pas.
-    _ = try source.snapshot(refreshingProcesses: true)
+    // Le premier instantane amorce les compteurs : il ne compte pas. Le cout
+    // mesure couvre les deux verbes ensemble (rafraichir puis instantane),
+    // comme le faisait l'ancien appel unique.
+    try source.refreshProcesses()
+    _ = try source.snapshot()
     var durations: [Double] = []
     for _ in 0..<3 {
         Thread.sleep(forTimeInterval: 0.5)
         let t0 = Date()
-        _ = try source.snapshot(refreshingProcesses: true)
+        try source.refreshProcesses()
+        _ = try source.snapshot()
         durations.append(Date().timeIntervalSince(t0) * 1000)
     }
     let moyenne = durations.reduce(0, +) / Double(durations.count)
@@ -26,9 +30,11 @@ if args.contains("--bench") {
 }
 
 // Deux instantanes espaces : le premier n'a aucun taux a rapporter.
-_ = try source.snapshot(refreshingProcesses: true)
+try source.refreshProcesses()
+_ = try source.snapshot()
 Thread.sleep(forTimeInterval: 1.0)
-let snap = try source.snapshot(refreshingProcesses: true)
+try source.refreshProcesses()
+let snap = try source.snapshot()
 
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

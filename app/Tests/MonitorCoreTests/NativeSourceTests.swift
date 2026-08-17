@@ -5,9 +5,11 @@ final class NativeSourceTests: XCTestCase {
 
     func testInstantaneComplet() throws {
         let src = NativeSource()
-        _ = try src.snapshot(refreshingProcesses: true)              // amorce les compteurs
+        try src.refreshProcesses()
+        _ = try src.snapshot()              // amorce les compteurs
         Thread.sleep(forTimeInterval: 0.3)
-        let s = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        let s = try src.snapshot()
 
         XCTAssertGreaterThan(s.ncpu, 0)
         XCTAssertTrue(s.cpu.busy >= 0 && s.cpu.busy <= 100)
@@ -25,9 +27,11 @@ final class NativeSourceTests: XCTestCase {
     // top-10 deja trie par score interdit. Le Snapshot porte donc tout.
     func testLaListeEstComplete() throws {
         let src = NativeSource()
-        _ = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        _ = try src.snapshot()
         Thread.sleep(forTimeInterval: 0.3)
-        let s = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        let s = try src.snapshot()
 
         XCTAssertGreaterThan(s.processes.count, 50,
                              "la liste est tronquee : le tri par memoire serait faux")
@@ -41,9 +45,11 @@ final class NativeSourceTests: XCTestCase {
     // diagnostic que l'utilisateur ne peut pas verifier.
     func testGuiltyProcsCompteSurLeTopDix() throws {
         let src = NativeSource()
-        _ = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        _ = try src.snapshot()
         Thread.sleep(forTimeInterval: 0.3)
-        let s = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        let s = try src.snapshot()
 
         let attendu = s.processes.prefix(Scoring.rankingSize).filter(\.guilty).count
         let annonce = s.diagnostics.first { $0.code == "guilty_procs" }
@@ -59,13 +65,15 @@ final class NativeSourceTests: XCTestCase {
     // battre a 1 s pendant que la liste coute une seconde.
     func testSansRafraichissementLaListeEstReutilisee() throws {
         let src = NativeSource()
-        _ = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        _ = try src.snapshot()
         Thread.sleep(forTimeInterval: 0.3)
-        let avec = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        let avec = try src.snapshot()
 
         Thread.sleep(forTimeInterval: 0.3)
         let debut = Date()
-        let sans = try src.snapshot(refreshingProcesses: false)
+        let sans = try src.snapshot()
         let cout = Date().timeIntervalSince(debut)
 
         XCTAssertEqual(sans.processes.map(\.pid), avec.processes.map(\.pid),
@@ -81,7 +89,7 @@ final class NativeSourceTests: XCTestCase {
     // Premier instantane sans liste demandee : il n'y a rien en cache. Une
     // liste vide doit alors s'annoncer indisponible, pas calme.
     func testPremierInstantaneSansListeEstAnnonceIndisponible() throws {
-        let s = try NativeSource().snapshot(refreshingProcesses: false)
+        let s = try NativeSource().snapshot()
         XCTAssertTrue(s.processes.isEmpty)
         XCTAssertFalse(s.procsAvailable)
         XCTAssertTrue(s.diagnostics.map(\.code).contains("procs_unavailable"))
@@ -104,7 +112,9 @@ final class NativeSourceTests: XCTestCase {
     // Le contrat : tout ce que l'interface lira doit survivre a un aller-retour
     // d'encodage.
     func testInstantaneEncodableEtDecodable() throws {
-        let s = try NativeSource().snapshot(refreshingProcesses: true)
+        let src = NativeSource()
+        try src.refreshProcesses()
+        let s = try src.snapshot()
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         let data = try enc.encode(s)
@@ -119,9 +129,11 @@ final class NativeSourceTests: XCTestCase {
     // La raison d'etre de tout ce moteur.
     func testCoutDUnInstantane() throws {
         let src = NativeSource()
-        _ = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        _ = try src.snapshot()
         let t0 = Date()
-        _ = try src.snapshot(refreshingProcesses: true)
+        try src.refreshProcesses()
+        _ = try src.snapshot()
         let ms = Date().timeIntervalSince(t0) * 1000
         print("cout d'un instantane : \(Int(ms)) ms")
         XCTAssertLessThan(ms, 5000, "un instantane doit rester tres loin des 44 s du script")
@@ -131,7 +143,7 @@ final class NativeSourceTests: XCTestCase {
     // c'est le diagnostic pour lequel ce projet existe. `.inconnue` sur une
     // machine bridee signifie que le signal thermique n'a pas ete lu.
     func testCauseDuBridageDetermineeSurMachineBridee() throws {
-        let s = try NativeSource().snapshot(refreshingProcesses: false)
+        let s = try NativeSource().snapshot()
         guard let speedLimit = s.throttle.speedLimit, speedLimit < 100 else {
             throw XCTSkip("machine non bridee : rien a conclure sur la cause")
         }
