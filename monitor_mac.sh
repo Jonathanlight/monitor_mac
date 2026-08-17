@@ -127,6 +127,28 @@ fmt_mb() {
     }'
 }
 
+# Echappe une chaine pour l'insertion dans un document JSON.
+#
+# Les noms de processus viennent de "top" et de "ps" : ce sont des chaines non
+# maitrisees, qui peuvent contenir un guillemet ou un antislash. Un seul
+# caractere non echappe rend tout le document illisible pour le consommateur.
+#
+# L'ordre des substitutions n'est pas negociable : l'antislash d'abord, sinon
+# les antislashs introduits par l'echappement des guillemets seraient echappes
+# a leur tour. awk et non sed : le sed de macOS n'interprete pas les sequences
+# d'echappement dans un remplacement.
+json_escape() {
+    printf '%s' "$1" | awk '
+        {
+            gsub(/\\/, "\\\\")
+            gsub(/"/,  "\\\"")
+            gsub(/\t/, "\\t")
+            gsub(/\r/, "\\r")
+            printf "%s", $0
+        }
+    '
+}
+
 # Barre de progression : bar <pourcentage> <largeur>
 bar() {
     local pct="${1%%.*}" width="$2" ch="${3:-|}"
@@ -1164,6 +1186,13 @@ EOF
 # ---------------------------------------------------------------------------
 # Point d'entree
 # ---------------------------------------------------------------------------
+
+# Permet de sourcer le script pour tester ses fonctions isolement :
+#   MONITOR_MAC_LIB=1 . ./monitor_mac.sh
+# Les fonctions sont alors definies, mais rien ne s'execute.
+if [ "${MONITOR_MAC_LIB:-0}" = "1" ]; then
+    return 0 2>/dev/null || exit 0
+fi
 
 WANT_SUDO=1
 
