@@ -664,26 +664,43 @@ entre l'affichage et le clic. La contrepartie est réelle et assumée : une bouc
 de crash tourne souvent sous un compte de service, et l'application la
 signalera sans pouvoir l'arrêter. Elle nommera alors la commande à taper.
 
-`ProcessSampler` lit donc `pid,uid,pcpu,rss,comm` au lieu de `pid,pcpu,rss,comm`.
-L'`uid` numérique est comparé plutôt que le nom d'utilisateur : un nom peut être
-tronqué par `ps`, un uid non.
+`ProcessSampler` lit donc `pid,uid,time,rss,comm` au lieu de `pid,time,rss,comm`
+(§3.1 : `time` et non `pcpu`, le taux étant calculé par différence entre deux
+relevés). L'`uid` numérique est comparé plutôt que le nom d'utilisateur : un nom
+peut être tronqué par `ps`, un uid non.
 
-**Les capteurs sont alimentés par un seul processus privilégié qui diffuse.**
-`powermetrics` exige `sudo` à chaque invocation, et une invocation par
-échantillon redemanderait le mot de passe toutes les cinq minutes. Le clic sur
-« activer les capteurs » déclenche donc une seule authentification, qui lance un
-`powermetrics` en mode continu ; l'application lit son flux au fil de l'eau.
+**Décision abandonnée : « les capteurs sont alimentés par un seul processus
+privilégié qui diffuse ».** *Écartée le 18 août 2026, pendant le jalon 2. Ce
+qui suit décrit une conception qui n'a pas été retenue et ne doit pas servir de
+base au jalon 3.*
 
-Deux difficultés que ce choix crée et qu'il faut lever avant de construire
-dessus, faute de quoi la conception s'écroule tard :
+L'idée était la suivante : `powermetrics` exige `sudo` à chaque invocation, et
+une invocation par échantillon redemanderait le mot de passe toutes les cinq
+minutes ; le clic sur « activer les capteurs » aurait donc déclenché une seule
+authentification lançant un `powermetrics` en mode continu, dont l'application
+aurait lu le flux au fil de l'eau.
 
-1. `osascript … with administrator privileges` capture la sortie et ne la
-   diffuse pas. Le flux devra probablement transiter par un fichier que
-   l'application lit par incréments.
-2. **Arrêter le processus privilégié demande aussi des privilèges.** Un
-   `powermetrics` lancé en root ne peut pas être tué par l'application. Sans
-   solution, il survit à l'application — un processus root orphelin laissé
-   derrière soi, exactement ce qu'un outil de surveillance ne doit pas produire.
+**Ce qui l'a tuée : §7.** `osascript … with administrator privileges` capture la
+sortie et ne la diffuse pas ; le flux doit donc transiter par un fichier, ce qui
+demande une redirection (`>`) et des arguments séparés par des espaces dans la
+ligne élevée. Or la contrainte de sécurité de §7 impose une liste blanche stricte
+(`^/[A-Za-z0-9/._-]+$`, chemin absolu sans espace ni métacaractère) sur toute
+commande passée à `osascript` — et ces métacaractères sont exactement ceux dont
+l'interdiction protège une exécution en root. Les portes de sortie ont toutes
+été examinées et rejetées : assouplir la liste blanche défait la garantie sur le
+composant le plus dangereux du projet ; écrire nous-mêmes un script à un chemin
+constant puis l'élever offre une escalade vers root à quiconque écrit sous le
+compte de l'utilisateur ; laisser `osascript` capturer sans redirection bloque
+une heure et n'affiche rien en direct. S'y ajoute une deuxième difficulté jamais
+résolue : un `powermetrics` lancé en root ne peut pas être arrêté par
+l'application, et lui survivrait — un processus root orphelin, exactement ce
+qu'un outil de surveillance ne doit pas produire.
 
-Ces deux points font l'objet d'un essai jetable **avant** toute autre tâche du
-jalon 2, sur le modèle de celui des notifications au jalon 1 — qui a payé.
+**Ce qui reste vrai.** Le mécanisme correct existe — assistant privilégié
+installé par `SMJobBless`, ou service XPC — mais il exige une identité de
+signature réelle, que ce projet n'a pas : le bundle est signé ad hoc (§10). Les
+capteurs sortent donc du jalon 2 et forment une étape à part entière, à concevoir
+quand la question de la signature sera posée. En attendant, `sensors.available`
+reste `false` et les trois valeurs nulles — le comportement déjà prévu par §4.2.
+L'essai jetable annoncé ici « avant toute autre tâche du jalon 2 » n'a pas lieu
+d'être : la question qu'il devait trancher l'a été par la contrainte de §7.
