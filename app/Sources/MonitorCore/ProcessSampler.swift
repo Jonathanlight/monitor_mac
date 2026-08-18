@@ -147,9 +147,19 @@ public final class ProcessSampler: @unchecked Sendable {
             else { return [:] }
 
             let margin = size / 8
-            var bufferSize = size + margin
+            let requested = size + margin
             var list = [kinfo_proc](repeating: kinfo_proc(),
-                                    count: bufferSize / MemoryLayout<kinfo_proc>.stride)
+                                    count: requested / MemoryLayout<kinfo_proc>.stride)
+            // La longueur declaree a sysctl doit etre celle reellement
+            // allouee (`list.count * stride`), pas `requested` : les deux ne
+            // coincident que si `requested` est un multiple exact de
+            // `stride`, ce qui n'est pas garanti. Declarer une longueur
+            // superieure a l'allocation reelle, meme de quelques centaines
+            // d'octets, revient a autoriser le noyau a ecrire hors du
+            // tampon — un comportement indefini, dans du code qui existe
+            // precisement pour rendre le composant plus sur (ronde de
+            // correction 3).
+            var bufferSize = list.count * MemoryLayout<kinfo_proc>.stride
             let status = list.withUnsafeMutableBytes { buf -> Int32 in
                 sysctl(&mib, u_int(mib.count), buf.baseAddress, &bufferSize, nil, 0)
             }

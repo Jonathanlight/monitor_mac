@@ -320,8 +320,15 @@ final class KillActionTests: XCTestCase {
     // `arreter(_:)` l'entend.
     func testEstProcessusVivantLitEpermCommeVivant() throws {
         try XCTSkipIf(getuid() == 0, "ce test verifie le cas EPERM, invalide en root")
-        XCTAssertNotEqual(kill(1, 0), 0, "precondition : pas les droits sur launchd")
-        XCTAssertEqual(errno, EPERM, "precondition : l'echec attendu est EPERM")
+        // `errno` est capture dans une locale immediatement apres l'appel,
+        // avant toute assertion XCTest : la machinerie d'assertion peut en
+        // theorie ecrire dans `errno` entre deux lignes, et la lire apres
+        // coup risquerait de constater une precondition qui n'est plus celle
+        // observee au moment de l'appel (ronde de correction 3).
+        let resultat = kill(1, 0)
+        let erreur = errno
+        XCTAssertNotEqual(resultat, 0, "precondition : pas les droits sur launchd")
+        XCTAssertEqual(erreur, EPERM, "precondition : l'echec attendu est EPERM")
         XCTAssertTrue(KillAction.estProcessusVivant(1),
                       "un processus root vivant ne doit pas etre lu comme mort")
     }
