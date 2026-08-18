@@ -646,3 +646,44 @@ caches modifient l'état de la machine, pas seulement son affichage :
   privilèges explicites ; le périmètre par défaut est le cache de l'utilisateur ;
 - la contrainte de sécurité de §7 s'applique sans exception : aucun chemin, aucun
   nom, aucun PID interpolé dans une chaîne passée à `osascript`.
+
+### 16.9 Propriété des processus et cycle de vie des capteurs
+
+*Décidé le 18 août 2026, à livrer au jalon 2.*
+
+**Un processus qui ne vous appartient pas affiche un cadenas, pas un bouton.**
+Arrêter un processus root ou d'un autre utilisateur exige des privilèges. La v1
+ne les élève jamais pour tuer : la liste lit désormais l'`uid` de chaque
+processus, le compare à `getuid()`, et ceux qui ne correspondent pas portent un
+cadenas avec sa raison — au même titre que les processus protégés, et
+cumulables avec eux.
+
+Le raisonnement est celui du refus dur de §16.5 : un `kill` élevé sur un PID lu
+dans une liste qui bouge est irréversible, et le PID peut avoir été recyclé
+entre l'affichage et le clic. La contrepartie est réelle et assumée : une boucle
+de crash tourne souvent sous un compte de service, et l'application la
+signalera sans pouvoir l'arrêter. Elle nommera alors la commande à taper.
+
+`ProcessSampler` lit donc `pid,uid,pcpu,rss,comm` au lieu de `pid,pcpu,rss,comm`.
+L'`uid` numérique est comparé plutôt que le nom d'utilisateur : un nom peut être
+tronqué par `ps`, un uid non.
+
+**Les capteurs sont alimentés par un seul processus privilégié qui diffuse.**
+`powermetrics` exige `sudo` à chaque invocation, et une invocation par
+échantillon redemanderait le mot de passe toutes les cinq minutes. Le clic sur
+« activer les capteurs » déclenche donc une seule authentification, qui lance un
+`powermetrics` en mode continu ; l'application lit son flux au fil de l'eau.
+
+Deux difficultés que ce choix crée et qu'il faut lever avant de construire
+dessus, faute de quoi la conception s'écroule tard :
+
+1. `osascript … with administrator privileges` capture la sortie et ne la
+   diffuse pas. Le flux devra probablement transiter par un fichier que
+   l'application lit par incréments.
+2. **Arrêter le processus privilégié demande aussi des privilèges.** Un
+   `powermetrics` lancé en root ne peut pas être tué par l'application. Sans
+   solution, il survit à l'application — un processus root orphelin laissé
+   derrière soi, exactement ce qu'un outil de surveillance ne doit pas produire.
+
+Ces deux points font l'objet d'un essai jetable **avant** toute autre tâche du
+jalon 2, sur le modèle de celui des notifications au jalon 1 — qui a payé.
