@@ -30,20 +30,37 @@ public final class ProcessSampler: @unchecked Sendable {
 
     public init() {}
 
+    /// `ps` n'a pas repondu dans les temps, ou pas repondu du tout. C'est une
+    /// absence de mesure, jamais une liste vide : une liste vide se lirait
+    /// comme une machine sans processus, donc parfaitement calme.
+    public struct PsIllisible: Error {}
+
+    /// Borne de duree de `ps` (revue finale, I5).
+    ///
+    /// `ps` etait le seul des trois sous-processus du moteur a ne pas passer
+    /// par `GuardedProcess`, alors que deux commentaires affirmaient le
+    /// contraire. C'est aussi le plus expose : il tourne toutes les 2 a 15
+    /// secondes pendant des heures, la ou `system_profiler` ne tourne qu'une
+    /// fois. Un `ps` coince sur un verrou de la table des processus — ce qui
+    /// arrive precisement sur la machine en detresse que cet outil existe pour
+    /// observer — bloquait definitivement un fil du pool cooperatif.
+    ///
+    /// 5 s puis 6 s : vingt fois le cout mesure sur machine bridee (250 ms a
+    /// 1,5 s), assez large pour ne jamais couper une mesure lente, assez court
+    /// pour qu'un blocage se voie au tour suivant.
+    static let softTimeout: TimeInterval = 5
+    static let hardTimeout: TimeInterval = 6
+
     public func raw() throws -> [RawProcess] {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/ps")
         // `time` est le temps CPU cumule : c'est lui qui permet un taux par
         // difference. La colonne `%cpu` de ps rapporte une moyenne depuis le
         // lancement du processus, ce qui masque un pic recent comme une
         // accalmie — elle est inutilisable pour un moniteur.
-        p.arguments = ["-Ao", "pid,time,rss,comm"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        try p.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        guard let data = GuardedProcess.run(executable: "/bin/ps",
+                                            arguments: ["-Ao", "pid,time,rss,comm"],
+                                            softTimeout: Self.softTimeout,
+                                            hardTimeout: Self.hardTimeout)
+        else { throw PsIllisible() }
         return Self.parse(String(decoding: data, as: UTF8.self))
     }
 
