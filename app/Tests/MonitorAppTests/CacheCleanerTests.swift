@@ -13,6 +13,10 @@ final class CacheCleanerTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        // Certains tests rendent la racine illisible : sans restauration des
+        // droits, le menage echouerait et laisserait un dossier derriere lui.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                               ofItemAtPath: racine.path)
         try? FileManager.default.removeItem(at: racine)
     }
 
@@ -28,6 +32,14 @@ final class CacheCleanerTests: XCTestCase {
         // que les tests restent vrais quel que soit le systeme de fichiers.
         let valeurs = try url.resourceValues(forKeys: [.totalFileAllocatedSizeKey])
         return Int64(valeurs.totalFileAllocatedSize ?? octets)
+    }
+
+    /// Rend la racine illisible pour la duree du test, puis restaure les
+    /// droits : sans ca, ni la mesure ni la suppression ne peuvent voir quoi
+    /// que ce soit — c'est exactement le cas « je n'ai pas pu regarder ».
+    private func rendreRacineIllisible() throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0],
+                                              ofItemAtPath: racine.path)
     }
 
     func testMesureAvantDeSupprimer() throws {
@@ -90,12 +102,48 @@ final class CacheCleanerTests: XCTestCase {
         try ecrire("appB/visible.bin", octets: 1024)
         let cleaner = CacheCleaner(racine: racine)
 
-        let avant = cleaner.espaceDisqueRecuperable()
+        let avant = try XCTUnwrap(cleaner.espaceDisqueRecuperable())
         XCTAssertGreaterThan(avant, 1024, "le fichier cache doit etre compte dans la mesure")
 
         let libere = try cleaner.vider()
         XCTAssertEqual(libere, avant, "tout ce qui a ete mesure doit avoir ete libere")
         XCTAssertEqual(cleaner.espaceDisqueRecuperable(), 0)
+    }
+
+    // Une racine devenue illisible n'est pas un cache vide : la mesure doit
+    // dire « je n'ai pas pu regarder » (nil) et non zero, sinon l'interface
+    // affiche « Vider les caches (Zéro octet) » et grise le bouton en
+    // permanence sans jamais dire pourquoi (Ruling 32).
+    func testUneRacineIllisibleRendUneMesureAbsente() throws {
+        try ecrire("appA/fichier.bin", octets: 1000)
+        try rendreRacineIllisible()
+        XCTAssertNil(CacheCleaner(racine: racine).espaceDisqueRecuperable())
+    }
+
+    // Un echec local plus bas dans l'arbre reste opportuniste, comme la
+    // suppression : la mesure existe, elle est simplement partielle. Seul
+    // l'echec sur la racine elle-meme rend la mesure absente.
+    func testUnSousRepertoireIllisibleNAnnulePasLaMesure() throws {
+        let taille = try ecrire("visible.bin", octets: 1000)
+        try ecrire("appA/cache.bin", octets: 2000)
+        let sous = racine.appendingPathComponent("appA")
+        try FileManager.default.setAttributes([.posixPermissions: 0],
+                                              ofItemAtPath: sous.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                                   ofItemAtPath: sous.path)
+        }
+        XCTAssertEqual(CacheCleaner(racine: racine).espaceDisqueRecuperable(), taille)
+    }
+
+    // Le coeur du Ruling 32 : un vidage qui n'a rien pu supprimer doit lever,
+    // pas rendre 0. Rendre 0 fait afficher a l'interface son message de
+    // succes — « Caches vidés : Zéro octet libérés » — apres une action
+    // destructrice qui a echoue.
+    func testUneRacineIllisibleFaitEchouerLeVidage() throws {
+        try ecrire("appA/fichier.bin", octets: 1000)
+        try rendreRacineIllisible()
+        XCTAssertThrowsError(try CacheCleaner(racine: racine).vider()) { _ in }
     }
 
     // Le repertoire par defaut est celui de l'utilisateur, jamais /System ni

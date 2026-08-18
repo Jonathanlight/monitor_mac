@@ -29,9 +29,21 @@ struct ActionBarView: View {
     private let nettoyeur: CacheCleaner
     private let executeur: PrivilegedRunner
 
-    /// `nil` tant que la mesure n'a pas eu lieu ou a echoue : une mesure
-    /// absente ne doit jamais s'afficher comme un zero.
-    @State private var espaceRecuperable: Int64?
+    /// Les trois etats que `CacheCleaner.espaceDisqueRecuperable()` sait
+    /// desormais distinguer, plus celui d'avant la premiere mesure : une
+    /// mesure absente ne doit jamais s'afficher comme un zero, et « je n'ai
+    /// pas pu regarder » doit se dire au lieu de griser le bouton en silence
+    /// (Ruling 32).
+    private enum MesureEspace: Equatable {
+        /// La premiere mesure n'a pas encore rendu la main.
+        case enAttente
+        /// La racine du cache n'a pas pu etre lue.
+        case indisponible
+        /// Mesure faite, en octets (0 = rien a recuperer).
+        case connue(Int64)
+    }
+
+    @State private var espaceRecuperable: MesureEspace = .enAttente
     @State private var mesureEnCours = false
 
     @State private var confirmationPurge = false
@@ -90,6 +102,11 @@ struct ActionBarView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+            if let messageMesure {
+                Text(messageMesure)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             if let messageSucces {
                 Text(messageSucces)
                     .font(.caption)
@@ -103,13 +120,23 @@ struct ActionBarView: View {
     /// Desactive tant que la mesure est absente ou nulle : proposer de
     /// supprimer zero octet est un bouton qui ment.
     private var boutonVidageActif: Bool {
-        guard let espaceRecuperable else { return false }
-        return espaceRecuperable > 0
+        if case .connue(let octets) = espaceRecuperable { return octets > 0 }
+        return false
     }
 
     private var libelleBoutonVidage: String {
-        guard let espaceRecuperable else { return "Vider les caches" }
-        return "Vider les caches (\(formate(espaceRecuperable)))"
+        if case .connue(let octets) = espaceRecuperable {
+            return "Vider les caches (\(formate(octets)))"
+        }
+        return "Vider les caches"
+    }
+
+    /// Le bouton est grise dans deux cas tres differents — rien a recuperer,
+    /// et mesure impossible — et seul le second demande une explication : un
+    /// bouton eteint sans raison affichee passe pour une panne.
+    private var messageMesure: String? {
+        guard espaceRecuperable == .indisponible else { return nil }
+        return "Espace récupérable inconnu : le dossier de cache n'a pas pu être lu."
     }
 
     private func formate(_ octets: Int64) -> String {
@@ -125,7 +152,7 @@ struct ActionBarView: View {
         let mesure = await Task.detached(priority: .utility) {
             nettoyeur.espaceDisqueRecuperable()
         }.value
-        espaceRecuperable = mesure
+        espaceRecuperable = mesure.map(MesureEspace.connue) ?? .indisponible
         mesureEnCours = false
     }
 
@@ -179,7 +206,11 @@ struct ActionBarView: View {
             case .success(let liberes):
                 messageSucces = "Caches vidés : \(formate(liberes)) libérés."
             case .failure(let erreur):
-                messageErreur = "Échec du vidage des caches : \(erreur)."
+                // Cette branche n'etait pas atteignable tant que `vider()`
+                // rendait 0 au lieu de lever (Ruling 32) ; elle l'est
+                // desormais, et `localizedDescription` dit ce que le systeme
+                // a refuse plutot que d'imprimer une erreur brute.
+                messageErreur = "Échec du vidage des caches : \(erreur.localizedDescription)"
             }
 
             // La mesure affichee doit refleter ce qui reste, pas ce qui
