@@ -52,7 +52,7 @@ diagnostiquer un écart.
 | Charge 1/5/15 min | `getloadavg` | < 1 ms |
 | Bridage (`CPU_Speed_Limit`) | `IOPMCopyCPUPowerStatus` | 32 ms |
 | Batterie (charge, source) | `IOPSCopyPowerSourcesInfo` | 15 ms |
-| Liste des processus | `ps -Ao pid,pcpu,rss,comm` | 1035 ms |
+| Liste des processus | `ps -Ao pid,uid,time,rss,comm` | 1035 ms |
 | Santé batterie (cycles, condition) | `system_profiler` | 3 s, lu une fois |
 | Température, ventilateurs | `powermetrics` | privilèges requis, à la demande |
 
