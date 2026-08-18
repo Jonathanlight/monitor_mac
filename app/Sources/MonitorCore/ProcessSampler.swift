@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct RawProcess: Sendable, Equatable {
@@ -6,6 +7,15 @@ public struct RawProcess: Sendable, Equatable {
     public let name: String
     public let cpuSeconds: Double
     public let rssMB: Int
+    /// `nil` si `ProcessSampler.startTimes()` n'a pas trouve ce PID (sysctl
+    /// echoue, ou processus disparu entre le `ps` et la lecture sysctl).
+    public let startedAt: Date?
+
+    public init(pid: Int32, uid: uid_t, name: String, cpuSeconds: Double,
+                rssMB: Int, startedAt: Date? = nil) {
+        self.pid = pid; self.uid = uid; self.name = name
+        self.cpuSeconds = cpuSeconds; self.rssMB = rssMB; self.startedAt = startedAt
+    }
 }
 
 public struct ProcessRate: Sendable, Equatable {
@@ -14,6 +24,13 @@ public struct ProcessRate: Sendable, Equatable {
     public let name: String
     public let cpuPercent: Double
     public let memMB: Int
+    public let startedAt: Date?
+
+    public init(pid: Int32, uid: uid_t, name: String, cpuPercent: Double,
+                memMB: Int, startedAt: Date? = nil) {
+        self.pid = pid; self.uid = uid; self.name = name
+        self.cpuPercent = cpuPercent; self.memMB = memMB; self.startedAt = startedAt
+    }
 }
 
 /// Un releve de `ps`, et la seule chose qui distingue un releve mesure d'un
@@ -83,7 +100,79 @@ public final class ProcessSampler: @unchecked Sendable {
                                             softTimeout: Self.softTimeout,
                                             hardTimeout: Self.hardTimeout)
         else { throw PsIllisible() }
-        return Self.parse(String(decoding: data, as: UTF8.self))
+        let procs = Self.parse(String(decoding: data, as: UTF8.self))
+        // Deux appels distincts (le sous-processus `ps`, puis ce sysctl en
+        // processus) ne sont jamais rigoureusement au meme instant : un
+        // processus lance entre les deux n'a pas de date ici, un processus
+        // mort entre les deux n'apparait plus dans `starts`. Dans les deux
+        // cas `startedAt` reste `nil` plutot que d'inventer une date — voir
+        // le commentaire de `ProcessSample.startedAt`.
+        let starts = Self.startTimes()
+        return procs.map { p in
+            RawProcess(pid: p.pid, uid: p.uid, name: p.name,
+                      cpuSeconds: p.cpuSeconds, rssMB: p.rssMB,
+                      startedAt: starts[p.pid])
+        }
+    }
+
+    /// Date de lancement de chaque processus vivant, lue par sysctl
+    /// (`KERN_PROC_ALL`), en processus et sans fork.
+    ///
+    /// `ps -o lstart` rendrait la meme information sous forme de texte
+    /// destine a l'affichage (format et fuseau varient) : la regle qui
+    /// interdit de deriver une donnee d'une chaine d'affichage s'applique
+    /// ici precisement parce que la mesure existe ailleurs, via
+    /// `kinfo_proc.kp_proc.p_starttime` (meme raisonnement que
+    /// `PowerMetrics.thermalWarningRecorded`, pour la raison inverse : ici
+    /// la mesure structuree existe, donc on ne touche pas au texte).
+    ///
+    /// Rendu vide si l'appel sysctl echoue : les dates de lancement
+    /// deviennent alors indisponibles pour ce tour, pas une erreur fatale —
+    /// `raw()` continue de fonctionner sans elles, `startedAt` restant `nil`
+    /// pour chaque processus concerne.
+    public static func startTimes() -> [Int32: Date] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0
+        else { return [:] }
+
+        let count = size / MemoryLayout<kinfo_proc>.stride
+        var list = [kinfo_proc](repeating: kinfo_proc(), count: count)
+        let status = list.withUnsafeMutableBytes { buf -> Int32 in
+            sysctl(&mib, u_int(mib.count), buf.baseAddress, &size, nil, 0)
+        }
+        guard status == 0 else { return [:] }
+
+        let actual = size / MemoryLayout<kinfo_proc>.stride
+        var result: [Int32: Date] = [:]
+        for i in 0..<actual {
+            let kp = list[i]
+            let tv = kp.kp_proc.p_starttime
+            guard tv.tv_sec > 0 else { continue }
+            let seconds = TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000
+            result[kp.kp_proc.p_pid] = Date(timeIntervalSince1970: seconds)
+        }
+        return result
+    }
+
+    /// Reduit un chemin d'executable a son dernier composant, ex.
+    /// "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ->
+    /// "Google Chrome".
+    ///
+    /// Fonction unique et partagee entre `parse` (ci-dessous) et
+    /// `KillAction.reelle()` : deux implementations de la meme regle
+    /// existaient, avec des replis deja divergents sur un chemin degenere
+    /// (ronde de correction 1, Ruling 21) — si l'une des deux avait ete
+    /// modifiee seule, tous les arrets auraient fini par accuser un
+    /// recyclage de PID a tort, avec une suite de tests restee verte
+    /// puisque rien ne couvrait `KillAction.reelle()`.
+    ///
+    /// Repli sur le chemin entier quand aucun "/" n'y figure (nom deja nu)
+    /// ou quand le chemin est degenere (ex. "/" seul, sans composant apres
+    /// le dernier separateur) : la fonction ne rend jamais une chaine vide
+    /// pour un chemin non vide.
+    public static func normalizedName(from path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
     }
 
     public static func parse(_ output: String) -> [RawProcess] {
@@ -112,7 +201,7 @@ public final class ProcessSampler: @unchecked Sendable {
             else { continue }
 
             let path = parts[4].trimmingCharacters(in: .whitespaces)
-            let name = path.split(separator: "/").last.map(String.init) ?? path
+            let name = normalizedName(from: path)
             guard !name.isEmpty else { continue }
 
             result.append(RawProcess(pid: pid, uid: uid, name: name,
@@ -175,7 +264,8 @@ public final class ProcessSampler: @unchecked Sendable {
             let percent = Self.computePercent(previous: previous[p.pid],
                                               current: p, elapsed: elapsed)
             rates.append(ProcessRate(pid: p.pid, uid: p.uid, name: p.name,
-                                     cpuPercent: percent, memMB: p.rssMB))
+                                     cpuPercent: percent, memMB: p.rssMB,
+                                     startedAt: p.startedAt))
         }
 
         previous = Dictionary(procs.map { ($0.pid, $0) },

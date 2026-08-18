@@ -253,11 +253,28 @@ public struct ProcessSample: Codable, Sendable, Equatable {
     /// processus portent un cadenas au lieu d'un bouton, comme les proteges,
     /// et les deux etats se cumulent.
     public let isOwned: Bool
+    /// Instant de lancement du processus, lu par sysctl (`KERN_PROC_ALL`,
+    /// `kinfo_proc.kp_proc.p_starttime`) — jamais par `ps -o lstart`, un texte
+    /// destine a l'affichage la ou une mesure existe deja ailleurs.
+    ///
+    /// Le nom seul ne suffit pas a identifier un processus :
+    /// `ProcessSampler.computePercent` le sait deja pour le taux CPU (les
+    /// homonymes sont le cas courant avec des processus auxiliaires relances
+    /// en boucle), et c'est le composant irreversible — `KillAction` — qui en
+    /// avait le plus besoin. Deux gardes valent mieux qu'une seule quand
+    /// l'erreur est irreversible (ronde de correction 1, Ruling 20).
+    ///
+    /// `nil` si la date n'a pas pu etre lue pour ce PID (sysctl echoue ou
+    /// processus absent de l'instantane sysctl au moment du releve `ps`) : un
+    /// composant qui ne dispose pas de cette seconde mesure se rabat sur le
+    /// nom seul plutot que de refuser par prudence excessive.
+    public let startedAt: Date?
     public init(pid: Int32, name: String, cpu: Double, memMB: Int,
-                score: Double, guilty: Bool, isProtected: Bool, isOwned: Bool) {
+                score: Double, guilty: Bool, isProtected: Bool, isOwned: Bool,
+                startedAt: Date? = nil) {
         self.pid = pid; self.name = name; self.cpu = cpu; self.memMB = memMB
         self.score = score; self.guilty = guilty; self.isProtected = isProtected
-        self.isOwned = isOwned
+        self.isOwned = isOwned; self.startedAt = startedAt
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -265,6 +282,7 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         case memMB = "mem_mb"
         case isProtected = "protected"
         case isOwned = "owned"
+        case startedAt = "started_at"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -281,6 +299,10 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         try c.encode(guilty, forKey: .guilty)
         try c.encode(isProtected, forKey: .isProtected)
         try c.encode(isOwned, forKey: .isOwned)
+        // `encode` et non `encodeIfPresent`, comme les autres mesures
+        // optionnelles de ce fichier : l'absence s'ecrit null, la cle reste
+        // presente.
+        try c.encode(startedAt, forKey: .startedAt)
     }
 
     public init(from decoder: Decoder) throws {
@@ -293,6 +315,9 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         guilty = try c.decode(Bool.self, forKey: .guilty)
         isProtected = try c.decode(Bool.self, forKey: .isProtected)
         isOwned = try c.decode(Bool.self, forKey: .isOwned)
+        // Absente d'un document plus ancien ou d'un producteur qui n'a pas
+        // cette notion : `nil`, symetrique de l'encodage ci-dessus.
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
     }
 }
 

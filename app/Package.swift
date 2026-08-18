@@ -14,6 +14,6 @@ let package = Package(
         .executableTarget(name: "monitor-native", dependencies: ["MonitorCore"]),
         .executableTarget(name: "MonitorMac", dependencies: ["MonitorApp", "MonitorCore"]),
         .testTarget(name: "MonitorCoreTests", dependencies: ["MonitorCore"]),
-        .testTarget(name: "MonitorAppTests", dependencies: ["MonitorApp"]),
+        .testTarget(name: "MonitorAppTests", dependencies: ["MonitorApp", "MonitorCore"]),
     ]
 )

@@ -224,11 +224,13 @@ final class ConcordanceTests: XCTestCase {
                              + "honnete (spec 16.2)")
 
         if let procScript = procsScript.first, let procNatif = procsNatif.first {
-            // `owned` est propre au moteur natif, comme `procs_available` /
-            // `procs_sampled_at` / `procs_failed` au premier niveau
-            // (`supplements` plus haut) : le script n'a pas de notion d'uid,
-            // donc pas de notion de propriete du processus.
-            let procSupplements: Set<String> = ["owned"]
+            // `owned` et `started_at` sont propres au moteur natif, comme
+            // `procs_available` / `procs_sampled_at` / `procs_failed` au
+            // premier niveau (`supplements` plus haut) : le script n'a ni
+            // notion d'uid (donc pas de propriete du processus) ni acces a
+            // `sysctl(KERN_PROC_ALL)` depuis le shell pour dater un
+            // lancement (ronde de correction 1, Ruling 20).
+            let procSupplements: Set<String> = ["owned", "started_at"]
             XCTAssertEqual(Set(procNatif.keys).subtracting(procSupplements),
                            Set(procScript.keys),
                            "une entree de procs n'a pas les memes cles")
