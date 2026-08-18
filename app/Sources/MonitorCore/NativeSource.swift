@@ -179,7 +179,7 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
                         cpu: cpu, load: load,
                         memory: memory, swap: swap, throttle: throttle,
                         processes: samples ?? [], procsAvailable: procsAvailable,
-                        procsSampledAt: sampledAt,
+                        procsSampledAt: sampledAt, procsFailed: enEchec,
                         diagnostics: diagnostics, verdict: verdict)
     }
 

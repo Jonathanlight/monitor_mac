@@ -299,8 +299,9 @@ public struct Diagnostic: Codable, Sendable, Equatable {
 /// L'encodage suit le schema de la spec 4.1 terme a terme, parce que c'est le
 /// document qu'emet deja `monitor_mac.sh --json` : une ligne d'historique et
 /// une sortie de script doivent se lire avec les memes outils. Deux cles s'y
-/// ajoutent, `procs_available` et `procs_sampled_at`, que le script n'a pas les
-/// moyens de produire ; un decodeur qui ne les trouve pas prend leurs defauts.
+/// ajoutent, `procs_available`, `procs_sampled_at` et `procs_failed`, que le
+/// script n'a pas les moyens de produire ; un decodeur qui ne les trouve pas
+/// prend leurs defauts.
 public struct Snapshot: Codable, Sendable {
     /// Version du contrat JSON (spec §4.1). La seule valeur que le contrat
     /// autorise aujourd'hui est 1 ; elle existe pour qu'un consommateur
@@ -340,6 +341,27 @@ public struct Snapshot: Codable, Sendable {
     /// c'est voulu, voir le commentaire de `encode(to:)`.
     public let processes: [ProcessSample]
     public let procsAvailable: Bool
+    /// Le dernier `ps` a echoue. Distinct de `procsAvailable`, qui dit
+    /// seulement "il n'y a pas de mesure exploitable maintenant".
+    ///
+    /// Sans ce bit, deux situations tres differentes se confondaient dans le
+    /// couple (`procsSampledAt == nil`, `procsAvailable == false`) : les 3 a 9
+    /// secondes d'amorcage, legitimes, et un `ps` mort depuis le lancement
+    /// (bac a sable, borne de duree atteinte, machine en detresse). La vue
+    /// annoncait alors "Premiere mesure de la liste en cours…" indefiniment,
+    /// pour une mesure qui ne viendrait jamais — un panneau qui ment en
+    /// permanence sur l'etat de la mesure, c'est-a-dire le mode de defaillance
+    /// fondateur de ce projet (re-revue de la vague finale).
+    ///
+    /// Les quatre etats se lisent maintenant :
+    ///
+    /// | `procsSampledAt` | `procsFailed` | situation |
+    /// |---|---|---|
+    /// | `nil` | `false` | amorcage, la premiere mesure arrive |
+    /// | `nil` | `true` | `ps` mort depuis le lancement |
+    /// | date | `false` | mesuree, l'age est celui de la mesure |
+    /// | date | `true` | mesuree puis devenue illisible, liste figee |
+    public let procsFailed: Bool
     /// Date de l'echantillon `ps` dont provient `processes`. Les jauges et la
     /// liste ne battent pas a la meme cadence (spec 16.3) : sans cette date,
     /// une liste vieille de cinq secondes passerait pour aussi fraiche que le
@@ -362,7 +384,7 @@ public struct Snapshot: Codable, Sendable {
                 memory: MemorySample?, swap: SwapSample?, throttle: ThrottleSample,
                 sensors: SensorsSample = SensorsSample(),
                 processes: [ProcessSample], procsAvailable: Bool = true,
-                procsSampledAt: Date?,
+                procsSampledAt: Date?, procsFailed: Bool = false,
                 diagnostics: [Diagnostic],
                 verdict: VerdictLabel) {
         self.version = version
@@ -373,6 +395,7 @@ public struct Snapshot: Codable, Sendable {
         self.processes = processes
         self.procsAvailable = procsAvailable
         self.procsSampledAt = procsSampledAt
+        self.procsFailed = procsFailed
         self.diagnostics = diagnostics; self.verdict = verdict
     }
 
@@ -381,6 +404,7 @@ public struct Snapshot: Codable, Sendable {
         case sensors, verdict, procs, diagnostics
         case procsAvailable = "procs_available"
         case procsSampledAt = "procs_sampled_at"
+        case procsFailed = "procs_failed"
     }
 
     private enum HostKeys: String, CodingKey {
@@ -426,6 +450,7 @@ public struct Snapshot: Codable, Sendable {
         // producteur qui ignore cette notion" — c'est le cas du script, et le
         // decodage ci-dessous les distingue par la presence de la cle.
         try c.encode(procsSampledAt, forKey: .procsSampledAt)
+        try c.encode(procsFailed, forKey: .procsFailed)
     }
 
     public init(from decoder: Decoder) throws {
@@ -459,5 +484,8 @@ public struct Snapshot: Codable, Sendable {
         } else {
             procsSampledAt = timestamp
         }
+        // Absente d'un document du script, qui n'a pas de notion d'echec
+        // partiel : son `ps` reussit ou son instantane n'existe pas.
+        procsFailed = try c.decodeIfPresent(Bool.self, forKey: .procsFailed) ?? false
     }
 }

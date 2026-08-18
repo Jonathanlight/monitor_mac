@@ -159,7 +159,7 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(Set(obj.keys), [
             "version", "timestamp", "host", "cpu", "load", "mem", "swap",
             "throttle", "sensors", "verdict", "procs", "diagnostics",
-            "procs_available", "procs_sampled_at",
+            "procs_available", "procs_sampled_at", "procs_failed",
         ])
 
         let host = try XCTUnwrap(obj["host"] as? [String: Any])
@@ -290,6 +290,33 @@ final class SnapshotTests: XCTestCase {
                      "une liste jamais mesuree est revenue datee")
     }
 
+    // Re-revue de la vague : le quatrieme etat de la liste voyage dans le
+    // document comme les trois autres. Sans lui, un instantane relu ne pouvait
+    // pas distinguer "on attend la premiere mesure" de "ps est mort depuis le
+    // lancement" — et l'historique du jalon 3 relira exactement ces documents.
+    func testLEchecDeLaListeSurvitAuRoundTrip() throws {
+        let mort = Snapshot(
+            timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: nil, load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .inconnue,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: false, procsSampledAt: nil,
+            procsFailed: true,
+            diagnostics: [], verdict: .correct)
+
+        let data = try JSONEncoder().encode(mort)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(obj["procs_failed"] as? Bool, true)
+
+        let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertTrue(back.procsFailed)
+        XCTAssertNil(back.procsSampledAt,
+                     "les deux moities du quatrieme etat doivent survivre ensemble")
+    }
+
     // Le document du script, lui, n'a pas cette cle : sa liste est prise au
     // meme instant que le reste. La cle absente et la cle nulle ne veulent donc
     // pas dire la meme chose, et le decodage doit les distinguer.
@@ -307,6 +334,8 @@ final class SnapshotTests: XCTestCase {
         """
         let back = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
         XCTAssertEqual(back.procsSampledAt, back.timestamp)
+        XCTAssertFalse(back.procsFailed,
+                       "cle absente : defaut honnete, le script n'a pas cette notion")
     }
 
     // L'aller-retour reste vrai apres le changement de schema : ce qui est

@@ -289,10 +289,17 @@ public enum Scoring {
                     message: "\(guiltyCount) processus depasse(nt) les seuils de surcharge."))
             }
         } else {
+            // La phrase disait "ps n'a pas repondu", ce qui est faux pendant
+            // l'amorcage : `ps` a parfaitement repondu, il manquait seulement
+            // une reference precedente pour calculer un taux. Elle couvre
+            // maintenant les deux cas sans se tromper, et sans code de
+            // diagnostic supplementaire — c'est la vue qui distingue les
+            // quatre etats de la liste (`procsSampledAt` et `procsFailed`), pas
+            // ce bandeau (re-revue de la vague finale).
             diags.append(Diagnostic(
                 code: "procs_unavailable", severity: severityUnavailable,
-                message: "Liste des processus illisible (ps n'a pas repondu) : "
-                       + "aucun coupable ne peut etre designe pour cet instantane."))
+                message: "Aucune mesure de processus exploitable pour cet "
+                       + "instantane : aucun coupable ne peut etre designe."))
         }
 
         if diags.isEmpty {

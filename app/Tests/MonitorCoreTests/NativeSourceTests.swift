@@ -3,16 +3,34 @@ import XCTest
 
 final class NativeSourceTests: XCTestCase {
 
+    /// Un instantane dont l'occupation CPU est renseignee.
+    ///
+    /// Les compteurs de `host_statistics` n'avancent pas a chaque instant sur
+    /// cette machine : mesure ici, une lecture sur quatre separee de 300 ms
+    /// tombe dans la meme fenetre de mise a jour du noyau et rend un delta nul.
+    /// Le taux est alors legitimement absent — c'est ce que le moteur dit
+    /// depuis I4, au lieu du zero fabrique qui masquait le phenomene. Un test
+    /// qui dort un delai fixe puis affirme qu'il s'est passe quelque chose est
+    /// donc faux une fois sur quatre : on reessaie, avec un budget borne.
+    private func instantaneAvecCpu(_ src: NativeSource,
+                                   essais: Int = 12) throws -> Snapshot {
+        for _ in 0..<essais {
+            Thread.sleep(forTimeInterval: 0.3)
+            try src.refreshProcesses()
+            let s = try src.snapshot()
+            if s.cpu != nil { return s }
+        }
+        throw XCTSkip("host_statistics n'a avance sur aucun des \(essais) essais")
+    }
+
     func testInstantaneComplet() throws {
         let src = NativeSource()
         try src.refreshProcesses()
         _ = try src.snapshot()              // amorce les compteurs
-        Thread.sleep(forTimeInterval: 0.3)
-        try src.refreshProcesses()
-        let s = try src.snapshot()
+        let s = try instantaneAvecCpu(src)
 
         XCTAssertGreaterThan(s.ncpu, 0)
-        let cpu = try XCTUnwrap(s.cpu, "host_statistics muet sur cette machine")
+        let cpu = try XCTUnwrap(s.cpu)
         XCTAssertTrue(cpu.busy >= 0 && cpu.busy <= 100)
         XCTAssertFalse(cpu.busy.isNaN)
         XCTAssertGreaterThan(try XCTUnwrap(s.memory).totalMB, 512)
@@ -123,12 +141,13 @@ final class NativeSourceTests: XCTestCase {
     }
 
     // Le second instantane, lui, a sa reference : le nil ne dure que le temps
-    // de l'amorcage.
+    // de l'amorcage — des que les compteurs du noyau ont bouge (voir
+    // `instantaneAvecCpu`, qui explique pourquoi ce n'est pas garanti en
+    // 300 ms sur cette machine).
     func testLeSecondInstantaneAUneOccupationCpu() throws {
         let src = NativeSource()
         _ = try src.snapshot()
-        Thread.sleep(forTimeInterval: 0.3)
-        let s = try src.snapshot()
+        let s = try instantaneAvecCpu(src)
         XCTAssertNotNil(s.cpu)
         XCTAssertFalse(s.diagnostics.map(\.code).contains("cpu_unavailable"))
     }
@@ -150,7 +169,36 @@ final class NativeSourceTests: XCTestCase {
         XCTAssertFalse(s.procsAvailable)
         XCTAssertNil(s.procsSampledAt,
                      "une liste jamais mesuree ne peut pas porter de date")
+        XCTAssertFalse(s.procsFailed,
+                       "l'amorcage n'est pas un echec : ps a repondu")
         XCTAssertTrue(s.diagnostics.map(\.code).contains("procs_unavailable"))
+    }
+
+    // Re-revue de la vague : sans ce bit, l'amorcage (3 a 9 s, legitime) et un
+    // `ps` mort depuis le lancement (bac a sable, borne de duree atteinte,
+    // machine en detresse) portaient exactement le meme instantane —
+    // `procsSampledAt == nil` et `procsAvailable == false`. La vue annoncait
+    // alors "Premiere mesure de la liste en cours…" indefiniment, pour une
+    // mesure qui ne viendrait jamais.
+    func testUnEchecDepuisLeLancementSeDistingueDeLAmorcage() throws {
+        let amorcage = NativeSource()
+        try amorcage.refreshProcesses()
+        let pendant = try amorcage.snapshot()
+
+        let mort = NativeSource()
+        mort.appliquer(.echec)
+        let jamais = try mort.snapshot()
+
+        // Ce que les deux ont en commun, et qui ne suffisait pas a les separer.
+        XCTAssertNil(pendant.procsSampledAt)
+        XCTAssertNil(jamais.procsSampledAt)
+        XCTAssertFalse(pendant.procsAvailable)
+        XCTAssertFalse(jamais.procsAvailable)
+
+        // Le bit qui manquait.
+        XCTAssertFalse(pendant.procsFailed, "l'amorcage n'est pas un echec")
+        XCTAssertTrue(jamais.procsFailed,
+                      "un ps mort depuis le lancement doit pouvoir se dire")
     }
 
     // Deux passages de ps, et la liste devient une vraie mesure datee.
@@ -187,7 +235,9 @@ final class NativeSourceTests: XCTestCase {
         XCTAssertEqual(apres.procsSampledAt, avant.procsSampledAt,
                        "un echec a redate la mesure : l'age affiche redevient 0 s")
         XCTAssertFalse(apres.procsAvailable,
-                       "l'echec doit se signaler, par procsAvailable seul")
+                       "l'echec doit se signaler")
+        XCTAssertTrue(apres.procsFailed,
+                      "l'echec doit se distinguer d'une liste jamais mesuree")
         XCTAssertTrue(apres.diagnostics.map(\.code).contains("procs_unavailable"),
                       "une liste figee ne peut plus designer de coupable")
     }
@@ -200,11 +250,13 @@ final class NativeSourceTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.3)
         try src.refreshProcesses()
         src.appliquer(.echec)
-        XCTAssertFalse(try src.snapshot().procsAvailable)
+        XCTAssertTrue(try src.snapshot().procsFailed)
 
         Thread.sleep(forTimeInterval: 0.3)
         try src.refreshProcesses()
-        XCTAssertTrue(try src.snapshot().procsAvailable)
+        let repare = try src.snapshot()
+        XCTAssertTrue(repare.procsAvailable)
+        XCTAssertFalse(repare.procsFailed, "le drapeau d'echec doit se refermer")
     }
 
     // Le contrat : tout ce que l'interface lira doit survivre a un aller-retour

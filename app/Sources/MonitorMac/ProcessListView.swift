@@ -48,17 +48,27 @@ struct ProcessListView: View {
 
                 Spacer()
 
-                Text(ageDeLaMesure)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                if let age = ageDeLaMesure {
+                    Text(age)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
 
-            if snapshot.procsSampledAt != nil, !snapshot.procsAvailable {
-                // Illisible, mais une mesure valable existe : la liste reste
-                // affichee, figee, et l'en-tete dit depuis quand.
-                Text("Liste des processus illisible (ps n'a pas répondu) — "
-                     + "affichage figé sur la dernière mesure.")
+            // Le bandeau suit `procsFailed`, jamais l'absence de date : un `ps`
+            // mort depuis le lancement doit se dire, et c'est justement le cas
+            // ou il n'y a aucune date (re-revue de la vague finale).
+            if snapshot.procsFailed {
+                Text(snapshot.procsSampledAt == nil
+                     // Rien n'a jamais pu etre mesure : ne promettons pas une
+                     // premiere mesure qui ne viendra peut-etre jamais.
+                     ? "Liste des processus illisible (ps n'a pas répondu) — "
+                       + "aucune mesure valable depuis le lancement."
+                     // Une mesure valable existe : la liste reste affichee,
+                     // figee, et l'en-tete dit depuis quand.
+                     : "Liste des processus illisible (ps n'a pas répondu) — "
+                       + "affichage figé sur la dernière mesure.")
                     .font(.callout)
                     .foregroundStyle(.orange)
             }
@@ -107,19 +117,25 @@ struct ProcessListView: View {
         .padding(.horizontal)
     }
 
-    /// Trois etats, trois phrases (revue finale, C1 et I3) :
+    /// Quatre etats (revue finale C1 et I3, complete par sa re-revue) :
     ///
-    /// - jamais mesuree (`procsSampledAt == nil`) : la liste n'existe pas
-    ///   encore. Il faut deux passages de `ps` pour connaitre un taux, soit 3 a
-    ///   9 secondes au lancement. Annoncer "0 processus mesures il y a 0 s"
-    ///   pendant ce temps serait un zero presente comme frais ;
+    /// - jamais mesuree, sans echec : la liste n'existe pas encore. Il faut deux
+    ///   passages de `ps` pour connaitre un taux, soit 3 a 9 secondes au
+    ///   lancement. Annoncer "0 processus mesures il y a 0 s" pendant ce temps
+    ///   serait un zero presente comme frais ;
+    /// - jamais mesuree, avec echec : `ps` est mort depuis le lancement (bac a
+    ///   sable, borne de duree, machine en detresse). Aucun age a donner, et
+    ///   surtout pas "premiere mesure en cours" pour une mesure qui ne viendra
+    ///   jamais : le bandeau orange dit tout, l'en-tete se tait ;
     /// - mesuree : l'age reel, en permanence et sans seuil ;
     /// - illisible avec une date : l'age de la derniere mesure valable, celle
     ///   qui est affichee — elle vieillit a l'ecran, ce qui est exactement
     ///   l'information utile.
-    private var ageDeLaMesure: String {
+    private var ageDeLaMesure: String? {
         guard let date = snapshot.procsSampledAt else {
-            return "Première mesure de la liste en cours…"
+            return snapshot.procsFailed
+                ? nil
+                : "Première mesure de la liste en cours…"
         }
         let age = max(0, Int(Date().timeIntervalSince(date).rounded()))
         let total = snapshot.processes.count

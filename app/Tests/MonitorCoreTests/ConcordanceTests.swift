@@ -190,7 +190,8 @@ final class ConcordanceTests: XCTestCase {
         let obj = try XCTUnwrap(
             JSONSerialization.jsonObject(with: data) as? [String: Any])
 
-        let supplements: Set<String> = ["procs_available", "procs_sampled_at"]
+        let supplements: Set<String> = ["procs_available", "procs_sampled_at",
+                                       "procs_failed"]
         XCTAssertEqual(Set(obj.keys).subtracting(supplements),
                        Set(script.keys),
                        "les deux documents n'ont pas les memes cles de premier niveau")
