@@ -20,6 +20,10 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
     /// lente a revenir (la propriete centrale du composant, spec 16.3).
     var refreshDelay: TimeInterval = 0
 
+    /// Source dont `host_statistics64` ne repond jamais : sert a verifier que
+    /// l'anneau de la memoire avance quand meme, au meme rythme que les autres.
+    var memoireMuette = false
+
     var erreurALaProchaine: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _erreurALaProchaine }
         set { lock.lock(); _erreurALaProchaine = newValue; lock.unlock() }
@@ -49,8 +53,10 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
             timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
             cpu: premier ? nil : CPUSample(busy: 42, user: 30, system: 12, idle: 58),
             load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 12, trend: .stable),
-            memory: MemorySample(usedMB: 8192, totalMB: 16384, wiredMB: 1024,
-                                 compressedMB: 512, percent: 50),
+            memory: memoireMuette
+                    ? nil
+                    : MemorySample(usedMB: 8192, totalMB: 16384, wiredMB: 1024,
+                                   compressedMB: 512, percent: 50),
             swap: SwapSample(usedMB: 0, totalMB: 1024, percent: 0),
             throttle: ThrottleSample(speedLimit: 100, level: .normal, cause: .aucun,
                                      powerSource: .secteur,
@@ -128,8 +134,8 @@ final class SamplerTests: XCTestCase {
         sampler.stop()
 
         XCTAssertGreaterThan(sampler.cpuHistory.count, 1)
-        XCTAssertEqual(sampler.cpuHistory.last, 42)
-        XCTAssertEqual(sampler.memHistory.last, 50)
+        XCTAssertEqual(sampler.cpuHistory.last ?? nil, 42)
+        XCTAssertEqual(sampler.memHistory.last ?? nil, 50)
     }
 
     // Les cinq jauges doivent toutes avoir leur courbe (exigence ajoutee a la
@@ -142,9 +148,63 @@ final class SamplerTests: XCTestCase {
         sampler.stop()
 
         XCTAssertGreaterThan(sampler.swapHistory.count, 1)
-        XCTAssertEqual(sampler.swapHistory.last, 0)
+        XCTAssertEqual(sampler.swapHistory.last ?? nil, 0)
         XCTAssertGreaterThan(sampler.throttleHistory.count, 1)
-        XCTAssertEqual(sampler.throttleHistory.last, 100)
+        XCTAssertEqual(sampler.throttleHistory.last ?? nil, 100)
+    }
+
+    // Revue finale (I1) : les anneaux n'etaient nourris que quand la mesure
+    // existait. Un trou etait donc trace comme un segment droit entre l'avant
+    // et l'apres — indiscernable d'une memoire parfaitement stable — et les
+    // cinq courbes perdaient leur axe des temps commun : apres 60 s de memoire
+    // muette, la courbe memoire commencait 7 minutes en arriere quand celle du
+    // CPU commencait a 6, cote a cote, a la meme largeur.
+    func testLesAnneauxSontNourrisMemeQuandLaMesureManque() async throws {
+        let source = FakeSource()
+        source.memoireMuette = true
+        let sampler = Sampler(source: source, gaugeInterval: 0.05)
+        sampler.start()
+        try await Task.sleep(for: .milliseconds(300))
+        sampler.stop()
+
+        XCTAssertGreaterThan(sampler.memHistory.count, 1,
+                             "l'anneau memoire n'avance pas quand la mesure manque")
+        XCTAssertEqual(sampler.memHistory.count, sampler.cpuHistory.count,
+                       "les cinq courbes ont perdu leur axe des temps commun")
+        XCTAssertTrue(sampler.memHistory.allSatisfy { $0 == nil },
+                      "une mesure absente a ete remplacee par une valeur")
+        XCTAssertTrue(sampler.cpuHistory.dropFirst().allSatisfy { $0 == 42 },
+                      "les autres courbes, elles, gardent leurs mesures")
+    }
+
+    // Le premier tour n'a pas d'occupation CPU (voir FakeSource) : c'est un
+    // trou en tete d'anneau, pas un point manquant qui decalerait la courbe.
+    func testLeTrouDuPremierTourEstPousseDansLAnneau() async throws {
+        let sampler = Sampler(source: FakeSource(), gaugeInterval: 0.05)
+        sampler.start()
+        try await Task.sleep(for: .milliseconds(300))
+        sampler.stop()
+
+        XCTAssertEqual(sampler.cpuHistory.first ?? 0, nil,
+                       "le premier point doit etre un trou, pas une mesure")
+        XCTAssertEqual(sampler.cpuHistory.count, sampler.memHistory.count)
+    }
+
+    // Revue finale (C3) : `max(0, intervalle - cout)` n'avait aucun plancher.
+    // Des qu'un tour coutait une seconde ou plus, le sommeil valait zero et la
+    // boucle repartait immediatement, sans borne — or un tour lance
+    // `pmset -g therm` a chaque passage quand le CPU est bride. Le moniteur
+    // s'auto-amplifiait donc exactement sur la machine qu'il existe pour
+    // observer.
+    func testLeSommeilDesJaugesAUnPlancher() {
+        XCTAssertEqual(Sampler.gaugeSleep(interval: 1, cost: 0.1), 0.9,
+                       accuracy: 0.001, "machine saine : le cout est deduit")
+        XCTAssertEqual(Sampler.gaugeSleep(interval: 1, cost: 1.0), 0.25,
+                       accuracy: 0.001, "un tour a 1 s ne doit pas repartir aussitot")
+        XCTAssertEqual(Sampler.gaugeSleep(interval: 1, cost: 30), 0.25,
+                       accuracy: 0.001, "le plancher tient quel que soit le cout")
+        XCTAssertGreaterThan(Sampler.gaugeSleep(interval: 2, cost: 10), 0,
+                             "le plancher suit l'intervalle configure")
     }
 
     // Un echantillon en echec ne casse pas la boucle et n'efface rien : une
@@ -190,6 +250,13 @@ final class SamplerTests: XCTestCase {
         sampler.start()
         try await Task.sleep(for: .milliseconds(200))
         sampler.stop()
+        // `stop()` annule les boucles mais n'attend pas le tour deja en vol :
+        // la collecte tourne sur une tache detachee, et son compteur peut
+        // s'incrementer quelques millisecondes apres l'annulation. Sans ce
+        // delai de grace, le test etait instable — et ce qu'il doit verifier
+        // n'est pas "aucun tour ne finit apres stop()" mais "aucun tour ne
+        // DEMARRE apres stop()".
+        try await Task.sleep(for: .milliseconds(100))
         let snapshotsApresArret = source.snapshotCount
         let refreshApresArret = source.refreshCount
         try await Task.sleep(for: .milliseconds(200))

@@ -36,11 +36,23 @@ public final class Sampler: ObservableObject {
 
     @Published public private(set) var latest: Snapshot?
     @Published public private(set) var lastError: String?
-    @Published public private(set) var cpuHistory: [Double] = []
-    @Published public private(set) var memHistory: [Double] = []
-    @Published public private(set) var loadHistory: [Double] = []
-    @Published public private(set) var swapHistory: [Double] = []
-    @Published public private(set) var throttleHistory: [Double] = []
+
+    /// Les cinq historiques portent des `Double?` et sont nourris a CHAQUE tour
+    /// publie, `nil` compris (revue finale, I1).
+    ///
+    /// Ils ne l'etaient que quand la mesure existait. Deux consequences, toutes
+    /// deux invisibles a l'ecran : un trou etait trace comme un segment droit
+    /// entre l'avant et l'apres, indiscernable d'une memoire parfaitement
+    /// stable ; et les cinq courbes perdaient leur axe des temps commun — apres
+    /// 60 s de memoire muette, la courbe memoire commencait 7 minutes en
+    /// arriere quand celle du CPU commencait a 6, cote a cote, a la meme
+    /// largeur. Un `nil` pousse a chaque tour garde les cinq anneaux alignes et
+    /// laisse `Sparkline` rompre le trace.
+    @Published public private(set) var cpuHistory: [Double?] = []
+    @Published public private(set) var memHistory: [Double?] = []
+    @Published public private(set) var loadHistory: [Double?] = []
+    @Published public private(set) var swapHistory: [Double?] = []
+    @Published public private(set) var throttleHistory: [Double?] = []
 
     /// Six minutes a 1 s (spec 16.3).
     public static let historyCapacity = 360
@@ -56,11 +68,11 @@ public final class Sampler: ObservableObject {
     private var gaugeTask: Task<Void, Never>?
     private var processTask: Task<Void, Never>?
 
-    private var cpuRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
-    private var memRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
-    private var loadRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
-    private var swapRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
-    private var throttleRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
+    private var cpuRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var memRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var loadRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var swapRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var throttleRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
 
     // La garde d'amorcage qui vivait ici a ete retiree a la revue finale
     // (I4). Elle existait parce que `NativeSource` fabriquait un
@@ -87,6 +99,25 @@ public final class Sampler: ObservableObject {
         min(maxProcessDelay, max(minProcessDelay, cost * costFactor))
     }
 
+    /// Part de l'intervalle garantie au repos entre deux tours de jauge.
+    static let gaugeRestFraction: Double = 0.25
+
+    /// Sommeil avant le prochain tour de jauge.
+    ///
+    /// Le cout du tour est deduit de l'intervalle pour que la periode reelle
+    /// reste l'intervalle et ne derive pas d'autant que la machine souffre.
+    /// Mais sans plancher (`max(0, intervalle - cout)`), un tour qui coute une
+    /// seconde ou plus faisait repartir la boucle immediatement, sans aucune
+    /// borne — et un tour lance `pmset -g therm` a chaque passage des que le
+    /// CPU est bride. La boucle s'auto-amplifiait donc exactement sur la
+    /// machine que cet outil existe pour observer (revue finale, C3).
+    /// L'horloge des processus, elle, avait son plancher de 2 s depuis le
+    /// depart ; celle des jauges garde desormais un quart de son intervalle.
+    public static func gaugeSleep(interval: TimeInterval,
+                                  cost: TimeInterval) -> TimeInterval {
+        max(interval * gaugeRestFraction, interval - cost)
+    }
+
     public func start() {
         guard gaugeTask == nil else { return }
 
@@ -100,7 +131,8 @@ public final class Sampler: ObservableObject {
                 let debut = Date()
                 await self.gaugeTick()
                 let cout = Date().timeIntervalSince(debut)
-                try? await Task.sleep(for: .seconds(max(0, self.gaugeInterval - cout)))
+                try? await Task.sleep(for: .seconds(
+                    Self.gaugeSleep(interval: self.gaugeInterval, cost: cout)))
             }
         }
 
@@ -158,26 +190,20 @@ public final class Sampler: ObservableObject {
         }.value
     }
 
+    /// Un point par anneau et par tour publie, quoi qu'il arrive : c'est ce qui
+    /// donne aux cinq sparklines un axe des temps commun, et ce qui permet a un
+    /// trou de se voir comme un trou.
     private func record(_ snap: Snapshot) {
-        if let cpu = snap.cpu {
-            cpuRing.append(cpu.busy)
-            cpuHistory = cpuRing.values
-        }
-        if let mem = snap.memory {
-            memRing.append(Double(mem.percent))
-            memHistory = memRing.values
-        }
-        if let load = snap.load {
-            loadRing.append(Double(load.percent))
-            loadHistory = loadRing.values
-        }
-        if let swap = snap.swap {
-            swapRing.append(Double(swap.percent))
-            swapHistory = swapRing.values
-        }
-        if let limite = snap.throttle.speedLimit {
-            throttleRing.append(Double(limite))
-            throttleHistory = throttleRing.values
-        }
+        cpuRing.append(snap.cpu?.busy)
+        memRing.append(snap.memory.map { Double($0.percent) })
+        loadRing.append(snap.load.map { Double($0.percent) })
+        swapRing.append(snap.swap.map { Double($0.percent) })
+        throttleRing.append(snap.throttle.speedLimit.map(Double.init))
+
+        cpuHistory = cpuRing.values
+        memHistory = memRing.values
+        loadHistory = loadRing.values
+        swapHistory = swapRing.values
+        throttleHistory = throttleRing.values
     }
 }

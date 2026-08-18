@@ -2,12 +2,14 @@ import MonitorApp
 import MonitorCore
 import SwiftUI
 
-/// Filet de securite pour l'arret du `Sampler`.
+/// Point d'arret unique du `Sampler`.
 ///
-/// `.onDisappear` sur le contenu de la `WindowGroup` ne se declenche pas de
-/// facon fiable a la fermeture sur macOS (constat documente du framework,
-/// non reproductible ici faute d'automatisation d'interface disponible dans
-/// cet environnement — voir le rapport de la tache 8). `applicationWillTerminate`
+/// `.onDisappear` sur le contenu de la `WindowGroup` a ete retire a la revue
+/// finale (C2) : depuis que fermer la derniere fenetre termine l'application,
+/// il etait redondant — et avec une seconde fenetre, franchement nuisible,
+/// puisqu'il arretait les horloges partagees a la fermeture de l'une d'elles.
+/// Cmd+N est desormais desactive (voir `body`), les deux vont ensemble.
+/// `applicationWillTerminate`
 /// est garanti par AppKit avant la fin du processus, mais seulement a la
 /// terminaison — pas a la fermeture de la fenetre. Sans
 /// `applicationShouldTerminateAfterLastWindowClosed`, fermer l'unique
@@ -44,9 +46,19 @@ struct MonitorMacApp: App {
                     sampler.start()
                     appDelegate.onTerminate = { sampler.stop() }
                 }
-                .onDisappear { sampler.stop() }
         }
         .windowResizability(.contentMinSize)
+        // Fichier > Nouvelle fenetre (Cmd+N) est offert par defaut par
+        // `WindowGroup`, alors que le `Sampler` est un `@StateObject` de
+        // l'`App`, donc partage par toutes les fenetres. Ouvrir une seconde
+        // fenetre puis en fermer une arretait les horloges pendant que la
+        // fenetre restante continuait d'afficher le dernier instantane : sans
+        // bandeau d'erreur, sans age qui augmente, sans aucun moyen de
+        // redemarrer. Un moniteur qui a cesse de mesurer en pretendant mesurer
+        // — le mode de defaillance fondateur de ce projet, reproduit dans son
+        // propre outil (revue finale, C2). Cet utilitaire est a fenetre
+        // unique ; le menu doit le dire.
+        .commands { CommandGroup(replacing: .newItem) {} }
     }
 }
 

@@ -8,11 +8,13 @@ import SwiftUI
 /// seconde ecrit un tiret cadratin.
 struct GaugesView: View {
     let snapshot: Snapshot
-    let cpu: [Double]
-    let mem: [Double]
-    let load: [Double]
-    let swap: [Double]
-    let throttle: [Double]
+    /// Les cinq historiques portent des trous (`nil`) et partagent le meme axe
+    /// des temps : voir `Sampler.cpuHistory` et `Sparkline`.
+    let cpu: [Double?]
+    let mem: [Double?]
+    let load: [Double?]
+    let swap: [Double?]
+    let throttle: [Double?]
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -47,7 +49,7 @@ struct GaugesView: View {
 
     @ViewBuilder
     private func gauge(_ title: String, value: Double?, unit: String,
-                       detail: String, history: [Double], maximum: Double) -> some View {
+                       detail: String, history: [Double?], maximum: Double) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             if let value {
