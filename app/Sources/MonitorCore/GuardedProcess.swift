@@ -39,6 +39,7 @@ public enum GuardedProcess {
         private let lock = NSLock()
         private let pid: pid_t
         private var closed = false
+        private var envoye = false
 
         init(pid: pid_t) { self.pid = pid }
 
@@ -46,7 +47,14 @@ public enum GuardedProcess {
             lock.lock()
             defer { lock.unlock() }
             guard !closed else { return }
+            envoye = true
             kill(pid, signal)
+        }
+
+        /// Vrai des qu'un signal a reellement ete envoye (donc que la borne
+        /// soft ou hard s'est declenchee), independamment de `close()`.
+        var aEnvoyeUnSignal: Bool {
+            lock.lock(); defer { lock.unlock() }; return envoye
         }
 
         /// Apres cet appel, plus aucun signal ne peut partir.
@@ -91,5 +99,70 @@ public enum GuardedProcess {
 
         guard p.terminationReason == .exit, p.terminationStatus == 0 else { return nil }
         return data
+    }
+
+    /// Sortie detaillee d'un sous-processus : contrairement a `run`, ne
+    /// remplace pas l'echec par un `nil` opaque. Un appelant qui doit
+    /// distinguer *pourquoi* la commande n'a pas produit de resultat
+    /// exploitable (annulation, delai depasse, statut non nul — le cas de
+    /// `PrivilegedRunner`) a besoin de ces details ; `run` reste la version
+    /// simple pour ceux qui n'en ont pas besoin.
+    public struct SortieDetaillee: Sendable {
+        public let donnees: Data
+        public let erreur: Data
+        /// Statut de sortie si le processus s'est termine de lui-meme ; -1
+        /// s'il a ete tue par un signal non issu d'une sortie normale.
+        public let statut: Int32
+        /// Vrai des que la borne soft ou hard a du envoyer un signal. Un
+        /// statut de sortie peut alors ne pas raconter la vraie histoire : le
+        /// delai prime sur le statut.
+        public let delaiDepasse: Bool
+
+        public init(donnees: Data, erreur: Data, statut: Int32, delaiDepasse: Bool) {
+            self.donnees = donnees
+            self.erreur = erreur
+            self.statut = statut
+            self.delaiDepasse = delaiDepasse
+        }
+    }
+
+    /// Comme `run`, mais remonte le statut de sortie et la sortie d'erreur au
+    /// lieu de les effacer derriere un `nil` opaque.
+    ///
+    /// - Returns: `nil` seulement si le lancement lui-meme a echoue
+    ///   (executable introuvable, permissions). Dans tous les autres cas —
+    ///   statut non nul, mort par signal, delai depasse — une
+    ///   `SortieDetaillee` est rendue, avec assez d'information pour que
+    ///   l'appelant distingue ces cas plutot que de tout aplatir en un seul
+    ///   echec.
+    public static func runDetaille(executable: String,
+                    arguments: [String],
+                    softTimeout: TimeInterval,
+                    hardTimeout: TimeInterval) -> SortieDetaillee? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = arguments
+        let pipeSortie = Pipe()
+        let pipeErreur = Pipe()
+        p.standardOutput = pipeSortie
+        p.standardError = pipeErreur
+        do { try p.run() } catch { return nil }
+
+        let gate = SignalGate(pid: p.processIdentifier)
+        let sigterm = DispatchWorkItem { gate.send(SIGTERM) }
+        let sigkill = DispatchWorkItem { gate.send(SIGKILL) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + softTimeout, execute: sigterm)
+        DispatchQueue.global().asyncAfter(deadline: .now() + hardTimeout, execute: sigkill)
+
+        let donnees = pipeSortie.fileHandleForReading.readDataToEndOfFile()
+        let erreur = pipeErreur.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        gate.close()
+        sigterm.cancel()
+        sigkill.cancel()
+
+        let statut = p.terminationReason == .exit ? p.terminationStatus : -1
+        return SortieDetaillee(donnees: donnees, erreur: erreur, statut: statut,
+                               delaiDepasse: gate.aEnvoyeUnSignal)
     }
 }

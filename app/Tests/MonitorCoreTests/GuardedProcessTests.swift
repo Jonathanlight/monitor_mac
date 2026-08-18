@@ -47,4 +47,36 @@ final class GuardedProcessTests: XCTestCase {
                                         arguments: ["-c", "echo partiel; exit 3"],
                                         softTimeout: 5, hardTimeout: 6))
     }
+
+    // runDetaille existe pour les appelants (PrivilegedRunner) qui doivent
+    // distinguer *pourquoi* une commande n'a rien rendu d'exploitable :
+    // contrairement a run, elle ne remplace jamais l'echec par un nil opaque
+    // tant que le lancement a reussi.
+    func testRunDetailleRendLeStatutEtLaSortieDErreur() throws {
+        let sortie = try XCTUnwrap(GuardedProcess.runDetaille(
+            executable: "/bin/sh",
+            arguments: ["-c", "echo dehors; echo dedans 1>&2; exit 7"],
+            softTimeout: 5, hardTimeout: 6))
+        XCTAssertEqual(String(decoding: sortie.donnees, as: UTF8.self), "dehors\n")
+        XCTAssertEqual(String(decoding: sortie.erreur, as: UTF8.self), "dedans\n")
+        XCTAssertEqual(sortie.statut, 7)
+        XCTAssertFalse(sortie.delaiDepasse)
+    }
+
+    // Le meme cas que testUnProcessusQuiIgnoreSigtermEstQuandMemeTue, mais
+    // pour la variante detaillee : le delai doit se voir dans le resultat au
+    // lieu de disparaitre derriere un nil qui ne distinguerait pas ce cas
+    // d'un simple statut non nul.
+    func testRunDetailleSignaleLeDelaiDepasse() throws {
+        let debut = Date()
+        let sortie = try XCTUnwrap(GuardedProcess.runDetaille(
+            executable: "/bin/sh",
+            arguments: ["-c", "trap '' TERM; while :; do :; done"],
+            softTimeout: 0.2, hardTimeout: 0.4))
+        let cout = Date().timeIntervalSince(debut)
+
+        XCTAssertTrue(sortie.delaiDepasse)
+        XCTAssertLessThan(cout, 5.0,
+                          "la borne dure n'a pas ete appliquee : \(cout) s")
+    }
 }
