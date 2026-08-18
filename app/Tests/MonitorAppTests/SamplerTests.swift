@@ -77,16 +77,41 @@ final class SamplerTests: XCTestCase {
                        "machine tres lente : le plafond evite que la liste derive")
     }
 
-    func testLEtatEstPublieApresLePremierEchantillon() async throws {
+    // Le tout premier tour de jauge est un tour d'amorcage (cf.
+    // testLePremierTourDeJaugeNEstPasPublie) : il faut un second tour pour
+    // que l'etat soit publie.
+    func testLEtatEstPublieApresLeDeuxiemeEchantillon() async throws {
         let source = FakeSource()
-        let sampler = Sampler(source: source)
+        let sampler = Sampler(source: source, gaugeInterval: 0.05)
         sampler.start()
         try await Task.sleep(for: .milliseconds(300))
         sampler.stop()
 
         XCTAssertNotNil(sampler.latest)
         XCTAssertEqual(sampler.latest?.cpu.busy, 42)
-        XCTAssertGreaterThan(source.snapshotCount, 0)
+        XCTAssertGreaterThan(source.snapshotCount, 1)
+    }
+
+    // Exigence ajoutee a la tache 8 : le tout premier tour de jauge ne doit
+    // jamais etre publie. Sur `NativeSource`, ce tour rend un `CPUSample`
+    // fabrique (busy: 0, idle: 100) faute de reference de compteurs
+    // precedente — un zero qui n'est pas une mesure. Le `Sampler` doit donc
+    // ignorer ce tour d'amorcage, quelle que soit la source : ne rien poser
+    // dans `latest`, ne rien pousser dans les anneaux.
+    func testLePremierTourDeJaugeNEstPasPublie() async throws {
+        let source = FakeSource()
+        // Intervalle large : la fenetre d'observation ne doit laisser passer
+        // qu'un seul tour, celui d'amorcage.
+        let sampler = Sampler(source: source, gaugeInterval: 5.0)
+        sampler.start()
+        try await Task.sleep(for: .milliseconds(300))
+        sampler.stop()
+
+        XCTAssertEqual(source.snapshotCount, 1,
+                       "le premier tour doit avoir appele snapshot() une fois")
+        XCTAssertNil(sampler.latest, "le tour d'amorcage a ete publie")
+        XCTAssertTrue(sampler.cpuHistory.isEmpty, "le tour d'amorcage a nourri l'anneau CPU")
+        XCTAssertTrue(sampler.memHistory.isEmpty, "le tour d'amorcage a nourri l'anneau memoire")
     }
 
     // Les sparklines se nourrissent des jauges, une valeur par tour.
@@ -99,6 +124,21 @@ final class SamplerTests: XCTestCase {
         XCTAssertGreaterThan(sampler.cpuHistory.count, 1)
         XCTAssertEqual(sampler.cpuHistory.last, 42)
         XCTAssertEqual(sampler.memHistory.last, 50)
+    }
+
+    // Les cinq jauges doivent toutes avoir leur courbe (exigence ajoutee a la
+    // tache 8) : SWAP et BRIDAGE ne doivent plus rester des bandes vides en
+    // permanence.
+    func testLHistoriqueSwapEtBridageSeRemplitAussi() async throws {
+        let sampler = Sampler(source: FakeSource(), gaugeInterval: 0.05)
+        sampler.start()
+        try await Task.sleep(for: .milliseconds(300))
+        sampler.stop()
+
+        XCTAssertGreaterThan(sampler.swapHistory.count, 1)
+        XCTAssertEqual(sampler.swapHistory.last, 0)
+        XCTAssertGreaterThan(sampler.throttleHistory.count, 1)
+        XCTAssertEqual(sampler.throttleHistory.last, 100)
     }
 
     // Un echantillon en echec ne casse pas la boucle et n'efface rien : une

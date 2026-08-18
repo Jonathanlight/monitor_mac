@@ -39,6 +39,8 @@ public final class Sampler: ObservableObject {
     @Published public private(set) var cpuHistory: [Double] = []
     @Published public private(set) var memHistory: [Double] = []
     @Published public private(set) var loadHistory: [Double] = []
+    @Published public private(set) var swapHistory: [Double] = []
+    @Published public private(set) var throttleHistory: [Double] = []
 
     /// Six minutes a 1 s (spec 16.3).
     public static let historyCapacity = 360
@@ -57,6 +59,20 @@ public final class Sampler: ObservableObject {
     private var cpuRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
     private var memRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
     private var loadRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
+    private var swapRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
+    private var throttleRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
+
+    /// Vrai jusqu'a la fin du tout premier tour de jauge, puis fige a faux.
+    ///
+    /// Au tout premier appel, `NativeSource.snapshot()` n'a pas encore de
+    /// reference de compteurs CPU precedente et rend un `CPUSample` fabrique
+    /// (busy: 0, idle: 100) faute de mieux. Publier ce zero afficherait une
+    /// machine au repos pendant une seconde, y compris quand elle brule — ce
+    /// qu'interdit la regle "une mesure absente vaut nil, jamais zero". Ce
+    /// tour d'amorcage n'est donc jamais pose dans `latest` ni pousse dans les
+    /// anneaux ; l'interface garde sa phrase "Premiere mesure..." une seconde
+    /// de plus, ce qui reste vrai.
+    private var estTourDAmorcage = true
 
     public init(source: MetricsSource, gaugeInterval: TimeInterval = 1.0) {
         self.source = source
@@ -110,6 +126,13 @@ public final class Sampler: ObservableObject {
     /// le seul qui publie.
     private func gaugeTick() async {
         let source = self.source
+        // Le tour d'amorcage est consomme ici, avant meme l'appel : c'est le
+        // tout premier appel a snapshot() par cette horloge qui compte, pas
+        // le premier succes — un echec initial ne doit pas repousser le
+        // filtre sur le tour suivant.
+        let etaitTourDAmorcage = estTourDAmorcage
+        estTourDAmorcage = false
+
         // La collecte quitte le fil principal ; l'etat y revient.
         let resultat = await Task.detached(priority: .utility) { () -> Result<Snapshot, Error> in
             do { return .success(try source.snapshot()) }
@@ -118,6 +141,7 @@ public final class Sampler: ObservableObject {
 
         switch resultat {
         case .success(let snap):
+            guard !etaitTourDAmorcage else { return }
             latest = snap
             lastError = nil
             record(snap)
@@ -152,6 +176,14 @@ public final class Sampler: ObservableObject {
         if let load = snap.load {
             loadRing.append(Double(load.percent))
             loadHistory = loadRing.values
+        }
+        if let swap = snap.swap {
+            swapRing.append(Double(swap.percent))
+            swapHistory = swapRing.values
+        }
+        if let limite = snap.throttle.speedLimit {
+            throttleRing.append(Double(limite))
+            throttleHistory = throttleRing.values
         }
     }
 }

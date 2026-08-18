@@ -11,6 +11,8 @@ struct GaugesView: View {
     let cpu: [Double]
     let mem: [Double]
     let load: [Double]
+    let swap: [Double]
+    let throttle: [Double]
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -33,11 +35,11 @@ struct GaugesView: View {
             gauge("SWAP", value: snapshot.swap.map { Double($0.percent) }, unit: "%",
                   detail: snapshot.swap.map { "\($0.usedMB) Mo actifs" }
                           ?? "vm.swapusage muet",
-                  history: [], maximum: 100)
+                  history: swap, maximum: 100)
 
             gauge("BRIDAGE", value: snapshot.throttle.speedLimit.map(Double.init), unit: "%",
                   detail: snapshot.throttle.cause?.rawValue ?? "IOPM muet",
-                  history: [], maximum: 100)
+                  history: throttle, maximum: 100)
         }
         .padding(.horizontal)
     }

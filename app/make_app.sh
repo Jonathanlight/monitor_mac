@@ -1,0 +1,47 @@
+#!/bin/bash
+#
+# Assemble Monitor Mac.app a partir du binaire compile par SwiftPM.
+#
+# Aucune etape ne demande Xcode : le resultat est une application
+# double-cliquable, signee ad-hoc, suffisante pour un usage personnel (spec 10).
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+CONFIG=release
+BUILD_DIR=".build/${CONFIG}"
+APP="Monitor Mac.app"
+
+swift build -c "$CONFIG" --product MonitorMac
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+cp "$BUILD_DIR/MonitorMac" "$APP/Contents/MacOS/MonitorMac"
+
+# L'identifiant de bundle n'est pas cosmetique : les notifications du jalon 3
+# en dependent, et elles ne partent pas depuis un binaire nu.
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>              <string>Monitor Mac</string>
+    <key>CFBundleDisplayName</key>       <string>Monitor Mac</string>
+    <key>CFBundleIdentifier</key>        <string>local.monitormac</string>
+    <key>CFBundleVersion</key>           <string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleExecutable</key>        <string>MonitorMac</string>
+    <key>CFBundlePackageType</key>       <string>APPL</string>
+    <key>LSMinimumSystemVersion</key>    <string>13.0</string>
+    <key>LSApplicationCategoryType</key> <string>public.app-category.utilities</string>
+    <key>LSUIElement</key>               <false/>
+    <key>NSHighResolutionCapable</key>   <true/>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - "$APP"
+
+echo "OK : $(pwd)/$APP"
