@@ -19,6 +19,13 @@ import MonitorCore
 /// d'attente, `SIGKILL` — ni ignorable ni differable, sans aucun nettoyage —
 /// partirait vers un inconnu si rien ne le retenait.
 ///
+/// Toute incertitude rencontree en cours de route — nom illisible, date de
+/// lancement illisible, `kill` qui echoue pour une raison qu'on ne peut pas
+/// interpreter — se rend en `.refuse(.verificationImpossible)`, jamais en
+/// `.arrete` (ronde de correction 2). Un arret annonce a tort est pire qu'un
+/// refus a tort : le premier fait croire qu'une boucle de crash est
+/// maitrisee alors qu'elle tourne toujours.
+///
 /// Meme avec ces deux reverifications, une fenetre subsiste : entre le
 /// dernier controle d'identite fait ici et l'appel a `kill(2)` qui suit
 /// immediatement, le noyau peut encore reattribuer le PID. `kill(2)` ne
@@ -41,10 +48,12 @@ public struct KillAction: Sendable {
         case pidRecycle
         /// Le processus n'existe plus du tout.
         case disparu
-        /// Le nom n'a pas pu etre relu (ex. `ps` sature par une machine en
-        /// detresse) alors que le processus est toujours vivant : on ne peut
-        /// pas dire si c'est encore la cible affichee ou un inconnu qui a
-        /// recycle son PID. Trop dangereux pour signaler quoi que ce soit.
+        /// Une verification necessaire (nom, date de lancement, ou l'envoi
+        /// du signal lui-meme) a echoue pour une raison qu'on ne peut pas
+        /// interpreter comme "vivant et identifie" ni comme "mort" — ex.
+        /// `ps` sature par une machine en detresse, `sysctl` en echec, ou un
+        /// `kill` qui rend une erreur inattendue. Trop dangereux pour
+        /// annoncer quoi que ce soit d'autre.
         case verificationImpossible
         /// Son arret casserait la session ou le systeme.
         case protege
@@ -59,6 +68,26 @@ public struct KillAction: Sendable {
         case refuse(Refus)
     }
 
+    /// Issue d'une tentative d'envoi de signal, distinguee par `errno`
+    /// (ronde de correction 2, Ruling B) : un retour non nul de `kill` ne
+    /// veut pas toujours dire "la cible est deja partie". `EPERM` veut dire
+    /// le contraire — la cible est vivante, mais nous n'avons pas le droit
+    /// de la toucher, typiquement parce que le PID a ete reattribue a un
+    /// processus root dans la fenetre residuelle documentee plus haut.
+    public enum EnvoiSignal: Equatable, Sendable {
+        /// `kill` a rendu zero : le signal est parti.
+        case envoye
+        /// `ESRCH` : aucun processus a ce PID. La cible est deja partie,
+        /// pour une raison qui ne nous appartient pas forcement.
+        case cibleAbsente
+        /// `EPERM` : un processus existe a ce PID mais nous n'avons pas le
+        /// droit de lui envoyer de signal.
+        case nonAutorise
+        /// Toute autre erreur : ni confirmee morte, ni confirmee vivante et
+        /// hors de portee. On ne sait pas ce qui s'est passe.
+        case echecInconnu
+    }
+
     /// Etat d'identite d'un PID au moment du controle : le meme calcul sert
     /// avant `SIGTERM` et avant `SIGKILL` (voir la documentation de tete).
     private enum Identite {
@@ -70,14 +99,14 @@ public struct KillAction: Sendable {
 
     private let nomDuProcessus: @Sendable (Int32) -> String?
     private let dateDeLancement: @Sendable (Int32) -> Date?
-    private let envoyerSignal: @Sendable (Int32, Int32) -> Bool
+    private let envoyerSignal: @Sendable (Int32, Int32) -> EnvoiSignal
     private let estVivant: @Sendable (Int32) -> Bool
     private let pidCourant: Int32
     private let delaiAvantKill: TimeInterval
 
     public init(nomDuProcessus: @escaping @Sendable (Int32) -> String?,
                 dateDeLancement: @escaping @Sendable (Int32) -> Date?,
-                envoyerSignal: @escaping @Sendable (Int32, Int32) -> Bool,
+                envoyerSignal: @escaping @Sendable (Int32, Int32) -> EnvoiSignal,
                 estVivant: @escaping @Sendable (Int32) -> Bool,
                 pidCourant: Int32 = ProcessInfo.processInfo.processIdentifier,
                 delaiAvantKill: TimeInterval = 3) {
@@ -94,9 +123,15 @@ public struct KillAction: Sendable {
     /// Deux gardes, comme `ProcessSampler.computePercent` : le nom d'abord
     /// (un homonyme est le cas courant avec des processus auxiliaires
     /// relances en boucle, pas une exception), la date de lancement ensuite
-    /// quand elle est connue des deux cotes. Si l'une des deux dates manque,
-    /// on se rabat sur le nom seul plutot que de refuser par prudence
-    /// excessive — c'etait deja tout ce dont on disposait avant Ruling 20.
+    /// quand elle est connue du cote de la cible affichee.
+    ///
+    /// `cible.startedAt == nil` (jamais capturee — ancien document, ou
+    /// `sysctl` avait deja echoue au moment du releve `ps`) : repli
+    /// defendable sur le nom seul, exactement ce dont on disposait avant
+    /// Ruling 20. Mais si `cible.startedAt` EST connue et que la relecture
+    /// actuelle echoue, on ne confirme pas une identite qu'on n'a pas pu
+    /// verifier (ronde de correction 2, Ruling C) : une date illisible n'est
+    /// pas une date qui correspond.
     private func identite(de cible: ProcessSample) -> Identite {
         guard let nomActuel = nomDuProcessus(cible.pid) else {
             // Le nom n'a pas pu etre relu : ca ne veut pas dire que le
@@ -106,10 +141,12 @@ public struct KillAction: Sendable {
             return estVivant(cible.pid) ? .verificationImpossible : .disparu
         }
         guard nomActuel == cible.name else { return .recyclee }
-        if let dateCible = cible.startedAt,
-           let dateActuelle = dateDeLancement(cible.pid),
-           dateActuelle != dateCible {
-            return .recyclee
+
+        if let dateCible = cible.startedAt {
+            guard let dateActuelle = dateDeLancement(cible.pid) else {
+                return .verificationImpossible
+            }
+            guard dateActuelle == dateCible else { return .recyclee }
         }
         return .confirmee
     }
@@ -137,30 +174,66 @@ public struct KillAction: Sendable {
         }
         if !cible.isOwned { return .refuse(.nonPossede) }
 
-        guard envoyerSignal(cible.pid, SIGTERM) else {
-            // `kill` a echoue au moment meme de l'envoi (typiquement ESRCH) :
-            // la cible etait deja morte pour une raison qui ne nous
-            // appartient pas. Rien a attendre, rien a forcer.
+        switch envoyerSignal(cible.pid, SIGTERM) {
+        case .envoye:
+            break
+        case .cibleAbsente:
+            // La cible etait deja morte au moment meme de l'envoi, pour une
+            // raison qui ne nous appartient pas. Rien a attendre, rien a
+            // forcer.
             return .arrete(force: false)
+        case .nonAutorise:
+            // La cible est vivante mais nous n'avons pas le droit de la
+            // toucher : le PID a pu etre reattribue a un processus root
+            // dans la fenetre residuelle documentee plus haut, ou la cible
+            // est setuid. Ce n'est pas un arret.
+            return .refuse(.nonPossede)
+        case .echecInconnu:
+            return .refuse(.verificationImpossible)
         }
+
         if delaiAvantKill > 0 { Thread.sleep(forTimeInterval: delaiAvantKill) }
         guard estVivant(cible.pid) else { return .arrete(force: false) }
 
         // Reverification avant `SIGKILL` (Ruling 18) : notre `SIGTERM` peut
-        // avoir libere ce PID pendant l'attente. Toute reponse autre que
-        // "toujours la meme cible" annule l'escalade — y compris
-        // `.verificationImpossible`, ou l'on ne sait plus si on parle encore
-        // a la cible d'origine. `SIGKILL` ne pouvant etre ni ignore ni
-        // differe, il n'y a pas de seconde chance si on se trompe ici.
-        guard case .confirmee = identite(de: cible) else {
+        // avoir libere ce PID pendant l'attente. `SIGKILL` ne pouvant etre
+        // ni ignore ni differe, il n'y a pas de seconde chance si on se
+        // trompe ici.
+        switch identite(de: cible) {
+        case .confirmee:
+            break
+        case .verificationImpossible:
+            // On vient d'etablir que QUELQUE CHOSE tourne sous ce PID
+            // (`estVivant` ci-dessus), mais on ne peut plus dire si c'est
+            // encore la cible d'origine. Annoncer un arret ici mentirait
+            // sur un processus dont on sait, a l'instant meme, qu'il tourne
+            // (ronde de correction 2, Ruling A) — et enverrait un `SIGKILL`
+            // a l'aveugle si on choisissait de forcer quand meme.
+            return .refuse(.verificationImpossible)
+        case .recyclee, .disparu:
+            // Notre SIGTERM a fait son travail : soit la cible a ete
+            // remplacee par un tiers confirme (recyclee), soit elle a fini
+            // par disparaitre completement pendant qu'on verifiait de
+            // nouveau (disparu). Dans les deux cas, la cible d'origine n'est
+            // plus la, et ce n'est pas nous qui forcerons quoi que ce soit.
             return .arrete(force: false)
         }
 
         // Un processus qui ignore SIGTERM est exactement celui qu'on veut
         // arreter — une boucle de crash ne cooperer pas. SIGKILL ne peut etre
         // ni ignore ni differe.
-        _ = envoyerSignal(cible.pid, SIGKILL)
-        return .arrete(force: true)
+        switch envoyerSignal(cible.pid, SIGKILL) {
+        case .envoye:
+            return .arrete(force: true)
+        case .cibleAbsente:
+            // Partie d'elle-meme entre la reverification et l'envoi : notre
+            // SIGTERM (ou autre chose) a suffi.
+            return .arrete(force: false)
+        case .nonAutorise:
+            return .refuse(.nonPossede)
+        case .echecInconnu:
+            return .refuse(.verificationImpossible)
+        }
     }
 
     /// Instance reelle, la seule qui touche au systeme.
@@ -186,7 +259,33 @@ public struct KillAction: Sendable {
                 // supplementaire a attendre pour cette seconde garde.
                 ProcessSampler.startTimes()[pid]
             },
-            envoyerSignal: { pid, sig in kill(pid, sig) == 0 },
-            estVivant: { pid in kill(pid, 0) == 0 })
+            envoyerSignal: { pid, sig in
+                guard kill(pid, sig) == 0 else {
+                    switch errno {
+                    case ESRCH: return .cibleAbsente
+                    case EPERM: return .nonAutorise
+                    default: return .echecInconnu
+                    }
+                }
+                return .envoye
+            },
+            estVivant: { pid in Self.estProcessusVivant(pid) })
+    }
+
+    /// `kill(pid, 0)` n'envoie aucun signal — 0 est le signal nul standard
+    /// pour sonder l'existence et les droits sans rien perturber — mais
+    /// teste seulement l'existence du PID et si nous avons le droit de lui
+    /// envoyer un signal. `EPERM` veut dire "un processus existe bien a ce
+    /// PID, mais il ne nous appartient pas" : le lire comme mort
+    /// confondrait un processus root vivant avec un processus disparu, la
+    /// meme confusion que Ruling 19 avait fermee pour le nom, rouverte ici
+    /// pour la vivacite (ronde de correction 2, Ruling E).
+    ///
+    /// Extraite en fonction testable independamment de `reelle()` : la
+    /// sonder sur un PID reel et vivant (ex. `launchd`, PID 1, toujours
+    /// vivant sur macOS) n'envoie jamais rien de plus qu'un signal nul,
+    /// contrairement a `arreter(_:)`.
+    static func estProcessusVivant(_ pid: Int32) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
     }
 }

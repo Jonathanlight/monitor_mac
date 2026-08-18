@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import MonitorApp
 @testable import MonitorCore
@@ -16,13 +17,17 @@ final class KillActionTests: XCTestCase {
     /// un seul element repete indefiniment une fois epuise, plusieurs
     /// elements simulent le nom qui change entre le controle d'avant
     /// `SIGTERM` et celui d'avant `SIGKILL` (ronde de correction 1).
+    /// `resultatSigterm`/`resultatSigkill` simulent l'issue reelle de `kill`
+    /// (`ESRCH`, `EPERM`, ou une erreur non interpretable — ronde de
+    /// correction 2, Ruling B).
     final class Signaux: @unchecked Sendable {
         private let verrou = NSLock()
         private var _envoyes: [(pid: Int32, sig: Int32)] = []
         private var _vivantApres = false
         private var _noms: [String?]
         private var _dates: [Int32: Date] = [:]
-        private var _echecSigterm = false
+        private var _resultatSigterm: KillAction.EnvoiSignal = .envoye
+        private var _resultatSigkill: KillAction.EnvoiSignal = .envoye
 
         init(noms: [String?] = [nil]) { self._noms = noms }
 
@@ -33,9 +38,13 @@ final class KillActionTests: XCTestCase {
             get { verrou.lock(); defer { verrou.unlock() }; return _vivantApres }
             set { verrou.lock(); _vivantApres = newValue; verrou.unlock() }
         }
-        var echecSigterm: Bool {
-            get { verrou.lock(); defer { verrou.unlock() }; return _echecSigterm }
-            set { verrou.lock(); _echecSigterm = newValue; verrou.unlock() }
+        var resultatSigterm: KillAction.EnvoiSignal {
+            get { verrou.lock(); defer { verrou.unlock() }; return _resultatSigterm }
+            set { verrou.lock(); _resultatSigterm = newValue; verrou.unlock() }
+        }
+        var resultatSigkill: KillAction.EnvoiSignal {
+            get { verrou.lock(); defer { verrou.unlock() }; return _resultatSigkill }
+            set { verrou.lock(); _resultatSigkill = newValue; verrou.unlock() }
         }
 
         func date(pour pid: Int32, _ date: Date?) {
@@ -51,12 +60,12 @@ final class KillActionTests: XCTestCase {
         func dateActuelle(_ pid: Int32) -> Date? {
             verrou.lock(); defer { verrou.unlock() }; return _dates[pid]
         }
-        func envoyer(_ pid: Int32, _ sig: Int32) -> Bool {
+        func envoyer(_ pid: Int32, _ sig: Int32) -> KillAction.EnvoiSignal {
             verrou.lock()
             _envoyes.append((pid, sig))
-            let echoue = sig == SIGTERM && _echecSigterm
+            let resultat = sig == SIGTERM ? _resultatSigterm : _resultatSigkill
             verrou.unlock()
-            return !echoue
+            return resultat
         }
         func estVivant(_ pid: Int32) -> Bool { vivantApres }
     }
@@ -148,8 +157,8 @@ final class KillActionTests: XCTestCase {
 
     // Le cas qui compte : une boucle de crash qui ignore SIGTERM. Sans
     // escalade, l'interface annoncerait un arret qui n'a pas eu lieu. La
-    // cible reste identifiable a la reverification d'avant SIGKILL, donc
-    // l'escalade a bien lieu.
+    // cible reste identifiable a la reverification d'avant SIGKILL, et
+    // l'envoi de SIGKILL reussit : l'escalade a bien lieu.
     func testEscaladeVersSigkill() {
         let s = Signaux(noms: ["php-fpm"])
         s.vivantApres = true
@@ -183,6 +192,22 @@ final class KillActionTests: XCTestCase {
                        "SIGKILL ne doit jamais partir vers le processus recycle")
     }
 
+    // Ruling A (ronde de correction 2) : entre le controle d'avant SIGTERM et
+    // celui d'avant SIGKILL, le nom devient illisible alors que le processus
+    // est toujours vivant (`estVivant` dit vrai). On ne peut plus dire si
+    // c'est encore la cible d'origine : annoncer `.arrete` mentirait sur un
+    // processus dont on sait, a l'instant meme, qu'il tourne. Le refus doit
+    // le dire, pas le taire derriere une desescalade silencieuse.
+    func testReverificationVerificationImpossibleAvantSigkillNeSeRendPasCommeArrete() {
+        let s = Signaux(noms: ["php-fpm", nil])
+        s.vivantApres = true
+        let r = action(signaux: s).arreter(cible())
+        XCTAssertEqual(r, .refuse(.verificationImpossible),
+                       "le processus est vivant : ni arrete, ni SIGKILL a l'aveugle")
+        XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM],
+                       "identite non confirmee : pas de SIGKILL sans savoir a qui il s'adresse")
+    }
+
     // Deuxieme garde de Ruling 20 : meme nom, mais la date de lancement lue
     // maintenant ne correspond pas a celle capturee au moment de l'affichage.
     // C'est exactement le scenario d'un pool de workers homonymes qui
@@ -211,33 +236,93 @@ final class KillActionTests: XCTestCase {
         XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM])
     }
 
-    // Un SIGTERM qui echoue au moment meme de l'envoi (ESRCH en realite) dit
-    // que la cible est deja morte, pour une raison etrangere a nous : pas la
-    // peine de dormir puis d'annoncer un arret qu'on n'a pas provoque, et
-    // surtout pas la peine de considerer SIGKILL.
-    func testEchecDeLenvoiDuSigtermNeDeclencheJamaisSigkill() {
+    // Ruling C (ronde de correction 2) : la cible porte une date de
+    // lancement connue, mais la relecture actuelle echoue completement
+    // (`dateDeLancement` rend `nil`, ex. `sysctl` en echec). Une date
+    // illisible n'est pas une date qui correspond : confirmer l'identite ici
+    // reviendrait a dire "verifie" alors qu'on n'a rien pu verifier.
+    func testDateDeLancementIllisibleNeConfirmePasLIdentite() {
+        let s = Signaux(noms: ["php-fpm"]) // aucune date enregistree pour le pid
+        let r = action(signaux: s)
+            .arreter(cible(startedAt: Date(timeIntervalSince1970: 1_000)))
+        XCTAssertEqual(r, .refuse(.verificationImpossible))
+        XCTAssertTrue(s.envoyes.isEmpty)
+    }
+
+    // Ruling B (ronde de correction 2) : ESRCH sur SIGTERM dit que la cible
+    // est deja morte, pour une raison etrangere a nous. Rien a attendre,
+    // rien a forcer.
+    func testEchecCibleAbsenteSurSigtermRendArreteSansSigkill() {
         let s = Signaux(noms: ["php-fpm"])
-        s.echecSigterm = true
+        s.resultatSigterm = .cibleAbsente
         s.vivantApres = true // si le code ignorait l'echec, il escaladerait
         let r = action(signaux: s).arreter(cible())
         XCTAssertEqual(r, .arrete(force: false))
         XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM])
     }
 
-    // Fonction de normalisation partagee (Ruling 21) : `parse` et
-    // `KillAction.reelle()` doivent produire le meme nom pour un chemin a
-    // espaces et pour un chemin degenere. Il n'y a plus qu'une seule
-    // fonction ; ce test fige son comportement sur les deux cas qui avaient
-    // diverge.
-    func testNormalisationDuNomAvecUnCheminAEspaces() {
-        XCTAssertEqual(
-            ProcessSampler.normalizedName(
-                from: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-            "Google Chrome")
+    // Ruling B : EPERM sur SIGTERM dit que la cible est VIVANTE mais hors de
+    // notre portee (ex. PID reattribue a un processus root dans la fenetre
+    // residuelle). Ce n'est pas un arret : le signal n'est jamais parti.
+    func testEchecNonAutoriseSurSigtermRendNonPossedeSansSigkill() {
+        let s = Signaux(noms: ["php-fpm"])
+        s.resultatSigterm = .nonAutorise
+        s.vivantApres = true
+        let r = action(signaux: s).arreter(cible())
+        XCTAssertEqual(r, .refuse(.nonPossede))
+        XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM])
     }
 
-    func testNormalisationDuNomAvecUnCheminDegenere() {
-        XCTAssertEqual(ProcessSampler.normalizedName(from: "/"), "/")
-        XCTAssertEqual(ProcessSampler.normalizedName(from: "sans-slash"), "sans-slash")
+    // Ruling B : une erreur non interpretable sur SIGTERM ne doit etre lue
+    // ni comme un arret, ni comme un refus definitif — juste comme une
+    // incertitude qui se dit.
+    func testEchecInconnuSurSigtermRendVerificationImpossible() {
+        let s = Signaux(noms: ["php-fpm"])
+        s.resultatSigterm = .echecInconnu
+        s.vivantApres = true
+        let r = action(signaux: s).arreter(cible())
+        XCTAssertEqual(r, .refuse(.verificationImpossible))
+        XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM])
+    }
+
+    // Meme mapping cote SIGKILL : `.arrete(force: true)` seulement si
+    // l'envoi a reellement reussi, jamais jete comme avant cette ronde.
+    func testSigkillNonAutoriseRendNonPossedeMemeApresSigtermReussi() {
+        let s = Signaux(noms: ["php-fpm", "php-fpm"])
+        s.vivantApres = true
+        s.resultatSigkill = .nonAutorise
+        let r = action(signaux: s).arreter(cible())
+        XCTAssertEqual(r, .refuse(.nonPossede))
+        XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM, SIGKILL])
+    }
+
+    func testSigkillCibleAbsenteRendArreteSansForcer() {
+        let s = Signaux(noms: ["php-fpm", "php-fpm"])
+        s.vivantApres = true
+        s.resultatSigkill = .cibleAbsente
+        let r = action(signaux: s).arreter(cible())
+        XCTAssertEqual(r, .arrete(force: false))
+    }
+
+    func testSigkillEchecInconnuRendVerificationImpossible() {
+        let s = Signaux(noms: ["php-fpm", "php-fpm"])
+        s.vivantApres = true
+        s.resultatSigkill = .echecInconnu
+        let r = action(signaux: s).arreter(cible())
+        XCTAssertEqual(r, .refuse(.verificationImpossible))
+    }
+
+    // Ruling E (ronde de correction 2) : kill(pid, 0) rend EPERM sur un
+    // processus vivant qui ne nous appartient pas. PID 1 (launchd)
+    // appartient a root et est toujours vivant sur macOS : sonder son
+    // existence par signal 0 ne lui envoie jamais rien de plus qu'un signal
+    // nul (c'est sa definition), ce test ne "tue" donc rien au sens ou
+    // `arreter(_:)` l'entend.
+    func testEstProcessusVivantLitEpermCommeVivant() throws {
+        try XCTSkipIf(getuid() == 0, "ce test verifie le cas EPERM, invalide en root")
+        XCTAssertNotEqual(kill(1, 0), 0, "precondition : pas les droits sur launchd")
+        XCTAssertEqual(errno, EPERM, "precondition : l'echec attendu est EPERM")
+        XCTAssertTrue(KillAction.estProcessusVivant(1),
+                      "un processus root vivant ne doit pas etre lu comme mort")
     }
 }

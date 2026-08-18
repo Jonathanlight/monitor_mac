@@ -268,6 +268,19 @@ public struct ProcessSample: Codable, Sendable, Equatable {
     /// processus absent de l'instantane sysctl au moment du releve `ps`) : un
     /// composant qui ne dispose pas de cette seconde mesure se rabat sur le
     /// nom seul plutot que de refuser par prudence excessive.
+    ///
+    /// Encodee independamment de `JSONEncoder.dateEncodingStrategy` (ronde de
+    /// correction 2, Ruling F) : `KillAction` compare cette date a la
+    /// microseconde pres, mais `.iso8601` — la strategie utilisee ailleurs
+    /// dans ce projet — n'ecrit pas de fraction de seconde. Un document
+    /// encode puis redecode perdrait alors assez de precision pour que la
+    /// comparaison echoue systematiquement, transformant la garde en refus
+    /// permanent. Personne ne redecode ce champ aujourd'hui pour reconstruire
+    /// une cible de `KillAction`, donc ce n'est pas une panne active — mais
+    /// c'est un piege pose pour le premier code qui le fera. `encode(to:)` et
+    /// `init(from:)` ci-dessous portent donc leur propre encodage en secondes
+    /// decimales depuis l'epoque, qui ne passe jamais par `Date` cote JSON et
+    /// ne depend donc pas de la strategie de l'appelant.
     public let startedAt: Date?
     public init(pid: Int32, name: String, cpu: Double, memMB: Int,
                 score: Double, guilty: Bool, isProtected: Bool, isOwned: Bool,
@@ -299,10 +312,11 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         try c.encode(guilty, forKey: .guilty)
         try c.encode(isProtected, forKey: .isProtected)
         try c.encode(isOwned, forKey: .isOwned)
-        // `encode` et non `encodeIfPresent`, comme les autres mesures
-        // optionnelles de ce fichier : l'absence s'ecrit null, la cle reste
-        // presente.
-        try c.encode(startedAt, forKey: .startedAt)
+        // Secondes decimales depuis l'epoque, jamais `Date` directement :
+        // voir le commentaire de `startedAt`. `encode` et non
+        // `encodeIfPresent`, comme les autres mesures optionnelles de ce
+        // fichier : l'absence s'ecrit null, la cle reste presente.
+        try c.encode(startedAt?.timeIntervalSince1970, forKey: .startedAt)
     }
 
     public init(from decoder: Decoder) throws {
@@ -315,9 +329,14 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         guilty = try c.decode(Bool.self, forKey: .guilty)
         isProtected = try c.decode(Bool.self, forKey: .isProtected)
         isOwned = try c.decode(Bool.self, forKey: .isOwned)
-        // Absente d'un document plus ancien ou d'un producteur qui n'a pas
-        // cette notion : `nil`, symetrique de l'encodage ci-dessus.
-        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        // Secondes decimales depuis l'epoque, symetrique de l'encodage
+        // ci-dessus ; absente d'un document plus ancien ou d'un producteur
+        // qui n'a pas cette notion, auquel cas `nil`.
+        if let secondes = try c.decodeIfPresent(Double.self, forKey: .startedAt) {
+            startedAt = Date(timeIntervalSince1970: secondes)
+        } else {
+            startedAt = nil
+        }
     }
 }
 

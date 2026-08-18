@@ -222,4 +222,22 @@ final class ProcessSamplerTests: XCTestCase {
         XCTAssertTrue(releve.rates.contains { $0.uid == moi }, "aucun processus a nous")
         XCTAssertTrue(releve.rates.contains { $0.uid == 0 }, "aucun processus root")
     }
+
+    // Fonction de normalisation partagee (ronde de correction 1, Ruling 21) :
+    // `parse` et `KillAction.reelle()` doivent produire le meme nom pour un
+    // chemin a espaces et pour un chemin degenere. Deplacee depuis
+    // `KillActionTests` (ronde de correction 2, Ruling G) : c'est une
+    // fonction de `MonitorCore`, elle se teste ici, aux cotes de `parse` qui
+    // l'utilise.
+    func testNormalizedNameAvecUnCheminAEspaces() {
+        XCTAssertEqual(
+            ProcessSampler.normalizedName(
+                from: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            "Google Chrome")
+    }
+
+    func testNormalizedNameAvecUnCheminDegenere() {
+        XCTAssertEqual(ProcessSampler.normalizedName(from: "/"), "/")
+        XCTAssertEqual(ProcessSampler.normalizedName(from: "sans-slash"), "sans-slash")
+    }
 }

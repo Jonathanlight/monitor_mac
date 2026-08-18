@@ -352,4 +352,58 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(back.sensors.available, original.sensors.available)
         XCTAssertEqual(back.procsAvailable, original.procsAvailable)
     }
+
+    // --- started_at : ronde de correction 2, Ruling G -------------------
+    //
+    // C'etait le seul champ optionnel de ce fichier a n'avoir aucun test.
+    // Absent, il doit s'ecrire null comme toutes les autres mesures
+    // optionnelles de ce fichier (testLesAbsencesSEcriventNull couvre les
+    // champs de premier niveau ; celui-ci vit dans une entree de `procs`).
+    func testStartedAtAbsentSEcritNull() throws {
+        let p = ProcessSample(pid: 1, name: "x", cpu: 0, memMB: 0, score: 0,
+                              guilty: false, isProtected: false, isOwned: true)
+        let data = try JSONEncoder().encode(p)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(obj["started_at"] is NSNull)
+    }
+
+    // Ruling F : `started_at` s'ecrit en secondes decimales depuis l'epoque,
+    // pas en `Date` directement, precisement pour ne jamais dependre de la
+    // strategie de date de l'encodeur appelant.
+    func testStartedAtPresentSEncodeEnSecondesDepuisLEpoque() throws {
+        let date = Date(timeIntervalSince1970: 12_345.6789)
+        let p = ProcessSample(pid: 1, name: "x", cpu: 0, memMB: 0, score: 0,
+                              guilty: false, isProtected: false, isOwned: true,
+                              startedAt: date)
+        let data = try JSONEncoder().encode(p)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let secondes = try XCTUnwrap(obj["started_at"] as? Double)
+        XCTAssertEqual(secondes, date.timeIntervalSince1970, accuracy: 0.0001)
+    }
+
+    // Le test qui aurait echoue avant Ruling F : `KillAction` compare cette
+    // date a la microseconde pres, mais `.iso8601` (la strategie utilisee
+    // ailleurs dans ce projet, cf. ConcordanceTests) n'ecrit aucune fraction
+    // de seconde. Si `started_at` empruntait la strategie de l'appelant
+    // comme les autres dates du contrat, ce round-trip perdrait assez de
+    // precision pour que toute comparaison ulterieure echoue
+    // systematiquement — transformant la garde de Ruling 20 en refus
+    // permanent, en silence.
+    func testStartedAtSurvitAuRoundTripMalgreUneStrategieDeDateISO8601() throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000.123456)
+        let p = ProcessSample(pid: 1, name: "x", cpu: 0, memMB: 0, score: 0,
+                              guilty: false, isProtected: false, isOwned: true,
+                              startedAt: date)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(p)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(ProcessSample.self, from: data)
+        XCTAssertEqual(decoded.startedAt?.timeIntervalSince1970 ?? -1,
+                       date.timeIntervalSince1970, accuracy: 0.0001,
+                       "started_at doit survivre a une strategie de date qui tronque a la seconde")
+    }
 }

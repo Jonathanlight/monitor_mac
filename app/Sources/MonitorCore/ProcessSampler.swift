@@ -130,29 +130,47 @@ public final class ProcessSampler: @unchecked Sendable {
     /// deviennent alors indisponibles pour ce tour, pas une erreur fatale —
     /// `raw()` continue de fonctionner sans elles, `startedAt` restant `nil`
     /// pour chaque processus concerne.
+    ///
+    /// Deux appels sysctl successifs : le premier dimensionne, le second
+    /// remplit. Sans marge entre les deux, une machine qui lance des
+    /// processus en rafale — le cas d'usage meme de ce produit — peut faire
+    /// grandir la table pile entre les deux appels ; le noyau rend alors
+    /// `ENOMEM` et TOUTES les dates disparaissent pour ce tour, exactement
+    /// quand la garde de `KillAction` sert le plus (ronde de correction 2,
+    /// Ruling D). Une marge d'un huitieme absorbe une rafale ordinaire ; une
+    /// seule relance avec une taille fraichement mesuree couvre le reste.
     public static func startTimes() -> [Int32: Date] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
-        var size = 0
-        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0
-        else { return [:] }
+        for tentative in 1...2 {
+            var size = 0
+            guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0
+            else { return [:] }
 
-        let count = size / MemoryLayout<kinfo_proc>.stride
-        var list = [kinfo_proc](repeating: kinfo_proc(), count: count)
-        let status = list.withUnsafeMutableBytes { buf -> Int32 in
-            sysctl(&mib, u_int(mib.count), buf.baseAddress, &size, nil, 0)
+            let margin = size / 8
+            var bufferSize = size + margin
+            var list = [kinfo_proc](repeating: kinfo_proc(),
+                                    count: bufferSize / MemoryLayout<kinfo_proc>.stride)
+            let status = list.withUnsafeMutableBytes { buf -> Int32 in
+                sysctl(&mib, u_int(mib.count), buf.baseAddress, &bufferSize, nil, 0)
+            }
+            if status == 0 {
+                let actual = bufferSize / MemoryLayout<kinfo_proc>.stride
+                var result: [Int32: Date] = [:]
+                for i in 0..<actual {
+                    let kp = list[i]
+                    let tv = kp.kp_proc.p_starttime
+                    guard tv.tv_sec > 0 else { continue }
+                    let seconds = TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000
+                    result[kp.kp_proc.p_pid] = Date(timeIntervalSince1970: seconds)
+                }
+                return result
+            }
+            guard errno == ENOMEM, tentative == 1 else { return [:] }
+            // ENOMEM malgre la marge : la rafale a continue pendant qu'on
+            // remplissait. Une seule relance, avec une taille fraichement
+            // mesuree au tour suivant de la boucle.
         }
-        guard status == 0 else { return [:] }
-
-        let actual = size / MemoryLayout<kinfo_proc>.stride
-        var result: [Int32: Date] = [:]
-        for i in 0..<actual {
-            let kp = list[i]
-            let tv = kp.kp_proc.p_starttime
-            guard tv.tv_sec > 0 else { continue }
-            let seconds = TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000
-            result[kp.kp_proc.p_pid] = Date(timeIntervalSince1970: seconds)
-        }
-        return result
+        return [:]
     }
 
     /// Reduit un chemin d'executable a son dernier composant, ex.
