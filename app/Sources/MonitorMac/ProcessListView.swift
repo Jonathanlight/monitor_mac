@@ -201,6 +201,14 @@ struct ProcessListView: View {
     /// `nonPossede` nomme la commande a taper, faute de quoi l'utilisateur
     /// serait laisse devant une boucle de crash qu'il voit et ne peut pas
     /// arreter.
+    ///
+    /// Dire la verite suppose de savoir OU tombe chaque refus. Quatre d'entre
+    /// eux ne sortent qu'avant tout signal (`pidRecycle`, `disparu`,
+    /// `protege`, `soiMeme`) et peuvent donc affirmer que rien n'a ete
+    /// arrete. Les deux autres ont chacun un chemin pre-signal et un chemin
+    /// post-envoi (voir l'en-tete de `KillAction`) : leur message ne doit
+    /// revendiquer aucune issue, puisque l'un des deux chemins survient apres
+    /// que notre `SIGTERM` est parti.
     private func message(pour resultat: KillAction.Resultat, cible: ProcessSample) -> String {
         switch resultat {
         case .arrete(let force):
@@ -208,8 +216,15 @@ struct ProcessListView: View {
                 ? "\(cible.name) (PID \(cible.pid)) a été arrêté de force."
                 : "\(cible.name) (PID \(cible.pid)) a été arrêté."
         case .refuse(.pidRecycle):
+            // « Rien n'a ete arrete » est vrai ici, et seulement ici parmi les
+            // refus a deux chemins : `.pidRecycle` ne sort que du premier
+            // controle d'identite, avant tout signal (verifie site de retour
+            // par site de retour). En revanche cette vue ne rafraichit rien —
+            // l'instantane lui est passe par le sampler, a sa propre cadence :
+            // annoncer un rafraichissement au passe compose etait le meme
+            // defaut, une phrase plus forte que ce qui s'est produit.
             return "Ce PID a été réattribué à un autre processus depuis l'affichage. "
-                 + "Rien n'a été arrêté, la liste a été rafraîchie."
+                 + "Rien n'a été arrêté ; la liste se remettra à jour au prochain relevé."
         case .refuse(.disparu):
             return "Ce processus s'est déjà terminé."
         case .refuse(.protege):
@@ -220,7 +235,18 @@ struct ProcessListView: View {
         case .refuse(.soiMeme):
             return "C'est le processus de cette application."
         case .refuse(.verificationImpossible):
-            return "Impossible de vérifier l'identité de ce processus. Rien n'a été arrêté."
+            // Ce refus a quatre sites de retour, et un seul est anterieur a
+            // tout signal. Sur les trois autres — `kill` qui rend une erreur
+            // ininterpretable, et surtout la reidentification d'avant
+            // `SIGKILL` — notre `SIGTERM` est deja parti : la cible a pu
+            // s'arreter, ou etre en train de le faire. « Rien n'a ete
+            // arrete » etait donc faux trois fois sur quatre, a l'ecran.
+            // La phrase ci-dessous reste vraie que le signal soit parti ou
+            // non : elle ne revendique aucune issue, ce qui est exactement ce
+            // que ce refus signifie.
+            return "Impossible de vérifier l'identité de ce processus : "
+                 + "l'arrêt a été interrompu et son issue est inconnue. "
+                 + "Vérifiez la liste au prochain relevé."
         }
     }
 

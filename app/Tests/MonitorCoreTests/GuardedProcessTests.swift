@@ -94,7 +94,13 @@ final class GuardedProcessTests: XCTestCase {
             // 200 Ko sur stderr avant le premier octet de stdout.
             arguments: ["-c", "i=0; while [ $i -lt 200 ]; do "
                             + "printf '%01024d' $i 1>&2; i=$((i+1)); done; echo fini"],
-            softTimeout: 5, hardTimeout: 6))
+            // Bornes larges a dessein : sur une machine bridee a 20 % — l'etat
+            // ordinaire de celle-ci sur batterie — 200 tours de coquille
+            // peuvent depasser une borne souple serree, et le test accuserait
+            // un interblocage la ou il n'y a qu'une machine lente. Sans
+            // correction l'enfant bloque pour toujours : c'est la borne qui le
+            // libere, a 30 s, tres au-dela du seuil verifie plus bas.
+            softTimeout: 30, hardTimeout: 32))
         let cout = Date().timeIntervalSince(debut)
 
         XCTAssertEqual(String(decoding: sortie.donnees, as: UTF8.self), "fini\n")
@@ -102,6 +108,6 @@ final class GuardedProcessTests: XCTestCase {
         XCTAssertEqual(sortie.statut, 0)
         XCTAssertFalse(sortie.delaiDepasse,
                        "l'enfant a ete tue par la borne alors qu'il n'a jamais bloque")
-        XCTAssertLessThan(cout, 5.0, "lecture sequentielle des deux tubes : \(cout) s")
+        XCTAssertLessThan(cout, 10.0, "lecture sequentielle des deux tubes : \(cout) s")
     }
 }
