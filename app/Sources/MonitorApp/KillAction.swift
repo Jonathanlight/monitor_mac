@@ -4,12 +4,19 @@ import MonitorCore
 
 /// Arrete un processus, et refuse de le faire pour six raisons differentes.
 ///
-/// Quatre de ces refus tombent avant le moindre signal : PID recycle, processus
-/// disparu, protege, ou nous-memes. Les deux autres ne peuvent se constater
-/// qu'apres une tentative d'envoi — `.nonPossede` traduit un `EPERM` rendu par
-/// `kill(2)`, `.verificationImpossible` un echec que rien ne permet
-/// d'interpreter — et rien n'a alors ete arrete, puisque le signal n'est pas
-/// parti.
+/// Les six tombent avant le moindre signal : PID recycle, processus disparu,
+/// verification impossible, processus protege, nous-memes, et processus qui ne
+/// nous appartient pas (`isOwned` faux). C'est le chemin normal.
+///
+/// Deux d'entre elles ont **aussi** un second chemin, apres une tentative
+/// d'envoi, et ce que le refus signifie alors n'est plus tout a fait le meme :
+/// - `.nonPossede` traduit un `EPERM` rendu par `kill(2)` : la cible est
+///   vivante et hors de portee, le signal n'est pas parti.
+/// - `.verificationImpossible` traduit soit un echec de `kill(2)` que rien ne
+///   permet d'interpreter, soit une identite redevenue inverifiable a la
+///   reverification d'avant `SIGKILL` — et sur ce dernier chemin, notre
+///   `SIGTERM` est deja parti. Le refus dit donc « je ne peux pas affirmer ce
+///   qui s'est passe », pas « rien ne s'est passe ».
 ///
 /// Les refus sont l'essentiel de ce composant. Un `kill` est irreversible, et
 /// la liste sur laquelle l'utilisateur clique a ete mesuree quelques secondes
