@@ -334,6 +334,10 @@ public struct Snapshot: Codable, Sendable {
     /// Vide **et** `procsAvailable == false` quand `ps` n'a pas pu etre lu :
     /// une liste vide seule est indiscernable d'une machine sans processus,
     /// c'est-a-dire d'une machine parfaitement calme.
+    ///
+    /// Porte les ~780 processus de la machine, triés par score decroissant. Un
+    /// aller-retour JSON n'en restitue que les `Scoring.rankingSize` premiers :
+    /// c'est voulu, voir le commentaire de `encode(to:)`.
     public let processes: [ProcessSample]
     public let procsAvailable: Bool
     /// Date de l'echantillon `ps` dont provient `processes`. Les jauges et la
@@ -404,7 +408,17 @@ public struct Snapshot: Codable, Sendable {
         try c.encode(throttle, forKey: .throttle)
         try c.encode(sensors, forKey: .sensors)
         try c.encode(verdict, forKey: .verdict)
-        try c.encode(processes, forKey: .procs)
+        // Le modele en memoire et le document encode n'ont volontairement pas
+        // la meme cardinalite (revue finale, I2). Le modele porte les ~780
+        // processus de la machine, parce que la vue doit pouvoir trier par
+        // memoire ou par CPU honnetement : un top-10 par score reordonne par
+        // memoire n'est pas le top-10 par memoire (spec 16.2). Le document,
+        // lui, est celui de la spec 4.1, que `monitor_mac.sh --json` emet
+        // deja, et dont `procs` est le top-10 par score (spec 16.1) — les deux
+        // documents doivent rester interchangeables, et `HistoryStore` n'a pas
+        // a ecrire 780 lignes toutes les dix secondes. La liste est deja triee
+        // par score decroissant, la troncature garde donc bien la tete.
+        try c.encode(Array(processes.prefix(Scoring.rankingSize)), forKey: .procs)
         try c.encode(diagnostics, forKey: .diagnostics)
         try c.encode(procsAvailable, forKey: .procsAvailable)
         // `encode` et non `encodeIfPresent` : "jamais mesuree" s'ecrit null, la

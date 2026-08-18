@@ -220,6 +220,47 @@ final class SnapshotTests: XCTestCase {
         XCTAssertTrue(throttle["cause"] is NSNull)
     }
 
+    // --- Cardinalite : le modele porte tout, le document porte dix ------
+
+    // Revue finale (I2). Le modele en memoire porte les ~780 processus de la
+    // machine, parce que la vue doit pouvoir trier par memoire honnetement
+    // (spec 16.2) ; le document, lui, est celui de la spec 4.1 et de
+    // monitor_mac.sh, ou `procs` est le top-10 par score (spec 16.1). Les deux
+    // exigences sont tenues, chacune sur son terrain — mais elles n'ont
+    // volontairement pas la meme cardinalite, et c'est ce qui doit rester vrai.
+    func testProcsNEncodeQueLeTopDix() throws {
+        let t = Date()
+        let liste: [ProcessSample] = (0..<25).map { (i: Int) -> ProcessSample in
+            let score = Double(100 - i)
+            return ProcessSample(pid: Int32(1000 + i), name: "p\(i)",
+                                 cpu: score, memMB: 100, score: score,
+                                 guilty: false, isProtected: false)
+        }
+        let snap = Snapshot(
+            timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
+            load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: 100, level: .normal, cause: .aucun,
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: liste, procsAvailable: true, procsSampledAt: t,
+            diagnostics: [], verdict: .sain)
+
+        XCTAssertEqual(snap.processes.count, 25,
+                       "le modele en memoire garde la liste complete")
+
+        let data = try JSONEncoder().encode(snap)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let procs = try XCTUnwrap(obj["procs"] as? [[String: Any]])
+        XCTAssertEqual(procs.count, Scoring.rankingSize,
+                       "le document doit porter le top-10, comme monitor_mac.sh")
+        XCTAssertEqual(procs.first?["pid"] as? Int, 1000,
+                       "la liste est deja triee par score decroissant : "
+                       + "la troncature garde bien la tete")
+    }
+
     // --- Date de la liste : trois etats, dont "jamais mesuree" ---------
 
     // Revue finale (C1) : `nil` veut dire jamais mesuree, et doit s'ecrire null

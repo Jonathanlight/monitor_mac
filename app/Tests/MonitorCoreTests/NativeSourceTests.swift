@@ -223,7 +223,14 @@ final class NativeSourceTests: XCTestCase {
         let back = try dec.decode(Snapshot.self, from: data)
         XCTAssertEqual(back.ncpu, s.ncpu)
         XCTAssertEqual(back.verdict, s.verdict)
-        XCTAssertEqual(back.processes.count, s.processes.count)
+        // Le document ne porte que le top-10 (revue finale, I2) : c'est la
+        // definition du format de fil, pas une perte. Le modele, lui, garde
+        // tout — les deux cardinalites sont verifiees par
+        // SnapshotTests.testProcsNEncodeQueLeTopDix.
+        XCTAssertGreaterThan(s.processes.count, Scoring.rankingSize)
+        XCTAssertEqual(back.processes.count, Scoring.rankingSize)
+        XCTAssertEqual(back.processes.map(\.pid),
+                       s.processes.prefix(Scoring.rankingSize).map(\.pid))
     }
 
     // La raison d'etre de tout ce moteur.

@@ -203,8 +203,26 @@ final class ConcordanceTests: XCTestCase {
                            "le bloc \(bloc) n'a pas les memes cles des deux cotes")
         }
 
-        if let procScript = (script["procs"] as? [[String: Any]])?.first,
-           let procNatif = (obj["procs"] as? [[String: Any]])?.first {
+        // Cardinalite, et pas seulement jeux de cles (revue finale, I2). C'est
+        // ce trou qui a laisse passer la divergence : le moteur natif ecrivait
+        // ses 780 processus dans `procs` la ou le script en ecrit dix, et ce
+        // test, qui ne comparait que des noms de cles, ne pouvait pas le voir.
+        // Deux documents interchangeables ne le sont pas si l'un porte
+        // soixante-dix-huit fois plus de lignes que l'autre.
+        let procsScript = try XCTUnwrap(script["procs"] as? [[String: Any]])
+        let procsNatif = try XCTUnwrap(obj["procs"] as? [[String: Any]])
+        XCTAssertEqual(procsNatif.count, procsScript.count,
+                       "les deux documents ne portent pas le meme nombre de "
+                       + "processus : natif \(procsNatif.count), "
+                       + "script \(procsScript.count)")
+        XCTAssertEqual(procsNatif.count, Scoring.rankingSize,
+                       "procs doit porter exactement le top-10 (spec 4.1)")
+        XCTAssertGreaterThan(natif.processes.count, Scoring.rankingSize,
+                             "le modele en memoire, lui, doit garder la liste "
+                             + "complete : c'est ce qui rend le tri par memoire "
+                             + "honnete (spec 16.2)")
+
+        if let procScript = procsScript.first, let procNatif = procsNatif.first {
             XCTAssertEqual(Set(procNatif.keys), Set(procScript.keys),
                            "une entree de procs n'a pas les memes cles")
         }
