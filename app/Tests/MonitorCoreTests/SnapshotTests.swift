@@ -406,4 +406,46 @@ final class SnapshotTests: XCTestCase {
                        date.timeIntervalSince1970, accuracy: 0.0001,
                        "started_at doit survivre a une strategie de date qui tronque a la seconde")
     }
+
+    // --- owned : Ruling 33 ----------------------------------------------
+    //
+    // `owned` est propre au moteur natif — `monitor_mac.sh` ne l'emet pas, et
+    // `ConcordanceTests` le declare explicitement ainsi. Decode en dur, cette
+    // cle faisait echouer le decodage de TOUT document du script, et de toute
+    // ligne d'historique ecrite avant cette branche. `ConcordanceTests` ne
+    // pouvait pas le voir : il compare des documents sans jamais les decoder.
+    //
+    // Le defaut est `false` — pas de bouton d'arret — jamais `true` : un champ
+    // absent se lit « ne vous appartient pas », qui est le cote prudent.
+    func testOwnedAbsentSeDecodeEnNonPossede() throws {
+        let json = """
+        {"pid":42,"name":"x","cpu":1.5,"mem_mb":10,"power":null,"score":2,
+         "guilty":false,"protected":false}
+        """
+        let p = try JSONDecoder().decode(ProcessSample.self, from: Data(json.utf8))
+        XCTAssertFalse(p.isOwned, "un champ absent ne doit jamais valoir « a vous »")
+        XCTAssertNil(p.startedAt)
+    }
+
+    // Le cas reel : un document complet produit par le script, dont les
+    // entrees de `procs` n'ont ni `owned` ni `started_at`.
+    func testDocumentDuScriptSansOwnedSeDecode() throws {
+        let json = """
+        {"version":1,"timestamp":1000,"host":{"ncpu":8,"mem_total_mb":16384,
+         "os":"14.5","arch":"arm64"},
+         "cpu":{"busy":1,"usr":1,"sys":0,"idle":99},"load":null,"mem":null,
+         "swap":null,
+         "throttle":{"speed_limit":null,"level":null,"cause":null,
+                     "power_source":"secteur",
+                     "battery":{"pct":null,"condition":null,"cycles":null}},
+         "sensors":{"temp_c":null,"fan_rpm":null,"power_w":null,"available":false},
+         "verdict":{"level":0,"label":"SAIN"},
+         "procs":[{"pid":42,"name":"x","cpu":1.5,"mem_mb":10,"power":null,
+                   "score":2,"guilty":false,"protected":false}],
+         "diagnostics":[]}
+        """
+        let back = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(back.processes.count, 1)
+        XCTAssertFalse(back.processes[0].isOwned)
+    }
 }

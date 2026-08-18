@@ -328,7 +328,14 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         score = try c.decode(Double.self, forKey: .score)
         guilty = try c.decode(Bool.self, forKey: .guilty)
         isProtected = try c.decode(Bool.self, forKey: .isProtected)
-        isOwned = try c.decode(Bool.self, forKey: .isOwned)
+        // Absente d'un document du script — qui n'a pas cette notion, cf.
+        // `ConcordanceTests` — ou d'une ligne d'historique ecrite avant que
+        // ce champ existe. Decodee en dur, cette cle faisait echouer le
+        // decodage de tout document etranger a ce moteur (Ruling 33). Le
+        // defaut est `false`, jamais `true` : un champ absent se lit « ne
+        // vous appartient pas », donc pas de bouton d'arret, qui est le cote
+        // prudent pour une action irreversible.
+        isOwned = try c.decodeIfPresent(Bool.self, forKey: .isOwned) ?? false
         // Secondes decimales depuis l'epoque, symetrique de l'encodage
         // ci-dessus ; absente d'un document plus ancien ou d'un producteur
         // qui n'a pas cette notion, auquel cas `nil`.
