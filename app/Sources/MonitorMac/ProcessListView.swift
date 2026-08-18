@@ -32,8 +32,12 @@ struct ProcessListView: View {
     /// n'a ouvert le dialogue.
     @State private var cibleArret: ProcessSample?
     /// PID en cours d'arret : verrouille sa ligne seule, pas toute la table
-    /// (l'attente entre SIGTERM et SIGKILL dure jusqu'a 3 s).
-    @State private var pidEnCours: Int32?
+    /// (l'attente entre SIGTERM et SIGKILL dure jusqu'a 3 s). Un ensemble,
+    /// pas un simple optionnel : deux arrets peuvent se recouvrir dans le
+    /// temps (clic sur A, puis sur B pendant les 3 s d'attente de A), et un
+    /// slot unique ferait deverrouiller la ligne de l'un quand l'autre
+    /// termine (ronde de correction 1).
+    @State private var pidsEnCours: Set<Int32> = []
     @State private var messageArret: String?
 
     private var classement: [ProcessSample] {
@@ -100,7 +104,11 @@ struct ProcessListView: View {
                                 .help("Processus protégé : son arrêt casserait la session ou le système")
                         }
                         if !p.isOwned {
-                            Image(systemName: "lock.fill")
+                            // Symbole distinct du cadenas "protege" : deux
+                            // cadenas identiques cote a cote ne se
+                            // distingueraient qu'au survol (ronde de
+                            // correction 1).
+                            Image(systemName: "person.crop.circle.badge.xmark")
                                 .foregroundStyle(.secondary)
                                 .help("Ce processus ne vous appartient pas")
                         }
@@ -136,7 +144,7 @@ struct ProcessListView: View {
                         EmptyView()
                     } else {
                         Button("Arrêter") { cibleArret = p }
-                            .disabled(pidEnCours == p.pid)
+                            .disabled(pidsEnCours.contains(p.pid))
                     }
                 }
                 .width(70)
@@ -175,14 +183,16 @@ struct ProcessListView: View {
     private func lancerArret(_ cible: ProcessSample) {
         cibleArret = nil
         messageArret = nil
-        pidEnCours = cible.pid
+        pidsEnCours.insert(cible.pid)
         Task {
             let resultat = await Task.detached(priority: .userInitiated) {
                 () -> KillAction.Resultat in
                 KillAction.reelle().arreter(cible)
             }.value
 
-            pidEnCours = nil
+            // On ne retire que SON PID : un autre arret peut etre en cours
+            // sur une autre ligne pendant les 3 s d'attente de celui-ci.
+            pidsEnCours.remove(cible.pid)
             messageArret = message(pour: resultat, cible: cible)
         }
     }
