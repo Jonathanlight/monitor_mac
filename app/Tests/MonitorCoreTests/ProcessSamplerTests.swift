@@ -65,19 +65,31 @@ final class ProcessSamplerTests: XCTestCase {
         let s = ProcessSampler()
         _ = try s.sample()
         Thread.sleep(forTimeInterval: 0.5)
-        let rates = try s.sample()
-        XCTAssertFalse(rates.isEmpty)
-        XCTAssertTrue(rates.allSatisfy { $0.cpuPercent >= 0 },
+        let releve = try s.sample()
+        XCTAssertFalse(releve.rates.isEmpty)
+        XCTAssertTrue(releve.rates.allSatisfy { $0.cpuPercent >= 0 },
                       "pourcentage negatif")
-        XCTAssertTrue(rates.allSatisfy { !$0.cpuPercent.isNaN })
+        XCTAssertTrue(releve.rates.allSatisfy { !$0.cpuPercent.isNaN })
     }
 
     // Le premier echantillon n'a pas de precedent : il ne doit rien inventer.
     func testPremierEchantillonNeProduitPasDeFauxPourcentages() throws {
         let s = ProcessSampler()
-        let rates = try s.sample()
-        XCTAssertTrue(rates.allSatisfy { $0.cpuPercent == 0 },
+        let releve = try s.sample()
+        XCTAssertTrue(releve.rates.allSatisfy { $0.cpuPercent == 0 },
                       "un premier echantillon ne peut pas connaitre de taux")
+    }
+
+    // Revue finale (C1) : ces zeros ne doivent pas pouvoir passer pour une
+    // mesure. Le relevé le dit lui-meme, plutot que de laisser chaque appelant
+    // se souvenir de compter ses propres appels.
+    func testLePremierReleveSAnnonceCommeAmorcage() throws {
+        let s = ProcessSampler()
+        XCTAssertTrue(try s.sample().amorcage,
+                      "le relevé sans reference ne se declare pas amorcage")
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertFalse(try s.sample().amorcage,
+                       "le second relevé a une reference : il mesure vraiment")
     }
 
     // Un PID recycle par un processus different porte un nom different : rien

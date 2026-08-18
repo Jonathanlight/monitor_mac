@@ -14,6 +14,23 @@ public struct ProcessRate: Sendable, Equatable {
     public let memMB: Int
 }
 
+/// Un relevé de `ps`, et la seule chose qui distingue un relevé mesure d'un
+/// relevé qui ne mesure rien.
+///
+/// Le tout premier relevé n'a pas de reference precedente : `computePercent`
+/// rend zero pour chaque processus, par construction. Ce n'est pas une machine
+/// au repos, c'est une absence de mesure — et l'annoncer comme une mesure est
+/// exactement la faute que ce projet interdit. L'information voyage avec le
+/// relevé plutot que dans une propriete a consulter avant l'appel : ainsi
+/// l'appelant ne peut pas la lire trop tard, quand `sample()` a deja pose sa
+/// reference (revue finale, C1).
+public struct ProcessReleve: Sendable, Equatable {
+    public let rates: [ProcessRate]
+    /// Vrai quand ce relevé n'avait aucune reference : tous ses taux valent
+    /// zero et aucun d'eux ne mesure quoi que ce soit.
+    public let amorcage: Bool
+}
+
 /// Lit la liste des processus via `ps`.
 ///
 /// Les API natives seraient plus rapides, mais macOS refuse `proc_pid_rusage`
@@ -136,10 +153,12 @@ public final class ProcessSampler: @unchecked Sendable {
     }
 
     /// Taux d'occupation depuis l'echantillon precedent. Le premier appel
-    /// renvoie zero partout : sans point de comparaison, tout chiffre serait
-    /// invente.
-    public func sample() throws -> [ProcessRate] {
+    /// renvoie zero partout — sans point de comparaison, tout chiffre serait
+    /// invente — et le signale par `ProcessReleve.amorcage`, pour qu'aucun
+    /// appelant ne prenne ces zeros pour une mesure.
+    public func sample() throws -> ProcessReleve {
         let now = Date()
+        let amorcage = previousDate == nil
         let procs = try raw()
 
         var rates: [ProcessRate] = []
@@ -155,6 +174,6 @@ public final class ProcessSampler: @unchecked Sendable {
         previous = Dictionary(procs.map { ($0.pid, $0) },
                               uniquingKeysWith: { a, _ in a })
         previousDate = now
-        return rates
+        return ProcessReleve(rates: rates, amorcage: amorcage)
     }
 }

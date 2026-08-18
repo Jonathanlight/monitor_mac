@@ -334,7 +334,16 @@ public struct Snapshot: Codable, Sendable {
     /// liste ne battent pas a la meme cadence (spec 16.3) : sans cette date,
     /// une liste vieille de cinq secondes passerait pour aussi fraiche que le
     /// reste.
-    public let procsSampledAt: Date
+    ///
+    /// `nil` signifie **jamais mesuree** — pas "mesuree a l'instant". Au
+    /// lancement, la liste n'existe qu'apres deux passages de `ps` (le premier
+    /// n'a pas de reference pour calculer un taux) : pendant ces quelques
+    /// secondes, poser `Date()` ici annoncait "mesures il y a 0 s" pour une
+    /// liste qui n'avait jamais ete mesuree, et un echec de `ps` faisait de
+    /// meme (revue finale, C1 et I3). Trois etats existent donc, et se
+    /// distinguent : jamais mesuree (`nil`), mesuree a telle date, illisible
+    /// depuis telle date (`procsAvailable == false` avec une date).
+    public let procsSampledAt: Date?
     public let diagnostics: [Diagnostic]
     public let verdict: VerdictLabel
 
@@ -343,7 +352,7 @@ public struct Snapshot: Codable, Sendable {
                 memory: MemorySample?, swap: SwapSample?, throttle: ThrottleSample,
                 sensors: SensorsSample = SensorsSample(),
                 processes: [ProcessSample], procsAvailable: Bool = true,
-                procsSampledAt: Date,
+                procsSampledAt: Date?,
                 diagnostics: [Diagnostic],
                 verdict: VerdictLabel) {
         self.version = version
@@ -392,6 +401,10 @@ public struct Snapshot: Codable, Sendable {
         try c.encode(processes, forKey: .procs)
         try c.encode(diagnostics, forKey: .diagnostics)
         try c.encode(procsAvailable, forKey: .procsAvailable)
+        // `encode` et non `encodeIfPresent` : "jamais mesuree" s'ecrit null, la
+        // cle reste presente. Une cle omise voudrait dire "document d'un
+        // producteur qui ignore cette notion" — c'est le cas du script, et le
+        // decodage ci-dessous les distingue par la presence de la cle.
         try c.encode(procsSampledAt, forKey: .procsSampledAt)
     }
 
@@ -417,7 +430,14 @@ public struct Snapshot: Codable, Sendable {
         diagnostics = try c.decode([Diagnostic].self, forKey: .diagnostics)
         // Absentes d'un document produit par le script : defauts honnetes.
         procsAvailable = try c.decodeIfPresent(Bool.self, forKey: .procsAvailable) ?? true
-        procsSampledAt = try c.decodeIfPresent(Date.self, forKey: .procsSampledAt)
-                         ?? timestamp
+        // La presence de la cle, pas sa valeur : un `null` explicite est un
+        // producteur qui dit "jamais mesuree" et doit se relire tel quel,
+        // tandis qu'une cle absente est un document du script, dont la liste
+        // est prise au meme instant que le reste.
+        if c.contains(.procsSampledAt) {
+            procsSampledAt = try c.decodeIfPresent(Date.self, forKey: .procsSampledAt)
+        } else {
+            procsSampledAt = timestamp
+        }
     }
 }

@@ -156,8 +156,10 @@ public final class Sampler: ObservableObject {
     /// et ne touche a rien de publie. La liste rafraichie n'apparait dans
     /// l'interface qu'au prochain tour de jauge, qui la lira depuis le cache
     /// de la source. Une erreur ici n'interrompt pas la boucle : la liste
-    /// precedente reste en cache cote source, ce que `snapshot()` continuera
-    /// de rendre.
+    /// precedente reste en cache cote source avec sa date d'origine, ce que
+    /// `snapshot()` continuera de rendre — seul `procsAvailable` bascule, et
+    /// l'age affiche continue de grandir (revue finale, I3 ; cette phrase
+    /// decrivait jusque-la un comportement que `NativeSource` n'avait pas).
     private func processTick() async {
         let source = self.source
         _ = await Task.detached(priority: .utility) { () -> Result<Void, Error> in

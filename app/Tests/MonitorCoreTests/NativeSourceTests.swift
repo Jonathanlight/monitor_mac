@@ -103,16 +103,92 @@ final class NativeSourceTests: XCTestCase {
         let sampler = ProcessSampler()
         _ = try sampler.sample()
         Thread.sleep(forTimeInterval: 0.3)
-        let rates = try sampler.sample()
+        let rates = try sampler.sample().rates
         XCTAssertGreaterThan(rates.count, 50)
         XCTAssertTrue(rates.contains { $0.pid == 1 },
                       "launchd absent : le choix de ps perd sa raison d'etre")
+    }
+
+    // --- Les trois etats de la liste (revue finale, C1 et I3) -----------
+
+    // Le relevé d'amorcage ne mesure rien : `computePercent` rend zero pour
+    // chaque processus faute de reference. Le publier afficherait pendant 3 a
+    // 9 secondes au lancement une liste ou le processus qui brule le CPU
+    // montre "0,0 %", annoncee "mesures il y a 1 s", et reduirait le
+    // classement par score a un classement par memoire.
+    func testLeReleveDAmorcageNEntrePasDansLeCache() throws {
+        let src = NativeSource()
+        try src.refreshProcesses()      // premier ps : amorcage
+        let s = try src.snapshot()
+
+        XCTAssertTrue(s.processes.isEmpty,
+                      "la liste d'amorcage a ete publiee")
+        XCTAssertFalse(s.procsAvailable)
+        XCTAssertNil(s.procsSampledAt,
+                     "une liste jamais mesuree ne peut pas porter de date")
+        XCTAssertTrue(s.diagnostics.map(\.code).contains("procs_unavailable"))
+    }
+
+    // Deux passages de ps, et la liste devient une vraie mesure datee.
+    func testLeSecondReleveEstMisEnCacheAvecSaDate() throws {
+        let src = NativeSource()
+        try src.refreshProcesses()
+        Thread.sleep(forTimeInterval: 0.3)
+        try src.refreshProcesses()
+        let s = try src.snapshot()
+
+        XCTAssertFalse(s.processes.isEmpty)
+        XCTAssertTrue(s.procsAvailable)
+        let date = try XCTUnwrap(s.procsSampledAt)
+        XCTAssertLessThan(abs(date.timeIntervalSinceNow), 5)
+    }
+
+    // Un echec de ps jetait le cache encore valable ET posait la date du jour :
+    // l'interface annoncait "0 processus - mesures il y a 0 s", un zero
+    // presente comme frais, a cote du message "liste illisible". L'echec ne
+    // doit toucher que `procsAvailable`.
+    func testUnEchecDePsConserveLaListeEtSaDate() throws {
+        let src = NativeSource()
+        try src.refreshProcesses()
+        Thread.sleep(forTimeInterval: 0.3)
+        try src.refreshProcesses()
+        let avant = try src.snapshot()
+        XCTAssertTrue(avant.procsAvailable)
+
+        src.appliquer(.echec)
+        let apres = try src.snapshot()
+
+        XCTAssertEqual(apres.processes.map(\.pid), avant.processes.map(\.pid),
+                       "un echec passager a jete une liste encore valable")
+        XCTAssertEqual(apres.procsSampledAt, avant.procsSampledAt,
+                       "un echec a redate la mesure : l'age affiche redevient 0 s")
+        XCTAssertFalse(apres.procsAvailable,
+                       "l'echec doit se signaler, par procsAvailable seul")
+        XCTAssertTrue(apres.diagnostics.map(\.code).contains("procs_unavailable"),
+                      "une liste figee ne peut plus designer de coupable")
+    }
+
+    // Et le succes suivant referme l'etat d'echec : sans cela, le premier
+    // `ps` muet condamnait l'affichage pour le reste de la session.
+    func testUnSuccesApresUnEchecRetablitLaListe() throws {
+        let src = NativeSource()
+        try src.refreshProcesses()
+        Thread.sleep(forTimeInterval: 0.3)
+        try src.refreshProcesses()
+        src.appliquer(.echec)
+        XCTAssertFalse(try src.snapshot().procsAvailable)
+
+        Thread.sleep(forTimeInterval: 0.3)
+        try src.refreshProcesses()
+        XCTAssertTrue(try src.snapshot().procsAvailable)
     }
 
     // Le contrat : tout ce que l'interface lira doit survivre a un aller-retour
     // d'encodage.
     func testInstantaneEncodableEtDecodable() throws {
         let src = NativeSource()
+        try src.refreshProcesses()
+        Thread.sleep(forTimeInterval: 0.3)
         try src.refreshProcesses()
         let s = try src.snapshot()
         let enc = JSONEncoder()

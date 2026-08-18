@@ -35,6 +35,11 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
     private let processLock = NSLock()
     private var lastProcesses: [ProcessSample]?
     private var lastProcessesAt: Date?
+    /// Vrai depuis le dernier echec de `ps`, faux des le succes suivant. Il
+    /// fallait un drapeau distinct du cache : un echec ne jette plus la liste
+    /// precedente ni sa date (revue finale, I3), donc l'absence de liste ne
+    /// peut plus servir a la fois de "jamais mesuree" et de "illisible".
+    private var psEnEchec = false
 
     /// Meme risque que le cache de processus si `health` restait mutable
     /// sans protection ; verrouille pour la meme raison. Jamais tenu pendant
@@ -132,18 +137,26 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
 
         // La liste vient toujours du cache : c'est `refreshProcesses()` qui
         // relance `ps`. Une mesure reutilisee est une mesure datee, jamais
-        // une mesure presentee comme neuve.
+        // une mesure presentee comme neuve. Et une liste jamais mesuree n'a
+        // pas de date du tout : `Date()` par defaut annoncait "mesures il y a
+        // 0 s" pour une liste qui n'existait pas (revue finale, C1).
         processLock.lock()
         let samples = lastProcesses
-        let sampledAt = lastProcessesAt ?? Date()
+        let sampledAt = lastProcessesAt
+        let enEchec = psEnEchec
         processLock.unlock()
+
+        // Une liste conservee apres un echec de `ps` reste affichable, avec son
+        // age reel, mais elle n'est plus une mesure de l'instant : elle ne peut
+        // donc pas designer un coupable maintenant.
+        let procsAvailable = samples != nil && !enEchec
 
         // Le comptage porte sur le classement montre par defaut, pas sur les
         // 780 processus de la machine : un coupable annonce doit etre trouvable
         // dans la liste que l'interface affiche.
-        let guiltyCount = samples.map {
-            $0.prefix(Scoring.rankingSize).filter(\.guilty).count
-        }
+        let guiltyCount = procsAvailable
+            ? samples?.prefix(Scoring.rankingSize).filter(\.guilty).count
+            : nil
 
         // Ecart au brief : `analyze` exige desormais `ncpu:` (tache 5), sans
         // valeur par defaut — c'est ce qui permet aux messages de charge de
@@ -159,7 +172,7 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         return Snapshot(timestamp: Date(), ncpu: ncpu, os: os, arch: arch,
                         cpu: cpu, load: load,
                         memory: memory, swap: swap, throttle: throttle,
-                        processes: samples ?? [], procsAvailable: samples != nil,
+                        processes: samples ?? [], procsAvailable: procsAvailable,
                         procsSampledAt: sampledAt,
                         diagnostics: diagnostics, verdict: verdict)
     }
@@ -172,27 +185,63 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         // `ps` s'execute hors verrou : le tenir pendant les 250 ms a 1,5 s
         // que coute le sous-processus bloquerait `snapshot()`, qui doit
         // rester libre de battre a sa propre cadence pendant ce temps.
-        if let rates = try? processes.sample() {
-            var samples: [ProcessSample] = rates.map { r in
-                let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
-                return ProcessSample(
-                    pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
-                    score: sc,
-                    guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
-                                             memMB: r.memMB),
-                    isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
-            }
-            samples.sort { $0.score > $1.score }
-            processLock.lock()
-            lastProcesses = samples
-            lastProcessesAt = Date()
-            processLock.unlock()
-        } else {
-            processLock.lock()
-            lastProcesses = nil
-            lastProcessesAt = Date()
-            processLock.unlock()
+        guard let releve = try? processes.sample() else {
+            appliquer(.echec)
+            return
         }
+        guard !releve.amorcage else {
+            // Le relevé d'amorcage n'a pas de reference : tous ses taux valent
+            // zero par construction. Le mettre en cache afficherait pendant 3 a
+            // 9 secondes une liste ou le processus qui brule le CPU montre
+            // "0,0 %", annoncee "mesures il y a 1 s", et reduirait le
+            // classement par score a un classement par memoire.
+            appliquer(.amorcage)
+            return
+        }
+        var samples: [ProcessSample] = releve.rates.map { r in
+            let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
+            return ProcessSample(
+                pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
+                score: sc,
+                guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
+                                         memMB: r.memMB),
+                isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
+        }
+        samples.sort { $0.score > $1.score }
+        appliquer(.mesure(samples, Date()))
+    }
+
+    /// Ce qu'un tour de `refreshProcesses()` a produit.
+    ///
+    /// Isole du sous-processus `ps` pour que les trois regles du cache soient
+    /// verifiables sans avoir a faire echouer `ps` : le relevé d'amorcage
+    /// n'entre pas dans le cache, un echec ne touche ni la liste ni sa date, et
+    /// une mesure remplace les deux.
+    enum ResultatDeReleve {
+        case amorcage
+        case echec
+        case mesure([ProcessSample], Date)
+    }
+
+    func appliquer(_ resultat: ResultatDeReleve) {
+        processLock.lock()
+        switch resultat {
+        case .amorcage:
+            // Rien a poser : ce relevé ne mesure rien. Le cache reste dans
+            // l'etat "jamais mesuree", et l'echec precedent (s'il y en avait
+            // un) reste vrai jusqu'a une vraie mesure.
+            break
+        case .echec:
+            // La liste et sa date restent intactes : l'age affiche devient
+            // "il y a 14 s", ce qui est vrai, au lieu de "0 processus mesures
+            // il y a 0 s", un zero presente comme frais (revue finale, I3).
+            psEnEchec = true
+        case .mesure(let samples, let date):
+            lastProcesses = samples
+            lastProcessesAt = date
+            psEnEchec = false
+        }
+        processLock.unlock()
     }
 
     /// `nil` si `vm.swapusage` n'a pas repondu. Cette fonction rendait un

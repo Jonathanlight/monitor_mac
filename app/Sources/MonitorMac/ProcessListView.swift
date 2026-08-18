@@ -54,8 +54,11 @@ struct ProcessListView: View {
                     .monospacedDigit()
             }
 
-            if !snapshot.procsAvailable {
-                Text("Liste des processus illisible (ps n'a pas répondu).")
+            if snapshot.procsSampledAt != nil, !snapshot.procsAvailable {
+                // Illisible, mais une mesure valable existe : la liste reste
+                // affichee, figee, et l'en-tete dit depuis quand.
+                Text("Liste des processus illisible (ps n'a pas répondu) — "
+                     + "affichage figé sur la dernière mesure.")
                     .font(.callout)
                     .foregroundStyle(.orange)
             }
@@ -104,9 +107,25 @@ struct ProcessListView: View {
         .padding(.horizontal)
     }
 
+    /// Trois etats, trois phrases (revue finale, C1 et I3) :
+    ///
+    /// - jamais mesuree (`procsSampledAt == nil`) : la liste n'existe pas
+    ///   encore. Il faut deux passages de `ps` pour connaitre un taux, soit 3 a
+    ///   9 secondes au lancement. Annoncer "0 processus mesures il y a 0 s"
+    ///   pendant ce temps serait un zero presente comme frais ;
+    /// - mesuree : l'age reel, en permanence et sans seuil ;
+    /// - illisible avec une date : l'age de la derniere mesure valable, celle
+    ///   qui est affichee — elle vieillit a l'ecran, ce qui est exactement
+    ///   l'information utile.
     private var ageDeLaMesure: String {
-        let age = Int(Date().timeIntervalSince(snapshot.procsSampledAt).rounded())
+        guard let date = snapshot.procsSampledAt else {
+            return "Première mesure de la liste en cours…"
+        }
+        let age = max(0, Int(Date().timeIntervalSince(date).rounded()))
         let total = snapshot.processes.count
-        return "\(total) processus · mesurés il y a \(max(0, age)) s"
+        if !snapshot.procsAvailable {
+            return "\(total) processus · dernière mesure valable il y a \(age) s"
+        }
+        return "\(total) processus · mesurés il y a \(age) s"
     }
 }

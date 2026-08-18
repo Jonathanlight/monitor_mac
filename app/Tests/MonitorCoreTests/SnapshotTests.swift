@@ -219,6 +219,54 @@ final class SnapshotTests: XCTestCase {
         XCTAssertTrue(throttle["cause"] is NSNull)
     }
 
+    // --- Date de la liste : trois etats, dont "jamais mesuree" ---------
+
+    // Revue finale (C1) : `nil` veut dire jamais mesuree, et doit s'ecrire null
+    // comme toute autre absence — pas se transformer en "il y a 0 s" a la
+    // relecture.
+    func testDateDeListeJamaisMesureeSEcritNullEtSeRelitNulle() throws {
+        let t = Date()
+        let jamais = Snapshot(
+            timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
+            load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .inconnue,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: false, procsSampledAt: nil,
+            diagnostics: [], verdict: .correct)
+
+        let data = try JSONEncoder().encode(jamais)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(obj["procs_sampled_at"] is NSNull,
+                      "jamais mesuree s'ecrit null, pas une cle absente")
+
+        let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertNil(back.procsSampledAt,
+                     "une liste jamais mesuree est revenue datee")
+    }
+
+    // Le document du script, lui, n'a pas cette cle : sa liste est prise au
+    // meme instant que le reste. La cle absente et la cle nulle ne veulent donc
+    // pas dire la meme chose, et le decodage doit les distinguer.
+    func testDateDeListeAbsenteDuDocumentVautLeTimestamp() throws {
+        let json = """
+        {"version":1,"timestamp":1000,"host":{"ncpu":8,"mem_total_mb":16384,
+         "os":"14.5","arch":"arm64"},
+         "cpu":{"busy":1,"usr":1,"sys":0,"idle":99},"load":null,"mem":null,
+         "swap":null,
+         "throttle":{"speed_limit":null,"level":null,"cause":null,
+                     "power_source":"secteur",
+                     "battery":{"pct":null,"condition":null,"cycles":null}},
+         "sensors":{"temp_c":null,"fan_rpm":null,"power_w":null,"available":false},
+         "verdict":{"level":0,"label":"SAIN"},"procs":[],"diagnostics":[]}
+        """
+        let back = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(back.procsSampledAt, back.timestamp)
+    }
+
     // L'aller-retour reste vrai apres le changement de schema : ce qui est
     // ecrit doit pouvoir etre relu, sinon l'historique du jalon 3 est un
     // fichier mort.
