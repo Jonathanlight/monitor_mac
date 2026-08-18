@@ -32,6 +32,23 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
     var snapshotCount: Int { lock.lock(); defer { lock.unlock() }; return _snapshotCount }
     var refreshCount: Int { lock.lock(); defer { lock.unlock() }; return _refreshCount }
 
+    /// Releve de `snapshotCount` au debut et a la fin du sommeil simule par
+    /// `refreshDelay` dans `refreshProcesses()` : la preuve qu'un tour de
+    /// jauge a atterri PENDANT ce sommeil ne doit dependre d'aucune horloge
+    /// cote test — une machine dix fois plus lente ralentit les deux cotes
+    /// dans le meme rapport, alors qu'une fenetre d'observation fixe, elle,
+    /// ne ralentit pas avec la machine (revue coordinateur). `nil` tant
+    /// qu'aucun sommeil n'a eu lieu.
+    private var _snapshotCountAuDebutDuSommeil: Int?
+    private var _snapshotCountALaFinDuSommeil: Int?
+
+    var snapshotCountAuDebutDuSommeil: Int? {
+        lock.lock(); defer { lock.unlock() }; return _snapshotCountAuDebutDuSommeil
+    }
+    var snapshotCountALaFinDuSommeil: Int? {
+        lock.lock(); defer { lock.unlock() }; return _snapshotCountALaFinDuSommeil
+    }
+
     struct Boom: Error {}
 
     func snapshot() throws -> Snapshot {
@@ -68,7 +85,11 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
     }
 
     func refreshProcesses() throws {
-        if refreshDelay > 0 { Thread.sleep(forTimeInterval: refreshDelay) }
+        if refreshDelay > 0 {
+            lock.lock(); _snapshotCountAuDebutDuSommeil = _snapshotCount; lock.unlock()
+            Thread.sleep(forTimeInterval: refreshDelay)
+            lock.lock(); _snapshotCountALaFinDuSommeil = _snapshotCount; lock.unlock()
+        }
         lock.lock()
         _refreshCount += 1
         lock.unlock()
@@ -77,6 +98,55 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
 
 @MainActor
 final class SamplerTests: XCTestCase {
+
+    // Modele : testUneErreurNEffacePasLEtat (revue de fiabilite des tests,
+    // 2026-08-18). Chaque tour de jauge est un aller-retour MainActor ->
+    // tache detachee -> MainActor ; rien ne garantit ce debit sur une
+    // machine bridee, donc un delai fixe peut s'ecouler sans que le nombre
+    // de tours attendu ait eu lieu, et un test rougirait a tort. Sonde une
+    // condition jusqu'a une echeance bornee au lieu de dormir un temps fixe :
+    // rend vrai des que la condition est observee, faux si l'echeance est
+    // atteinte d'abord — un rouge franc, jamais un vert par accident. Ne
+    // sonde que sur la propriete que le test existe pour verifier ; un
+    // compte exact n'est asserte qu'ensuite, et seulement quand ce compte
+    // EST la propriete testee.
+    private func attendre(delaiMax: TimeInterval = 5.0, pas: TimeInterval = 0.005,
+                          _ condition: () -> Bool) async -> Bool {
+        let echeance = Date().addingTimeInterval(delaiMax)
+        while Date() < echeance {
+            if condition() { return true }
+            try? await Task.sleep(for: .seconds(pas))
+        }
+        return condition()
+    }
+
+    // Pour testStopArreteLesHorloges : un delai de grace fixe parie sur une
+    // duree d'atterrissage d'une tache detachee deja en vol, que rien ne
+    // borne (`Task.detached` n'est pas un enfant, l'annulation ne l'atteint
+    // pas). La preuve correcte n'est pas une duree mais une stabilite :
+    // plusieurs releves consecutifs identiques, espaces plus large que toute
+    // cadence testee ici, prouvent que plus rien n'atterrit. Rend le dernier
+    // compte stable, ou nil si aucune stabilite n'est atteinte avant
+    // l'echeance (l'horloge tourne encore).
+    private func attendreCompteurStable(delaiMax: TimeInterval = 5.0, pas: TimeInterval = 0.15,
+                                        releveConsecutifsRequis: Int = 3,
+                                        _ compte: () -> Int) async -> Int? {
+        let echeance = Date().addingTimeInterval(delaiMax)
+        var precedent = compte()
+        var stablesDeSuite = 1
+        while Date() < echeance {
+            try? await Task.sleep(for: .seconds(pas))
+            let actuel = compte()
+            if actuel == precedent {
+                stablesDeSuite += 1
+                if stablesDeSuite >= releveConsecutifsRequis { return actuel }
+            } else {
+                precedent = actuel
+                stablesDeSuite = 1
+            }
+        }
+        return nil
+    }
 
     // La regle de la spec 16.3 : jamais plus d'un quart du temps passe dans ps,
     // jamais moins de 2 s entre deux listes, jamais plus de 15 s.
@@ -93,9 +163,14 @@ final class SamplerTests: XCTestCase {
         let source = FakeSource()
         let sampler = Sampler(source: source, gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        // Le premier tour publie un CPU absent (voir FakeSource) : la
+        // propriete verifiee est qu'un DEUXIEME tour a atterri, pas qu'une
+        // fenetre de temps s'est ecoulee.
+        let vu = await attendre { sampler.latest?.cpu?.busy != nil }
         sampler.stop()
 
+        XCTAssertTrue(vu, "aucun deuxieme tour de jauge observe avant l'echeance")
         XCTAssertNotNil(sampler.latest)
         XCTAssertEqual(sampler.latest?.cpu?.busy, 42)
         XCTAssertGreaterThan(source.snapshotCount, 1)
@@ -109,15 +184,20 @@ final class SamplerTests: XCTestCase {
     // liste, eux, sont mesures des le premier tour.
     func testLePremierInstantaneEstPublieAvecUnCpuAbsent() async throws {
         let source = FakeSource()
-        // Intervalle large : la fenetre d'observation ne laisse passer qu'un
-        // seul tour, le premier.
+        // Intervalle large : le prochain tour n'arrive pas avant plusieurs
+        // secondes, largement apres qu'on ait constate et arrete la
+        // sonde ci-dessous — pas de course a gagner contre un second tour.
         let sampler = Sampler(source: source, gaugeInterval: 5.0)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        // Ce qui compte est que le premier instantane soit publie, pas
+        // combien de fois snapshot() a ete appele : sonder ce dernier
+        // serait une borne haute accidentelle, sans rapport avec la
+        // propriete verifiee (revue coordinateur, 2026-08-18).
+        let publie = await attendre { sampler.latest != nil }
         sampler.stop()
 
-        XCTAssertEqual(source.snapshotCount, 1,
-                       "le premier tour doit avoir appele snapshot() une fois")
+        XCTAssertTrue(publie, "le premier instantane n'a jamais ete publie")
         let premier = try XCTUnwrap(sampler.latest,
                                     "le premier instantane a ete perdu")
         XCTAssertNil(premier.cpu,
@@ -130,9 +210,11 @@ final class SamplerTests: XCTestCase {
     func testLHistoriqueSeRemplit() async throws {
         let sampler = Sampler(source: FakeSource(), gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        let rempli = await attendre { sampler.cpuHistory.count > 1 }
         sampler.stop()
 
+        XCTAssertTrue(rempli, "l'historique CPU n'a jamais depasse un point")
         XCTAssertGreaterThan(sampler.cpuHistory.count, 1)
         XCTAssertEqual(sampler.cpuHistory.last ?? nil, 42)
         XCTAssertEqual(sampler.memHistory.last ?? nil, 50)
@@ -144,9 +226,13 @@ final class SamplerTests: XCTestCase {
     func testLHistoriqueSwapEtBridageSeRemplitAussi() async throws {
         let sampler = Sampler(source: FakeSource(), gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        let rempli = await attendre {
+            sampler.swapHistory.count > 1 && sampler.throttleHistory.count > 1
+        }
         sampler.stop()
 
+        XCTAssertTrue(rempli, "les historiques swap/bridage n'ont jamais depasse un point")
         XCTAssertGreaterThan(sampler.swapHistory.count, 1)
         XCTAssertEqual(sampler.swapHistory.last ?? nil, 0)
         XCTAssertGreaterThan(sampler.throttleHistory.count, 1)
@@ -164,9 +250,11 @@ final class SamplerTests: XCTestCase {
         source.memoireMuette = true
         let sampler = Sampler(source: source, gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        let rempli = await attendre { sampler.memHistory.count > 1 }
         sampler.stop()
 
+        XCTAssertTrue(rempli, "l'anneau memoire n'avance pas quand la mesure manque")
         XCTAssertGreaterThan(sampler.memHistory.count, 1,
                              "l'anneau memoire n'avance pas quand la mesure manque")
         XCTAssertEqual(sampler.memHistory.count, sampler.cpuHistory.count,
@@ -182,9 +270,11 @@ final class SamplerTests: XCTestCase {
     func testLeTrouDuPremierTourEstPousseDansLAnneau() async throws {
         let sampler = Sampler(source: FakeSource(), gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        let unPoint = await attendre { !sampler.cpuHistory.isEmpty }
         sampler.stop()
 
+        XCTAssertTrue(unPoint, "aucun point n'a jamais ete pousse dans l'anneau")
         XCTAssertEqual(sampler.cpuHistory.first ?? 0, nil,
                        "le premier point doit etre un trou, pas une mesure")
         XCTAssertEqual(sampler.cpuHistory.count, sampler.memHistory.count)
@@ -250,21 +340,25 @@ final class SamplerTests: XCTestCase {
         sampler.start()
         try await Task.sleep(for: .milliseconds(200))
         sampler.stop()
-        // `stop()` annule les boucles mais n'attend pas le tour deja en vol :
-        // la collecte tourne sur une tache detachee, et son compteur peut
-        // s'incrementer quelques millisecondes apres l'annulation. Sans ce
-        // delai de grace, le test etait instable — et ce qu'il doit verifier
-        // n'est pas "aucun tour ne finit apres stop()" mais "aucun tour ne
-        // DEMARRE apres stop()".
-        try await Task.sleep(for: .milliseconds(100))
-        let snapshotsApresArret = source.snapshotCount
-        let refreshApresArret = source.refreshCount
-        try await Task.sleep(for: .milliseconds(200))
 
-        XCTAssertEqual(source.snapshotCount, snapshotsApresArret,
-                       "l'horloge des jauges tourne encore apres stop()")
-        XCTAssertEqual(source.refreshCount, refreshApresArret,
-                       "l'horloge des processus tourne encore apres stop()")
+        // `stop()` annule les boucles mais n'attend pas le tour deja en vol :
+        // la collecte tourne sur une tache detachee (`Task.detached`, pas un
+        // enfant de la tache annulee), et son compteur peut s'incrementer
+        // apres l'annulation, sans borne connue sur le delai. Ce qu'on doit
+        // verifier n'est pas "aucun tour ne finit apres stop()" mais "aucun
+        // tour ne DEMARRE apres stop()" : au plus UN tour peut donc encore
+        // etre en vol par horloge au moment de l'appel (la boucle revérifie
+        // `Task.isCancelled` avant de relancer). La preuve n'est pas une
+        // duree de grace fixe (pari perdant sous ordonnanceur charge) mais
+        // une stabilite : plusieurs releves consecutifs identiques, espaces
+        // plus large que la cadence de jauge testee ici.
+        let snapshotsStables = await attendreCompteurStable { source.snapshotCount }
+        let refreshsStables = await attendreCompteurStable { source.refreshCount }
+
+        XCTAssertNotNil(snapshotsStables,
+                        "l'horloge des jauges tourne encore apres stop()")
+        XCTAssertNotNil(refreshsStables,
+                        "l'horloge des processus tourne encore apres stop()")
     }
 
     // Rien ne verifiait explicitement que l'horloge des jauges appelle
@@ -275,19 +369,28 @@ final class SamplerTests: XCTestCase {
         let source = FakeSource()
         let sampler = Sampler(source: source, gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(300))
+
+        // La deadline reste strictement sous le plancher de 2 s de
+        // l'horloge processus (Sampler.minProcessDelay) : des qu'un
+        // deuxieme tour de jauge est vu, on releve refreshCount au meme
+        // instant, avant que le plancher n'ait pu s'ecouler. Ici,
+        // `refreshCount == 1` EST la propriete testee (le plancher lui-
+        // meme), donc elle reste assertee en valeur exacte — a la
+        // difference de `snapshotCount`, simple corroboration.
+        let deuxTours = await attendre(delaiMax: Sampler.minProcessDelay * 0.75) {
+            sampler.latest?.cpu?.busy != nil
+        }
+        let snapshotCount = source.snapshotCount
+        let refreshCount = source.refreshCount
         sampler.stop()
 
-        // A 50 ms, l'horloge des jauges doit avoir appele snapshot() plus
-        // d'une fois. L'horloge des processus, plafonnee a 2 s minimum entre
-        // deux tours (source quasi instantanee ici), ne doit en avoir appele
-        // refreshProcesses() qu'une seule fois : le tour immediat de
-        // demarrage.
-        XCTAssertGreaterThan(source.snapshotCount, 1,
+        XCTAssertTrue(deuxTours,
+                      "moins de deux tours de jauge observes sous le plancher de 2 s")
+        XCTAssertGreaterThan(snapshotCount, 1,
                              "l'horloge des jauges n'appelle pas snapshot() a sa cadence")
-        XCTAssertEqual(source.refreshCount, 1,
+        XCTAssertEqual(refreshCount, 1,
                        "l'horloge des processus a appele refreshProcesses() plus d'une "
-                       + "fois en 300 ms : elle ne respecte pas son propre plancher de 2 s")
+                       + "fois avant son propre plancher de 2 s")
     }
 
     // La propriete centrale du composant : la liste de processus peut couter
@@ -296,18 +399,36 @@ final class SamplerTests: XCTestCase {
     // source ; ce test aurait pu rester vert par accident si l'une bloquait
     // l'autre a une cadence qui masquait le probleme. Ici, refreshProcesses()
     // dort volontairement plus longtemps que la fenetre d'observation.
+    //
+    // Ce test tirait son pouvoir de detection du fait que sa fenetre
+    // d'observation (400 ms) restait SOUS les 500 ms simules par
+    // `refreshDelay` : un sondage borne generique la detruirait, puisqu'une
+    // implementation serialisee finirait, elle aussi, par montrer plus d'un
+    // tour de jauge — juste plus tard. La propriete visee n'est pas une
+    // duree, c'est qu'au moins un tour de jauge atterrisse PENDANT que
+    // `refreshProcesses()` est encore en vol. `FakeSource` releve donc
+    // elle-meme `snapshotCount` au debut et a la fin de son sommeil ; un
+    // ecart entre les deux prouve la concurrence sans dependre d'aucune
+    // horloge de test — une machine dix fois plus lente ralentit les deux
+    // cotes dans le meme rapport, et une implementation serialisee echoue
+    // toujours puisqu'aucun tour de jauge ne peut atterrir tant que le
+    // rafraichissement bloque (revue coordinateur, 2026-08-18).
     func testLesJaugesContinuentPendantUneListeLente() async throws {
         let source = FakeSource()
         source.refreshDelay = 0.5
         let sampler = Sampler(source: source, gaugeInterval: 0.05)
         sampler.start()
-        try await Task.sleep(for: .milliseconds(400))
+
+        let sommeilTermine = await attendre { source.snapshotCountALaFinDuSommeil != nil }
         sampler.stop()
 
-        // 400 ms se situent pendant les 500 ms que dort refreshProcesses().
-        // Si la liste bloquait la boucle des jauges, snapshot() n'aurait ete
-        // appele qu'une fois (le tour immediat de demarrage).
-        XCTAssertGreaterThan(source.snapshotCount, 1,
-                             "les jauges se sont arretees pendant la collecte des processus")
+        XCTAssertTrue(sommeilTermine,
+                      "refreshProcesses() n'a jamais fini son sommeil simule")
+        let avant = try XCTUnwrap(source.snapshotCountAuDebutDuSommeil)
+        let apres = try XCTUnwrap(source.snapshotCountALaFinDuSommeil)
+        XCTAssertGreaterThan(apres, avant,
+                             "aucun tour de jauge n'a atterri pendant que "
+                             + "refreshProcesses() dormait : les jauges se sont "
+                             + "arretees pendant la collecte des processus")
     }
 }

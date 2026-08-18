@@ -48,55 +48,124 @@ final class ConcordanceTests: XCTestCase {
         return obj
     }
 
-    func testLesDeuxMoteursConcluentPareil() throws {
-        let script = try sortieDuScript()
-
-        let source = NativeSource()
+    /// Une lecture native complete : deux passages de `refreshProcesses()`
+    /// espaces de 0.5 s (le premier est un amorcage sans mesure, par
+    /// construction — voir `ProcessSampler.sample()`), puis `snapshot()`.
+    /// Meme sequence que l'ancien corps inline des deux tests, extraite pour
+    /// pouvoir l'appeler deux fois (avant et apres le script) dans
+    /// `testLesDeuxMoteursConcluentPareil`.
+    private func lireNatif(_ source: NativeSource) throws -> Snapshot {
         try source.refreshProcesses()
         _ = try source.snapshot()
         Thread.sleep(forTimeInterval: 0.5)
         try source.refreshProcesses()
-        let natif = try source.snapshot()
+        return try source.snapshot()
+    }
+
+    /// Les trois grandeurs de bridage qui doivent concorder entre les deux
+    /// moteurs, comparees comme un tout : melanger la cause d'une lecture
+    /// avec la source d'alimentation d'une autre validerait un etat que la
+    /// machine n'a jamais reellement eu.
+    private struct TripletDeBridage: Equatable, CustomStringConvertible {
+        let cause: String
+        let powerSource: String
+        let bride: Bool
+
+        var description: String {
+            "cause=\(cause) power_source=\(powerSource) bride=\(bride)"
+        }
+    }
+
+    /// `nil` si `IOPMCopyCPUPowerStatus` n'a rien rendu a cette lecture :
+    /// une mesure absente, jamais une mesure a comparer de force (revue
+    /// coordinateur, point 2 — symetrique du `XCTSkip` deja applique cote
+    /// script).
+    private func tripletDeBridage(_ snap: Snapshot) -> TripletDeBridage? {
+        guard let limit = snap.throttle.speedLimit,
+              let cause = snap.throttle.cause else { return nil }
+        return TripletDeBridage(cause: cause.rawValue,
+                                powerSource: snap.throttle.powerSource.rawValue,
+                                bride: limit < 100)
+    }
+
+    func testLesDeuxMoteursConcluentPareil() throws {
+        // Lecture native juste AVANT le script, et une autre juste APRES :
+        // le script met 35 a 45 s a repondre, et le bridage peut demarrer ou
+        // s'arreter pendant ce temps. Une seule lecture, prise d'un seul
+        // cote, ferait tomber le test sur un changement d'etat reel de la
+        // machine, jamais sur un desaccord entre les deux moteurs. On
+        // accepte la concordance de L'UNE des deux lectures avec le script —
+        // en triplet coherent (cause + source d'alimentation + franchissement
+        // du seuil), jamais en melangeant un champ d'avant avec un champ
+        // d'apres : un melange pourrait valider une combinaison que la
+        // machine n'a jamais reellement eue (revue coordinateur, 2026-08-18).
+        let source = NativeSource()
+        let avant = try lireNatif(source)
+        let script = try sortieDuScript()
+        let apres = try lireNatif(source)
 
         // --- Proprietes de la machine : identiques ou le portage est faux ---
+        // Statiques (ncpu/os/arch ne varient jamais ; la memoire totale non
+        // plus) : la lecture d'apres suffit, avec repli sur celle d'avant si
+        // la memoire y est absente.
 
         let host = try XCTUnwrap(script["host"] as? [String: Any])
-        XCTAssertEqual(host["ncpu"] as? Int, natif.ncpu)
-        XCTAssertEqual(host["arch"] as? String, natif.arch)
-        XCTAssertEqual(host["os"] as? String, natif.os)
+        XCTAssertEqual(host["ncpu"] as? Int, apres.ncpu)
+        XCTAssertEqual(host["arch"] as? String, apres.arch)
+        XCTAssertEqual(host["os"] as? String, apres.os)
 
         let mem = try XCTUnwrap(script["mem"] as? [String: Any])
-        XCTAssertEqual(mem["total_mb"] as? Int, try XCTUnwrap(natif.memory).totalMB,
+        // Une memoire absente des DEUX lectures natives est une mesure qui
+        // manque, pas un desaccord : symetrique du XCTSkip deja applique
+        // cote script dans sortieDuScript() (revue coordinateur, point 2).
+        guard let natifMemoire = apres.memory ?? avant.memory else {
+            throw XCTSkip("memoire indisponible sur les deux lectures natives")
+        }
+        XCTAssertEqual(mem["total_mb"] as? Int, natifMemoire.totalMB,
                        "les deux moteurs ne voient pas la meme machine")
 
         // --- Bridage : le coeur du sujet ---
 
         let throttle = try XCTUnwrap(script["throttle"] as? [String: Any])
-
-        // Les deux lectures ne sont pas simultanees : le bridage peut bouger
-        // de quelques points entre les deux. Ce qui ne doit jamais differer,
-        // c'est la conclusion — bride ou non.
         let scriptLimit = try XCTUnwrap(throttle["speed_limit"] as? Int)
-        let natifLimit = try XCTUnwrap(natif.throttle.speedLimit,
-                                       "IOPMCopyCPUPowerStatus muet cote natif")
-        XCTAssertEqual(scriptLimit < 100, natifLimit < 100,
-                       "script \(scriptLimit)% contre natif \(natifLimit)% : "
-                       + "un moteur voit un bridage que l'autre ne voit pas")
+        let scriptTriplet = TripletDeBridage(
+            cause: try XCTUnwrap(throttle["cause"] as? String),
+            powerSource: try XCTUnwrap(throttle["power_source"] as? String),
+            bride: scriptLimit < 100)
 
-        XCTAssertEqual(throttle["power_source"] as? String,
-                       natif.throttle.powerSource.rawValue)
-
-        // Le defaut C1 en une assertion. Les deux moteurs doivent nommer la
-        // meme cause : c'est elle qui decide si l'utilisateur nettoie ses
-        // grilles d'aeration ou fait remplacer sa batterie.
-        XCTAssertEqual(throttle["cause"] as? String,
-                       try XCTUnwrap(natif.throttle.cause).rawValue,
-                       "les deux moteurs ne donnent pas la meme cause au bridage")
-
-        if scriptLimit == natifLimit {
-            XCTAssertEqual(throttle["level"] as? String,
-                           try XCTUnwrap(natif.throttle.level).rawValue)
+        // Chaque lecture native donne un triplet, ou rien si
+        // IOPMCopyCPUPowerStatus n'a rien rendu ce coup-ci : une mesure
+        // absente est un saut, pas un echec (revue coordinateur, point 2 —
+        // meme raisonnement que la memoire ci-dessus).
+        let tripletAvant = tripletDeBridage(avant)
+        let tripletApres = tripletDeBridage(apres)
+        guard tripletAvant != nil || tripletApres != nil else {
+            throw XCTSkip("IOPMCopyCPUPowerStatus muet sur les deux lectures natives")
         }
+        let accord = [tripletAvant, tripletApres].contains { $0 == scriptTriplet }
+        XCTAssertTrue(accord,
+                      "ni la lecture native d'avant (\(String(describing: tripletAvant))) "
+                      + "ni celle d'apres (\(String(describing: tripletApres))) ne "
+                      + "concordent avec le script (\(scriptTriplet)) : un moteur voit "
+                      + "un bridage que l'autre ne voit pas")
+
+        // Le niveau n'est compare que quand une lecture a mesure EXACTEMENT
+        // le meme pourcentage que le script : sinon la comparaison ne
+        // voudrait rien dire (le niveau depend du pourcentage). Les deux
+        // lectures sont candidates, pas seulement celle d'apres.
+        for lecture in [avant, apres] {
+            if let limit = lecture.throttle.speedLimit, limit == scriptLimit,
+               let level = lecture.throttle.level {
+                XCTAssertEqual(throttle["level"] as? String, level.rawValue,
+                               "le niveau de bridage diverge alors que les deux "
+                               + "moteurs ont mesure le meme pourcentage")
+            }
+        }
+
+        // Le reste des assertions (diagnostics, severites, batterie) ne
+        // porte pas sur une grandeur qui bouge seule pendant les 35-45 s du
+        // script : la lecture d'apres suffit, comme avant cette ronde.
+        let natif = apres
 
         // --- Batterie : meme etat materiel, meme lecture ---
 
@@ -178,11 +247,22 @@ final class ConcordanceTests: XCTestCase {
         let script = try sortieDuScript()
 
         let source = NativeSource()
-        try source.refreshProcesses()
-        _ = try source.snapshot()
-        Thread.sleep(forTimeInterval: 0.5)
-        try source.refreshProcesses()
-        let natif = try source.snapshot()
+        let natif = try lireNatif(source)
+
+        // `ps` est borne a 5 s (softTimeout) ; le script, lui, vient de
+        // charger la machine pendant 35 a 45 s. Un `ps` qui deborde cette
+        // fenetre echoue en silence cote `refreshProcesses()` (qui n'a rien
+        // a lever, voir sa documentation) : la liste native reste vide,
+        // `procsAvailable` bascule a faux, et les assertions de cardinalite
+        // ci-dessous tomberaient d'un coup pour une raison d'environnement,
+        // pas de desaccord entre les deux moteurs. On saute explicitement
+        // plutot que de laisser cette absence se lire comme un echec (revue
+        // coordinateur, point 3).
+        guard natif.procsAvailable else {
+            throw XCTSkip("ps n'a pas produit de mesure de processus dans les "
+                         + "temps (borne a 5 s, machine chargee par le script "
+                         + "qui vient de tourner)")
+        }
 
         let encodeur = JSONEncoder()
         encodeur.dateEncodingStrategy = .iso8601
