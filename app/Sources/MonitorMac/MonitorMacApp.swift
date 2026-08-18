@@ -78,6 +78,8 @@ struct ContentView: View {
                 DiagnosticView(verdict: snap.verdict, diagnostics: snap.diagnostics)
                 Divider()
                 ProcessListView(snapshot: snap)
+                Divider()
+                ActionBarView()
             } else {
                 // Premier instantane : les compteurs CPU ont besoin d'une
                 // reference precedente, il n'y a rien a montrer avant.

@@ -2,7 +2,7 @@ import MonitorApp
 import MonitorCore
 import SwiftUI
 
-/// La barre d'actions : trois boutons, et une phrase pour celui qui n'existera pas.
+/// La barre d'actions : trois boutons.
 ///
 /// Les capteurs sont sortis de ce jalon (revue du 18 aout 2026, posterieure au
 /// brief) : leur seul mecanisme viable exige une redirection shell dans une
@@ -10,6 +10,11 @@ import SwiftUI
 /// et cette contrainte protege l'execution en root, elle ne s'assouplit pas
 /// pour une fonction d'affichage. Cette barre ne porte donc que trois
 /// boutons, pas quatre.
+///
+/// La phrase expliquant l'absence de bouton pour le swap vit desormais dans
+/// `GaugesView`, sous la jauge SWAP qu'elle explique : elle etait ici jusqu'a
+/// la tache 8, mais cette barre est tout en bas de la fenetre alors que la
+/// jauge SWAP est tout en haut — l'explication ratait sa cible.
 ///
 /// Chaque action destructrice se confirme, en nommant ce qu'elle fait ET ce
 /// qu'elle ne fait pas (spec 16.8) : la confusion memoire/disque est le
@@ -79,16 +84,6 @@ struct ActionBarView: View {
 
                 Spacer()
             }
-
-            // Le swap n'a pas de bouton, et ce n'est pas un oubli (spec
-            // 16.8) : macOS n'offre aucun moyen supporte de le liberer. Un
-            // bouton qui ne liberait rien serait exactement le mensonge que
-            // ce projet passe son temps a traquer.
-            Text("SWAP : macOS n'offre aucun moyen supporté de libérer le swap. "
-                 + "Seule la baisse de la pression mémoire y contribue, et le "
-                 + "swap déjà alloué ne rétrécit généralement qu'au redémarrage.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
             if let messageErreur {
                 Text(messageErreur)
