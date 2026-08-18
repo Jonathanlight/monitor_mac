@@ -176,6 +176,18 @@ final class KillActionTests: XCTestCase {
         XCTAssertEqual(r, .refuse(.pidRecycle))
     }
 
+    // Suite de l'ordre, spec 16.5 : protege (2) avant soi-meme (3). Le cas ne
+    // se produit que si notre propre processus porte un nom protege — inerte
+    // aujourd'hui, mais aucun ruling n'a decide de l'inverser, et c'est la
+    // raison la plus dure qui doit s'afficher (Ruling 35).
+    func testUnProcessusProtegeEtSoiMemeSignaleLaProtection() {
+        let s = Signaux(noms: ["Terminal"])
+        let r = action(signaux: s, pidCourant: 777)
+            .arreter(cible(pid: 777, name: "Terminal"))
+        XCTAssertEqual(r, .refuse(.protege))
+        XCTAssertTrue(s.envoyes.isEmpty)
+    }
+
     // Le cas central de la ronde de correction 1 (Ruling 18) : c'est NOTRE
     // SIGTERM qui libere le PID si la cible obtempere. Si le noyau le
     // reattribue pendant les trois secondes d'attente, la reverification

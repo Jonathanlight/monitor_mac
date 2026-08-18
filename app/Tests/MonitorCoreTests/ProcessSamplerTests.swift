@@ -240,4 +240,28 @@ final class ProcessSamplerTests: XCTestCase {
         XCTAssertEqual(ProcessSampler.normalizedName(from: "/"), "/")
         XCTAssertEqual(ProcessSampler.normalizedName(from: "sans-slash"), "sans-slash")
     }
+
+    // --- date de lancement d'un seul PID (Ruling 35) ---------------------
+    //
+    // `KillAction` a besoin de la date d'UN processus, jusqu'a deux fois par
+    // arret. Passer par `startTimes()` lit toute la table du noyau (~800
+    // enregistrements, plusieurs centaines de Ko) pour en retenir une seule
+    // valeur. `KERN_PROC_PID` rend un seul `kinfo_proc` ; les deux doivent
+    // rendre exactement la meme date, sans quoi la garde d'identite
+    // refuserait tous les arrets.
+    func testDateDeLancementDUnSeulPidEgaleCelleDeLaTableComplete() throws {
+        let moi = getpid()
+        let parLaTable = try XCTUnwrap(ProcessSampler.startTimes()[moi])
+        let parLePid = try XCTUnwrap(ProcessSampler.startTime(pid: moi))
+        XCTAssertEqual(parLePid.timeIntervalSince1970,
+                       parLaTable.timeIntervalSince1970, accuracy: 0.000001)
+    }
+
+    // Un PID qui n'existe pas rend `nil`, jamais une date inventee : sur
+    // macOS, sysctl repond alors avec succes et une taille nulle — le piege
+    // exact qu'il faut refermer ici. 999999 depasse la borne par defaut de
+    // `kern.maxproc` sur macOS.
+    func testDateDeLancementDUnPidAbsentEstNulle() {
+        XCTAssertNil(ProcessSampler.startTime(pid: 999_999))
+    }
 }

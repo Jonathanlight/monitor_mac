@@ -183,6 +183,34 @@ public final class ProcessSampler: @unchecked Sendable {
         return [:]
     }
 
+    /// Date de lancement d'un seul processus, par `KERN_PROC_PID`.
+    ///
+    /// `startTimes()` ci-dessus lit toute la table du noyau — de l'ordre de
+    /// 800 enregistrements et de plusieurs centaines de kilo-octets, plus le
+    /// dictionnaire construit par-dessus. `KillAction` n'a besoin que d'un
+    /// PID, jusqu'a deux fois par arret (avant `SIGTERM`, puis avant
+    /// `SIGKILL`) : `KERN_PROC_PID` rend ce seul enregistrement, sans
+    /// allocation proportionnelle a la charge de la machine — precisement
+    /// quand cette machine est saturee (Ruling 35).
+    ///
+    /// Rend `nil` si le PID n'existe pas ou si sysctl echoue. Le noyau repond
+    /// alors **avec succes** et une taille nulle, d'ou le controle explicite
+    /// sur la taille rendue : sans lui, un `kinfo_proc` jamais rempli passerait
+    /// pour une date valide.
+    public static func startTime(pid: Int32) -> Date? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var kp = kinfo_proc()
+        var taille = MemoryLayout<kinfo_proc>.stride
+        let statut = withUnsafeMutablePointer(to: &kp) { pointeur -> Int32 in
+            sysctl(&mib, u_int(mib.count), pointeur, &taille, nil, 0)
+        }
+        guard statut == 0, taille >= MemoryLayout<kinfo_proc>.size else { return nil }
+        let tv = kp.kp_proc.p_starttime
+        guard tv.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(tv.tv_sec)
+                                         + TimeInterval(tv.tv_usec) / 1_000_000)
+    }
+
     /// Reduit un chemin d'executable a son dernier composant, ex.
     /// "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ->
     /// "Google Chrome".

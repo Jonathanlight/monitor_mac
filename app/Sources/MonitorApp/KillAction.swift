@@ -2,8 +2,14 @@ import Darwin
 import Foundation
 import MonitorCore
 
-/// Arrete un processus, et refuse de le faire pour six raisons differentes
-/// avant d'envoyer le moindre signal.
+/// Arrete un processus, et refuse de le faire pour six raisons differentes.
+///
+/// Quatre de ces refus tombent avant le moindre signal : PID recycle, processus
+/// disparu, protege, ou nous-memes. Les deux autres ne peuvent se constater
+/// qu'apres une tentative d'envoi — `.nonPossede` traduit un `EPERM` rendu par
+/// `kill(2)`, `.verificationImpossible` un echec que rien ne permet
+/// d'interpreter — et rien n'a alors ete arrete, puisque le signal n'est pas
+/// parti.
 ///
 /// Les refus sont l'essentiel de ce composant. Un `kill` est irreversible, et
 /// la liste sur laquelle l'utilisateur clique a ete mesuree quelques secondes
@@ -168,10 +174,14 @@ public struct KillAction: Sendable {
         case .confirmee: break
         }
 
-        if cible.pid == pidCourant { return .refuse(.soiMeme) }
+        // Protege (2) avant soi-meme (3) : l'ordre est celui de la spec 16.5.
+        // Le cas ou les deux s'appliquent n'existe pas aujourd'hui — notre
+        // propre nom n'est pas dans la liste protegee — mais l'ordre inverse
+        // n'a jamais ete decide par personne (Ruling 35).
         if Scoring.isProtected(name: cible.name, pid: cible.pid) || cible.isProtected {
             return .refuse(.protege)
         }
+        if cible.pid == pidCourant { return .refuse(.soiMeme) }
         if !cible.isOwned { return .refuse(.nonPossede) }
 
         switch envoyerSignal(cible.pid, SIGTERM) {
@@ -256,8 +266,11 @@ public struct KillAction: Sendable {
             },
             dateDeLancement: { pid in
                 // sysctl, en processus, sans fork : pas de sous-processus
-                // supplementaire a attendre pour cette seconde garde.
-                ProcessSampler.startTimes()[pid]
+                // supplementaire a attendre pour cette seconde garde. Et
+                // `KERN_PROC_PID` plutot que la table complete : un seul
+                // enregistrement au lieu de toute la table du noyau, pour une
+                // fonction appelee jusqu'a deux fois par arret (Ruling 35).
+                ProcessSampler.startTime(pid: pid)
             },
             envoyerSignal: { pid, sig in
                 guard kill(pid, sig) == 0 else {

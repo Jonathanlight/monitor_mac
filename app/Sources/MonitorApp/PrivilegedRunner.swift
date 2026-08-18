@@ -82,8 +82,11 @@ public struct PrivilegedRunner: Sendable {
         /// L'utilisateur a annule le dialogue ou refuse son mot de passe.
         /// `osascript` rend « User canceled. (-128) » sur son flux d'erreur.
         case annuleParUtilisateur
-        /// Ni sortie ni annulation dans les 125 s : la borne dure de
-        /// `GuardedProcess` a du envoyer `SIGKILL`.
+        /// Ni sortie ni annulation dans les 120 s : la borne souple de
+        /// `GuardedProcess` a du envoyer `SIGTERM` — et, s'il l'a ignore, la
+        /// borne dure a suivi avec `SIGKILL` cinq secondes plus tard. Le
+        /// drapeau `delaiDepasse` se leve des le premier signal, pas seulement
+        /// au `SIGKILL`.
         case delaiDepasse
         /// La commande a tourne mais rendu un statut non nul, ou n'a pas pu
         /// etre lancee du tout (statut -1 dans ce dernier cas, ou si la ligne

@@ -79,4 +79,29 @@ final class GuardedProcessTests: XCTestCase {
         XCTAssertLessThan(cout, 5.0,
                           "la borne dure n'a pas ete appliquee : \(cout) s")
     }
+
+    // Drainer `stdout` jusqu'a EOF PUIS `stderr` interbloque des que l'enfant
+    // ecrit plus qu'un tampon de tube (64 Ko) sur `stderr` avant de fermer
+    // `stdout` : personne ne lit `stderr`, l'enfant bloque en ecriture, le
+    // parent bloque en lecture de `stdout`, et seule la borne dure defait la
+    // situation — la sortie est alors perdue et `delaiDepasse` accuse a tort
+    // un enfant qui se portait bien. Inatteignable avec `purge`, mais
+    // `runDetaille` est publique (Ruling 35).
+    func testRunDetailleNInterbloquePasSurUneGrosseSortieDErreur() throws {
+        let debut = Date()
+        let sortie = try XCTUnwrap(GuardedProcess.runDetaille(
+            executable: "/bin/sh",
+            // 200 Ko sur stderr avant le premier octet de stdout.
+            arguments: ["-c", "i=0; while [ $i -lt 200 ]; do "
+                            + "printf '%01024d' $i 1>&2; i=$((i+1)); done; echo fini"],
+            softTimeout: 5, hardTimeout: 6))
+        let cout = Date().timeIntervalSince(debut)
+
+        XCTAssertEqual(String(decoding: sortie.donnees, as: UTF8.self), "fini\n")
+        XCTAssertEqual(sortie.erreur.count, 200 * 1024)
+        XCTAssertEqual(sortie.statut, 0)
+        XCTAssertFalse(sortie.delaiDepasse,
+                       "l'enfant a ete tue par la borne alors qu'il n'a jamais bloque")
+        XCTAssertLessThan(cout, 5.0, "lecture sequentielle des deux tubes : \(cout) s")
+    }
 }

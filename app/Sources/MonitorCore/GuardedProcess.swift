@@ -65,6 +65,21 @@ public enum GuardedProcess {
         }
     }
 
+    /// Boite verrouillee pour la sortie d'erreur lue sur un autre fil : la
+    /// meme raison que `SignalGate`, Swift 6 en concurrence stricte refusant
+    /// qu'une fermeture `@Sendable` capture une variable mutable nue.
+    private final class TamponErreur: @unchecked Sendable {
+        private let verrou = NSLock()
+        private var donnees = Data()
+
+        func remplir(_ nouvelles: Data) {
+            verrou.lock(); donnees = nouvelles; verrou.unlock()
+        }
+        var contenu: Data {
+            verrou.lock(); defer { verrou.unlock() }; return donnees
+        }
+    }
+
     /// Execute une commande et rend sa sortie standard.
     ///
     /// - Returns: la sortie standard si le processus s'est termine de lui-meme
@@ -154,8 +169,21 @@ public enum GuardedProcess {
         DispatchQueue.global().asyncAfter(deadline: .now() + softTimeout, execute: sigterm)
         DispatchQueue.global().asyncAfter(deadline: .now() + hardTimeout, execute: sigkill)
 
+        // Les deux tubes se drainent CONCURREMMENT. Les lire l'un apres
+        // l'autre interbloque des que l'enfant ecrit plus qu'un tampon de tube
+        // (64 Ko) sur celui qu'on ne lit pas encore : l'enfant bloque en
+        // ecriture sur `stderr`, le parent bloque en lecture sur `stdout`, et
+        // seule la borne dure defait la situation — en tuant un enfant qui se
+        // portait bien et en perdant sa sortie. `purge` n'ecrit rien de tel,
+        // mais cette methode est publique (Ruling 35).
+        let boite = TamponErreur()
+        let attente = DispatchGroup()
+        DispatchQueue.global().async(group: attente) {
+            boite.remplir(pipeErreur.fileHandleForReading.readDataToEndOfFile())
+        }
         let donnees = pipeSortie.fileHandleForReading.readDataToEndOfFile()
-        let erreur = pipeErreur.fileHandleForReading.readDataToEndOfFile()
+        attente.wait()
+        let erreur = boite.contenu
         p.waitUntilExit()
         gate.close()
         sigterm.cancel()
