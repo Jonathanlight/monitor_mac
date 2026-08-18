@@ -8,11 +8,24 @@ import SwiftUI
 /// facon fiable a la fermeture sur macOS (constat documente du framework,
 /// non reproductible ici faute d'automatisation d'interface disponible dans
 /// cet environnement — voir le rapport de la tache 8). `applicationWillTerminate`
-/// est le seul point garanti par AppKit avant la fin du processus : il ferme
-/// la boucle si `onDisappear` n'a rien fait, sans consequence si les deux
-/// se declenchent puisque `stop()` est sans effet une seconde fois.
+/// est garanti par AppKit avant la fin du processus, mais seulement a la
+/// terminaison — pas a la fermeture de la fenetre. Sans
+/// `applicationShouldTerminateAfterLastWindowClosed`, fermer l'unique
+/// fenetre de cet utilitaire laisserait l'application vivante sans fenetre
+/// ni icone de barre de menus pour la retrouver, et le `Sampler` pourrait
+/// continuer de lancer `ps` indefiniment derriere une fenetre que
+/// l'utilisateur croit fermee — le mauvais sens de l'erreur pour un
+/// moniteur cense tourner des heures. En rendant vrai ce declencheur, la
+/// fermeture de la derniere fenetre devient une vraie terminaison : les
+/// deux chemins de sortie (Cmd+Q / menu Quitter, et fermeture de fenetre)
+/// convergent vers ce seul point d'arret, `applicationWillTerminate`.
 final class MonitorMacAppDelegate: NSObject, NSApplicationDelegate {
     var onTerminate: (() -> Void)?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         onTerminate?()
     }
