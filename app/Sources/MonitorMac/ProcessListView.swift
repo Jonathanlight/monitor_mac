@@ -1,3 +1,4 @@
+import MonitorApp
 import MonitorCore
 import SwiftUI
 
@@ -26,6 +27,14 @@ struct ProcessListView: View {
     }
 
     @State private var cle: Cle = .score
+
+    /// Cible d'une confirmation d'arret en cours ; `nil` tant qu'aucun clic
+    /// n'a ouvert le dialogue.
+    @State private var cibleArret: ProcessSample?
+    /// PID en cours d'arret : verrouille sa ligne seule, pas toute la table
+    /// (l'attente entre SIGTERM et SIGKILL dure jusqu'a 3 s).
+    @State private var pidEnCours: Int32?
+    @State private var messageArret: String?
 
     private var classement: [ProcessSample] {
         let tries: [ProcessSample]
@@ -82,11 +91,18 @@ struct ProcessListView: View {
                 TableColumn("Processus") { p in
                     HStack(spacing: 6) {
                         if p.isProtected {
-                            // Protege et coupable se cumulent : un processus
-                            // protege peut parfaitement etre celui qui pese.
+                            // Protege, non possede et coupable se cumulent :
+                            // un processus protege peut parfaitement etre
+                            // celui qui pese, et appartenir a un autre
+                            // utilisateur en meme temps.
                             Image(systemName: "lock.fill")
                                 .foregroundStyle(.secondary)
-                                .help("Processus protégé : son arrêt casserait la session")
+                                .help("Processus protégé : son arrêt casserait la session ou le système")
+                        }
+                        if !p.isOwned {
+                            Image(systemName: "lock.fill")
+                                .foregroundStyle(.secondary)
+                                .help("Ce processus ne vous appartient pas")
                         }
                         if p.guilty {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -111,10 +127,91 @@ struct ProcessListView: View {
                     Text(String(format: "%.1f", p.score)).monospacedDigit()
                 }
                 .width(70)
+
+                // Ni bouton ni texte pour un processus protege ou non
+                // possede : le cadenas dans la colonne "Processus" dit deja
+                // pourquoi il n'y a rien a cliquer ici.
+                TableColumn("") { p in
+                    if p.isProtected || !p.isOwned {
+                        EmptyView()
+                    } else {
+                        Button("Arrêter") { cibleArret = p }
+                            .disabled(pidEnCours == p.pid)
+                    }
+                }
+                .width(70)
             }
             .frame(minHeight: 240)
+
+            if let messageArret {
+                Text(messageArret)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal)
+        .confirmationDialog(
+            "Arrêter ce processus ?",
+            isPresented: Binding(
+                get: { cibleArret != nil },
+                set: { present in if !present { cibleArret = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: cibleArret
+        ) { cible in
+            Button("Arrêter \(cible.name) (PID \(cible.pid))", role: .destructive) {
+                lancerArret(cible)
+            }
+            Button("Annuler", role: .cancel) { cibleArret = nil }
+        } message: { cible in
+            Text("Envoie un signal d'arrêt à \(cible.name) (PID \(cible.pid)). "
+                 + "Si le processus ne répond pas sous 3 secondes, l'arrêt est forcé.")
+        }
+    }
+
+    /// Lance `KillAction` hors du fil principal : l'escalade eventuelle vers
+    /// SIGKILL dort jusqu'a 3 s, et bloquer le fil principal pendant ce
+    /// temps figerait toute l'interface.
+    private func lancerArret(_ cible: ProcessSample) {
+        cibleArret = nil
+        messageArret = nil
+        pidEnCours = cible.pid
+        Task {
+            let resultat = await Task.detached(priority: .userInitiated) {
+                () -> KillAction.Resultat in
+                KillAction.reelle().arreter(cible)
+            }.value
+
+            pidEnCours = nil
+            messageArret = message(pour: resultat, cible: cible)
+        }
+    }
+
+    /// Chaque refus dit la verite et, quand c'est possible, dit quoi faire :
+    /// `nonPossede` nomme la commande a taper, faute de quoi l'utilisateur
+    /// serait laisse devant une boucle de crash qu'il voit et ne peut pas
+    /// arreter.
+    private func message(pour resultat: KillAction.Resultat, cible: ProcessSample) -> String {
+        switch resultat {
+        case .arrete(let force):
+            return force
+                ? "\(cible.name) (PID \(cible.pid)) a été arrêté de force."
+                : "\(cible.name) (PID \(cible.pid)) a été arrêté."
+        case .refuse(.pidRecycle):
+            return "Ce PID a été réattribué à un autre processus depuis l'affichage. "
+                 + "Rien n'a été arrêté, la liste a été rafraîchie."
+        case .refuse(.disparu):
+            return "Ce processus s'est déjà terminé."
+        case .refuse(.protege):
+            return "Processus protégé : son arrêt casserait la session ou le système."
+        case .refuse(.nonPossede):
+            return "Ce processus ne vous appartient pas. "
+                 + "Pour l'arrêter depuis un terminal : sudo kill \(cible.pid)"
+        case .refuse(.soiMeme):
+            return "C'est le processus de cette application."
+        case .refuse(.verificationImpossible):
+            return "Impossible de vérifier l'identité de ce processus. Rien n'a été arrêté."
+        }
     }
 
     /// Quatre etats (revue finale C1 et I3, complete par sa re-revue) :
