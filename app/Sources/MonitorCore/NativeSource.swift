@@ -211,7 +211,8 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
                 score: sc,
                 guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
                                          memMB: r.memMB),
-                isProtected: Scoring.isProtected(name: r.name, pid: r.pid))
+                isProtected: Scoring.isProtected(name: r.name, pid: r.pid),
+                isOwned: r.uid == getuid())
         }
         samples.sort { $0.score > $1.score }
         appliquer(.mesure(samples, Date()))

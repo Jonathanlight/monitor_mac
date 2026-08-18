@@ -246,16 +246,25 @@ public struct ProcessSample: Codable, Sendable, Equatable {
     public let score: Double
     public let guilty: Bool
     public let isProtected: Bool
+    /// Le processus appartient-il a l'utilisateur courant ?
+    ///
+    /// Un `kill` sur un processus root ou d'un autre utilisateur echoue sans
+    /// privileges. La v1 ne les eleve jamais pour tuer (spec 16.9) : ces
+    /// processus portent un cadenas au lieu d'un bouton, comme les proteges,
+    /// et les deux etats se cumulent.
+    public let isOwned: Bool
     public init(pid: Int32, name: String, cpu: Double, memMB: Int,
-                score: Double, guilty: Bool, isProtected: Bool) {
+                score: Double, guilty: Bool, isProtected: Bool, isOwned: Bool) {
         self.pid = pid; self.name = name; self.cpu = cpu; self.memMB = memMB
         self.score = score; self.guilty = guilty; self.isProtected = isProtected
+        self.isOwned = isOwned
     }
 
     private enum CodingKeys: String, CodingKey {
         case pid, name, cpu, score, guilty, power
         case memMB = "mem_mb"
         case isProtected = "protected"
+        case isOwned = "owned"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -271,6 +280,7 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         try c.encode(score, forKey: .score)
         try c.encode(guilty, forKey: .guilty)
         try c.encode(isProtected, forKey: .isProtected)
+        try c.encode(isOwned, forKey: .isOwned)
     }
 
     public init(from decoder: Decoder) throws {
@@ -282,6 +292,7 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         score = try c.decode(Double.self, forKey: .score)
         guilty = try c.decode(Bool.self, forKey: .guilty)
         isProtected = try c.decode(Bool.self, forKey: .isProtected)
+        isOwned = try c.decode(Bool.self, forKey: .isOwned)
     }
 }
 

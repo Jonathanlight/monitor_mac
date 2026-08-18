@@ -234,7 +234,7 @@ final class SnapshotTests: XCTestCase {
             let score = Double(100 - i)
             return ProcessSample(pid: Int32(1000 + i), name: "p\(i)",
                                  cpu: score, memMB: 100, score: score,
-                                 guilty: false, isProtected: false)
+                                 guilty: false, isProtected: false, isOwned: true)
         }
         let snap = Snapshot(
             timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",

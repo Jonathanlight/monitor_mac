@@ -2,6 +2,7 @@ import Foundation
 
 public struct RawProcess: Sendable, Equatable {
     public let pid: Int32
+    public let uid: uid_t
     public let name: String
     public let cpuSeconds: Double
     public let rssMB: Int
@@ -9,6 +10,7 @@ public struct RawProcess: Sendable, Equatable {
 
 public struct ProcessRate: Sendable, Equatable {
     public let pid: Int32
+    public let uid: uid_t
     public let name: String
     public let cpuPercent: Double
     public let memMB: Int
@@ -73,8 +75,11 @@ public final class ProcessSampler: @unchecked Sendable {
         // difference. La colonne `%cpu` de ps rapporte une moyenne depuis le
         // lancement du processus, ce qui masque un pic recent comme une
         // accalmie — elle est inutilisable pour un moniteur.
+        // `uid` s'insere entre `pid` et `time` : c'est l'uid numerique, jamais
+        // le nom d'utilisateur, que `ps` tronque et que deux comptes peuvent
+        // partager en prefixe.
         guard let data = GuardedProcess.run(executable: "/bin/ps",
-                                            arguments: ["-Ao", "pid,time,rss,comm"],
+                                            arguments: ["-Ao", "pid,uid,time,rss,comm"],
                                             softTimeout: Self.softTimeout,
                                             hardTimeout: Self.hardTimeout)
         else { throw PsIllisible() }
@@ -94,21 +99,23 @@ public final class ProcessSampler: @unchecked Sendable {
         } ?? false
         let lines = firstLooksLikeHeader ? allLines.dropFirst() : allLines[...]
         for line in lines {
-            // Trois premiers champs numeriques, puis le reste est le chemin —
-            // qui peut contenir des espaces, d'ou le decoupage borne.
-            let parts = line.split(separator: " ", maxSplits: 3,
+            // Quatre premiers champs numeriques (pid, uid, time, rss), puis le
+            // reste est le chemin — qui peut contenir des espaces, d'ou le
+            // decoupage borne.
+            let parts = line.split(separator: " ", maxSplits: 4,
                                    omittingEmptySubsequences: true)
-            guard parts.count == 4,
+            guard parts.count == 5,
                   let pid = Int32(parts[0]),
-                  let rssKB = Int(parts[2]),
-                  let seconds = parseTime(String(parts[1]))
+                  let uid = uid_t(parts[1]),
+                  let rssKB = Int(parts[3]),
+                  let seconds = parseTime(String(parts[2]))
             else { continue }
 
-            let path = parts[3].trimmingCharacters(in: .whitespaces)
+            let path = parts[4].trimmingCharacters(in: .whitespaces)
             let name = path.split(separator: "/").last.map(String.init) ?? path
             guard !name.isEmpty else { continue }
 
-            result.append(RawProcess(pid: pid, name: name,
+            result.append(RawProcess(pid: pid, uid: uid, name: name,
                                      cpuSeconds: seconds,
                                      rssMB: rssKB / 1024))
         }
@@ -167,7 +174,7 @@ public final class ProcessSampler: @unchecked Sendable {
         for p in procs {
             let percent = Self.computePercent(previous: previous[p.pid],
                                               current: p, elapsed: elapsed)
-            rates.append(ProcessRate(pid: p.pid, name: p.name,
+            rates.append(ProcessRate(pid: p.pid, uid: p.uid, name: p.name,
                                      cpuPercent: percent, memMB: p.rssMB))
         }
 
