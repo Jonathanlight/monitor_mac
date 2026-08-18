@@ -607,3 +607,42 @@ Les notifications macOS exigent un vrai bundle avec identifiant et ne
 fonctionnent pas depuis `swift run`. À vérifier par un essai jetable dès
 l'étape 3, quand `make_app.sh` existera : le découvrir à l'étape 5 remettrait en
 cause la livraison des alertes.
+
+### 16.8 La barre d'actions : trois boutons, et un quatrième qui n'existera pas
+
+*Complète §6 (barre d'actions) et §7 (privilèges). Décidé le 18 août 2026, à
+livrer au jalon 2.*
+
+La demande initiale portait sur quatre leviers : libérer la mémoire, vider les
+fichiers de cache, libérer le swap, arrêter des processus. Trois sont réels, un
+ne l'est pas — et c'est le quatrième qui décide de la conception de cette barre.
+
+| Bouton | Mécanisme | Privilèges | Ce qu'il fait réellement |
+|---|---|---|---|
+| **Libérer la mémoire** | `purge` | `sudo` | Vide le cache disque et les pages inactives. Effet immédiat et mesurable sur `mem.pct`. |
+| **Vider les caches disque** | suppression dans `~/Library/Caches` | aucun | Libère de l'**espace disque**, pas de mémoire. Les deux sont couramment confondus, l'interface doit les distinguer. |
+| **Arrêter un processus** | `SIGTERM` puis `SIGKILL` | aucun | Voir §16.5 pour les trois refus préalables. |
+
+**Le swap n'aura pas de bouton, et c'est un choix, pas un oubli.** macOS n'offre
+aucun moyen supporté de libérer le swap : les fichiers de `/private/var/vm/`
+sont gérés par le noyau, `dynamic_pager` n'est plus pilotable sur les versions
+récentes, et les supprimer à la main casse la machine. Le seul levier est
+indirect — faire baisser la pression mémoire — et même alors, le swap déjà
+alloué ne rétrécit généralement qu'au redémarrage.
+
+La jauge SWAP reste donc affichée, sans bouton, avec une phrase qui dit
+pourquoi. Un bouton « libérer le swap » qui ne libérerait rien serait la faute
+que ce projet passe son temps à traquer : une interface qui affirme plus que ce
+que la mesure autorise.
+
+**Contraintes sur les deux boutons destructeurs.** `purge` et la suppression de
+caches modifient l'état de la machine, pas seulement son affichage :
+
+- confirmation nommée avant exécution, disant ce qui va être supprimé et ce que
+  ça ne fera pas (« vider les caches ne libère pas de mémoire ») ;
+- pour les caches, un décompte de l'espace récupérable **avant** de proposer
+  l'action — proposer de supprimer 0 octet est un bouton qui ment ;
+- jamais de suppression dans `/System`, jamais dans `/Library/Caches` sans
+  privilèges explicites ; le périmètre par défaut est le cache de l'utilisateur ;
+- la contrainte de sécurité de §7 s'applique sans exception : aucun chemin, aucun
+  nom, aucun PID interpolé dans une chaîne passée à `osascript`.
