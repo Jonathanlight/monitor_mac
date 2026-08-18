@@ -1,7 +1,7 @@
 import Darwin      // sysctlbyname et xsw_usage, pour le swap ; uname pour l'arch
 import Foundation
 
-/// Assemble les mesures en un instantané.
+/// Assemble les mesures en un instantane.
 ///
 /// Deux cadences cohabitent, portees par deux verbes separes (`snapshot()` et
 /// `refreshProcesses()`, ronde de correction de la tache 4) : les compteurs
@@ -68,7 +68,7 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
     public func snapshot() throws -> Snapshot {
         let ncpu = ProcessInfo.processInfo.activeProcessorCount
 
-        // CPU : sans relevé precedent, on ne peut pas calculer de taux — et on
+        // CPU : sans releve precedent, on ne peut pas calculer de taux — et on
         // n'en fabrique pas. `CPUSample(busy: 0, ..., idle: 100)` etait rendu
         // ici des que `cpuTicks()` echouait, pas seulement au premier tour, et
         // aucun diagnostic ne s'en apercevait (revue finale, I4).
@@ -196,7 +196,7 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
             return
         }
         guard !releve.amorcage else {
-            // Le relevé d'amorcage n'a pas de reference : tous ses taux valent
+            // Le releve d'amorcage n'a pas de reference : tous ses taux valent
             // zero par construction. Le mettre en cache afficherait pendant 3 a
             // 9 secondes une liste ou le processus qui brule le CPU montre
             // "0,0 %", annoncee "mesures il y a 1 s", et reduirait le
@@ -220,7 +220,7 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
     /// Ce qu'un tour de `refreshProcesses()` a produit.
     ///
     /// Isole du sous-processus `ps` pour que les trois regles du cache soient
-    /// verifiables sans avoir a faire echouer `ps` : le relevé d'amorcage
+    /// verifiables sans avoir a faire echouer `ps` : le releve d'amorcage
     /// n'entre pas dans le cache, un echec ne touche ni la liste ni sa date, et
     /// une mesure remplace les deux.
     enum ResultatDeReleve {
@@ -233,7 +233,7 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         processLock.lock()
         switch resultat {
         case .amorcage:
-            // Rien a poser : ce relevé ne mesure rien. Le cache reste dans
+            // Rien a poser : ce releve ne mesure rien. Le cache reste dans
             // l'etat "jamais mesuree", et l'echec precedent (s'il y en avait
             // un) reste vrai jusqu'a une vraie mesure.
             break

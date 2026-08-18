@@ -39,7 +39,7 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
         _snapshotCount += 1
         let echoue = _erreurALaProchaine
         // Comme toute source honnete, le premier instantane n'a pas
-        // d'occupation CPU a rendre : un taux se calcule entre deux relevés de
+        // d'occupation CPU a rendre : un taux se calcule entre deux releves de
         // compteurs cumules, et le premier appel n'en a qu'un (revue finale,
         // I4). C'est ce qui rend testable la publication d'un instantane a
         // `cpu == nil` sans passer par `NativeSource`.

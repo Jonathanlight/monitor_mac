@@ -16,7 +16,7 @@ final class SystemMetricsTests: XCTestCase {
         XCTAssertEqual(s.busy, 20.0, accuracy: 0.01)
     }
 
-    // Deux relevés identiques : aucun temps ne s'est ecoule. Il n'y a alors
+    // Deux releves identiques : aucun temps ne s'est ecoule. Il n'y a alors
     // aucune periode a repartir — ni NaN (qui contaminerait tout le document
     // jusqu'a l'encodage JSON), ni zero (qui se lirait comme un processeur au
     // repos, revue finale I4), mais une absence de mesure.
@@ -73,7 +73,7 @@ final class SystemMetricsTests: XCTestCase {
 
     // MARK: Cas extremes (ronde de correction 1)
 
-    // Deux relevés identiques au maximum representable : meme raisonnement que
+    // Deux releves identiques au maximum representable : meme raisonnement que
     // testDifferenceNulleNeProduitPasNaN, mais a la borne haute du type pour
     // s'assurer qu'aucune soustraction n'y deborde avant le guard total > 0.
     func testDeuxRelevesIdentiquesAUInt64MaxNeProduisentPasNaN() {

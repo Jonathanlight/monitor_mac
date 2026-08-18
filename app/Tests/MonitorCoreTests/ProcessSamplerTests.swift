@@ -81,15 +81,15 @@ final class ProcessSamplerTests: XCTestCase {
     }
 
     // Revue finale (C1) : ces zeros ne doivent pas pouvoir passer pour une
-    // mesure. Le relevé le dit lui-meme, plutot que de laisser chaque appelant
+    // mesure. Le releve le dit lui-meme, plutot que de laisser chaque appelant
     // se souvenir de compter ses propres appels.
     func testLePremierReleveSAnnonceCommeAmorcage() throws {
         let s = ProcessSampler()
         XCTAssertTrue(try s.sample().amorcage,
-                      "le relevé sans reference ne se declare pas amorcage")
+                      "le releve sans reference ne se declare pas amorcage")
         Thread.sleep(forTimeInterval: 0.3)
         XCTAssertFalse(try s.sample().amorcage,
-                       "le second relevé a une reference : il mesure vraiment")
+                       "le second releve a une reference : il mesure vraiment")
     }
 
     // Un PID recycle par un processus different porte un nom different : rien

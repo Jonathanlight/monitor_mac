@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// Compteurs bruts du noyau, cumules depuis le demarrage. Une valeur seule ne
-/// dit rien : c'est la difference entre deux relevés qui fait un pourcentage.
+/// dit rien : c'est la difference entre deux releves qui fait un pourcentage.
 public struct CPUTicks: Sendable, Equatable {
     public let user: UInt64
     public let system: UInt64
@@ -40,7 +40,7 @@ public struct SystemMetrics: Sendable {
     /// pourcentage negatif, et un total nul donnerait NaN — qui contamine
     /// silencieusement tout le document jusqu'a l'encodage JSON.
     ///
-    /// `nil` quand aucun tick ne separe les deux relevés : il n'y a alors
+    /// `nil` quand aucun tick ne separe les deux releves : il n'y a alors
     /// aucune periode a repartir entre user, system et idle, donc rien a
     /// mesurer. Cette fonction rendait `CPUSample(busy: 0, ..., idle: 0)` — un
     /// quatrieme zero fabrique, incoherent en plus avec celui que rendait

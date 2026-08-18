@@ -14,19 +14,19 @@ public struct ProcessRate: Sendable, Equatable {
     public let memMB: Int
 }
 
-/// Un relevé de `ps`, et la seule chose qui distingue un relevé mesure d'un
-/// relevé qui ne mesure rien.
+/// Un releve de `ps`, et la seule chose qui distingue un releve mesure d'un
+/// releve qui ne mesure rien.
 ///
-/// Le tout premier relevé n'a pas de reference precedente : `computePercent`
+/// Le tout premier releve n'a pas de reference precedente : `computePercent`
 /// rend zero pour chaque processus, par construction. Ce n'est pas une machine
 /// au repos, c'est une absence de mesure — et l'annoncer comme une mesure est
 /// exactement la faute que ce projet interdit. L'information voyage avec le
-/// relevé plutot que dans une propriete a consulter avant l'appel : ainsi
+/// releve plutot que dans une propriete a consulter avant l'appel : ainsi
 /// l'appelant ne peut pas la lire trop tard, quand `sample()` a deja pose sa
 /// reference (revue finale, C1).
 public struct ProcessReleve: Sendable, Equatable {
     public let rates: [ProcessRate]
-    /// Vrai quand ce relevé n'avait aucune reference : tous ses taux valent
+    /// Vrai quand ce releve n'avait aucune reference : tous ses taux valent
     /// zero et aucun d'eux ne mesure quoi que ce soit.
     public let amorcage: Bool
 }

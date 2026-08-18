@@ -310,7 +310,7 @@ public struct Snapshot: Codable, Sendable {
     public let ncpu: Int
     public let os: String
     public let arch: String
-    /// `nil` si `host_statistics` a echoue, ou tant qu'aucun relevé precedent
+    /// `nil` si `host_statistics` a echoue, ou tant qu'aucun releve precedent
     /// ne permet de calculer un taux (un compteur cumule seul ne dit rien).
     /// Ce champ etait le dernier de la chaine a coder un zero en dur —
     /// `busy: 0, idle: 100`, soit la signature d'une machine au repos rendue a
@@ -335,7 +335,7 @@ public struct Snapshot: Codable, Sendable {
     /// une liste vide seule est indiscernable d'une machine sans processus,
     /// c'est-a-dire d'une machine parfaitement calme.
     ///
-    /// Porte les ~780 processus de la machine, triés par score decroissant. Un
+    /// Porte les ~780 processus de la machine, tries par score decroissant. Un
     /// aller-retour JSON n'en restitue que les `Scoring.rankingSize` premiers :
     /// c'est voulu, voir le commentaire de `encode(to:)`.
     public let processes: [ProcessSample]

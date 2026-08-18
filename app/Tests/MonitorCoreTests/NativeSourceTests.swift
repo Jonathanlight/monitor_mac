@@ -110,7 +110,7 @@ final class NativeSourceTests: XCTestCase {
                       "launchd absent : le choix de ps perd sa raison d'etre")
     }
 
-    // Revue finale (I4) : le premier instantane n'a pas de relevé de compteurs
+    // Revue finale (I4) : le premier instantane n'a pas de releve de compteurs
     // precedent, donc aucune occupation CPU a rendre. Il rendait
     // `CPUSample(busy: 0, ..., idle: 100)` — une machine au repos fabriquee a
     // partir d'une absence de mesure, qu'aucun diagnostic ne signalait.
@@ -135,7 +135,7 @@ final class NativeSourceTests: XCTestCase {
 
     // --- Les trois etats de la liste (revue finale, C1 et I3) -----------
 
-    // Le relevé d'amorcage ne mesure rien : `computePercent` rend zero pour
+    // Le releve d'amorcage ne mesure rien : `computePercent` rend zero pour
     // chaque processus faute de reference. Le publier afficherait pendant 3 a
     // 9 secondes au lancement une liste ou le processus qui brule le CPU
     // montre "0,0 %", annoncee "mesures il y a 1 s", et reduirait le
