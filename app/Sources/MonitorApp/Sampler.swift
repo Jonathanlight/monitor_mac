@@ -1,0 +1,209 @@
+import Foundation
+import MonitorCore
+
+/// Boucle de rafraichissement : deux cadences, un seul etat publie.
+///
+/// Les jauges coutent ~100 ms et battent a 1 s. La liste de processus coute de
+/// 250 ms a 1,5 s et se replanifie apres chaque echantillon a quatre fois son
+/// cout mesure : le moniteur ne peut jamais occuper plus d'un quart du temps.
+/// C'est la seule garantie qui l'empeche de devenir une part du probleme au
+/// moment ou la machine souffre — et c'est exactement ce moment qu'il existe
+/// pour observer.
+///
+/// La collecte tourne hors du fil principal ; seul l'etat publie revient
+/// dessus. Une seconde de `ps` ne peut donc jamais figer l'interface.
+///
+/// Ronde de correction de la tache 4 — deux defauts corriges ici :
+///
+/// 1. Les deux horloges appelaient `MetricsSource.snapshot(refreshingProcesses:)`
+///    sur la MEME instance. Comme l'`await` sur la collecte detachee rend la
+///    main a l'acteur principal, les deux fils entraient dans `snapshot`
+///    pendant que l'autre y etait deja — sur machine bridee, `ps` dure 1,5 s
+///    pour des jauges a 1,1 s, le recouvrement est la regle, pas
+///    l'exception. Le protocole distingue maintenant deux verbes
+///    (`snapshot()` et `refreshProcesses()`) : seule l'horloge des jauges
+///    appelle `snapshot()` et publie ; celle des processus appelle
+///    `refreshProcesses()` et ne publie rien. Un seul publieur, donc plus de
+///    publication hors ordre qui ecraserait `latest` par un instantane plus
+///    vieux, et l'anneau d'historique n'est plus nourri qu'une fois par tour
+///    de jauge — il retrouve ses six minutes a 1 s.
+/// 2. `[weak self]` avec un `guard` place hors de la boucle ne protege rien :
+///    `self` reste retenu fortement pour toute la duree de vie de la tache,
+///    tenue elle-meme par `self`. Le `guard` est maintenant a l'interieur du
+///    `while`, repete a chaque tour.
+@MainActor
+public final class Sampler: ObservableObject {
+
+    @Published public private(set) var latest: Snapshot?
+    @Published public private(set) var lastError: String?
+
+    /// Les cinq historiques portent des `Double?` et sont nourris a CHAQUE tour
+    /// publie, `nil` compris (revue finale, I1).
+    ///
+    /// Ils ne l'etaient que quand la mesure existait. Deux consequences, toutes
+    /// deux invisibles a l'ecran : un trou etait trace comme un segment droit
+    /// entre l'avant et l'apres, indiscernable d'une memoire parfaitement
+    /// stable ; et les cinq courbes perdaient leur axe des temps commun — apres
+    /// 60 s de memoire muette, la courbe memoire commencait 7 minutes en
+    /// arriere quand celle du CPU commencait a 6, cote a cote, a la meme
+    /// largeur. Un `nil` pousse a chaque tour garde les cinq anneaux alignes et
+    /// laisse `Sparkline` rompre le trace.
+    @Published public private(set) var cpuHistory: [Double?] = []
+    @Published public private(set) var memHistory: [Double?] = []
+    @Published public private(set) var loadHistory: [Double?] = []
+    @Published public private(set) var swapHistory: [Double?] = []
+    @Published public private(set) var throttleHistory: [Double?] = []
+
+    /// Six minutes a 1 s (spec 16.3).
+    public static let historyCapacity = 360
+
+    /// Plancher, plafond et facteur de la cadence des processus.
+    static let minProcessDelay: TimeInterval = 2
+    static let maxProcessDelay: TimeInterval = 15
+    static let costFactor: Double = 4
+
+    private let source: MetricsSource
+    private let gaugeInterval: TimeInterval
+
+    private var gaugeTask: Task<Void, Never>?
+    private var processTask: Task<Void, Never>?
+
+    private var cpuRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var memRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var loadRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var swapRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+    private var throttleRing = MetricsRing<Double?>(capacity: Sampler.historyCapacity)
+
+    // La garde d'amorcage qui vivait ici a ete retiree a la revue finale
+    // (I4). Elle existait parce que `NativeSource` fabriquait un
+    // `CPUSample(busy: 0, idle: 100)` au premier tour ; c'etait un
+    // contournement dans la mauvaise couche — son commentaire decrivait
+    // l'implementation interne d'une source, elle privait toute source
+    // conforme de son premier instantane, et elle ne couvrait que le tour 1
+    // alors que le zero se refabriquait a chaque echec ulterieur.
+    // `Snapshot.cpu` est desormais optionnel : le premier instantane est
+    // publie, avec son CPU absent affiche comme absent.
+
+    public init(source: MetricsSource, gaugeInterval: TimeInterval = 1.0) {
+        self.source = source
+        self.gaugeInterval = gaugeInterval
+    }
+
+    /// Delai avant le prochain echantillon de processus.
+    ///
+    /// Quatre fois le cout mesure, borne entre 2 et 15 secondes. Le plancher
+    /// evite de relancer `ps` plus souvent qu'utile sur machine rapide ; le
+    /// plafond evite qu'une machine tres lente ne fasse deriver la liste vers
+    /// l'oubli.
+    public static func nextProcessDelay(cost: TimeInterval) -> TimeInterval {
+        min(maxProcessDelay, max(minProcessDelay, cost * costFactor))
+    }
+
+    /// Part de l'intervalle garantie au repos entre deux tours de jauge.
+    static let gaugeRestFraction: Double = 0.25
+
+    /// Sommeil avant le prochain tour de jauge.
+    ///
+    /// Le cout du tour est deduit de l'intervalle pour que la periode reelle
+    /// reste l'intervalle et ne derive pas d'autant que la machine souffre.
+    /// Mais sans plancher (`max(0, intervalle - cout)`), un tour qui coute une
+    /// seconde ou plus faisait repartir la boucle immediatement, sans aucune
+    /// borne — et un tour lance `pmset -g therm` a chaque passage des que le
+    /// CPU est bride. La boucle s'auto-amplifiait donc exactement sur la
+    /// machine que cet outil existe pour observer (revue finale, C3).
+    /// L'horloge des processus, elle, avait son plancher de 2 s depuis le
+    /// depart ; celle des jauges garde desormais un quart de son intervalle.
+    public static func gaugeSleep(interval: TimeInterval,
+                                  cost: TimeInterval) -> TimeInterval {
+        max(interval * gaugeRestFraction, interval - cost)
+    }
+
+    public func start() {
+        guard gaugeTask == nil else { return }
+
+        gaugeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                // Le cout du tour est mesure et deduit du sommeil : sans ca,
+                // la periode reelle vaut intervalle + cout et derive d'autant
+                // plus que la machine souffre — exactement l'inverse de ce
+                // qu'une jauge doit faire.
+                let debut = Date()
+                await self.gaugeTick()
+                let cout = Date().timeIntervalSince(debut)
+                try? await Task.sleep(for: .seconds(
+                    Self.gaugeSleep(interval: self.gaugeInterval, cost: cout)))
+            }
+        }
+
+        processTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let debut = Date()
+                await self.processTick()
+                let cout = Date().timeIntervalSince(debut)
+                try? await Task.sleep(for: .seconds(Self.nextProcessDelay(cost: cout)))
+            }
+        }
+    }
+
+    public func stop() {
+        gaugeTask?.cancel(); gaugeTask = nil
+        processTask?.cancel(); processTask = nil
+    }
+
+    /// Tour de l'horloge des jauges : le seul verbe qui lit l'etat complet et
+    /// le seul qui publie.
+    private func gaugeTick() async {
+        let source = self.source
+        // La collecte quitte le fil principal ; l'etat y revient.
+        let resultat = await Task.detached(priority: .utility) { () -> Result<Snapshot, Error> in
+            do { return .success(try source.snapshot()) }
+            catch { return .failure(error) }
+        }.value
+
+        switch resultat {
+        case .success(let snap):
+            latest = snap
+            lastError = nil
+            record(snap)
+        case .failure(let error):
+            // On n'efface rien : l'interface continue d'afficher le dernier
+            // etat valable, avec son age.
+            lastError = String(describing: error)
+        }
+    }
+
+    /// Tour de l'horloge des processus : relance `ps` via `refreshProcesses()`
+    /// et ne touche a rien de publie. La liste rafraichie n'apparait dans
+    /// l'interface qu'au prochain tour de jauge, qui la lira depuis le cache
+    /// de la source. Une erreur ici n'interrompt pas la boucle : la liste
+    /// precedente reste en cache cote source avec sa date d'origine, ce que
+    /// `snapshot()` continuera de rendre — seul `procsAvailable` bascule, et
+    /// l'age affiche continue de grandir (revue finale, I3 ; cette phrase
+    /// decrivait jusque-la un comportement que `NativeSource` n'avait pas).
+    private func processTick() async {
+        let source = self.source
+        _ = await Task.detached(priority: .utility) { () -> Result<Void, Error> in
+            do { try source.refreshProcesses(); return .success(()) }
+            catch { return .failure(error) }
+        }.value
+    }
+
+    /// Un point par anneau et par tour publie, quoi qu'il arrive : c'est ce qui
+    /// donne aux cinq sparklines un axe des temps commun, et ce qui permet a un
+    /// trou de se voir comme un trou.
+    private func record(_ snap: Snapshot) {
+        cpuRing.append(snap.cpu?.busy)
+        memRing.append(snap.memory.map { Double($0.percent) })
+        loadRing.append(snap.load.map { Double($0.percent) })
+        swapRing.append(snap.swap.map { Double($0.percent) })
+        throttleRing.append(snap.throttle.speedLimit.map(Double.init))
+
+        cpuHistory = cpuRing.values
+        memHistory = memRing.values
+        loadHistory = loadRing.values
+        swapHistory = swapRing.values
+        throttleHistory = throttleRing.values
+    }
+}

@@ -46,23 +46,23 @@ final class SnapshotTests: XCTestCase {
     }
 
     private func exempleSnapshot() -> Snapshot {
-        Snapshot(
-            timestamp: Date(),
+        let t = Date()
+        return Snapshot(
+            timestamp: t,
             ncpu: 8,
             os: "14.5",
             arch: "arm64",
             cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
             load: LoadSample(m1: 1.0, m5: 1.2, m15: 1.1, percent: 12, trend: .stable),
             memory: MemorySample(usedMB: 4096, totalMB: 16384, wiredMB: 1024,
-                                  compressedMB: 512, percent: 25),
+                                 compressedMB: 512, percent: 25),
             swap: SwapSample(usedMB: 0, totalMB: 1024, percent: 0),
             throttle: ThrottleSample(speedLimit: 100, level: .normal, cause: .aucun,
-                                      powerSource: .secteur,
-                                      battery: BatterySample(percent: nil, condition: nil, cycles: nil)),
-            processes: [],
-            diagnostics: [],
-            verdict: .sain
-        )
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: true, procsSampledAt: t,
+            diagnostics: [], verdict: .sain)
     }
 
     // version, os et arch sont des proprietes de la machine (spec §4.1) : elles
@@ -124,19 +124,19 @@ final class SnapshotTests: XCTestCase {
     func testInstantaneSansMesuresSurvitAuRoundTrip() throws {
         let degrade = Snapshot(
             timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
-            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
-            load: nil, memory: nil, swap: nil,
+            cpu: nil, load: nil, memory: nil, swap: nil,
             throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
                                      powerSource: .inconnue,
                                      battery: BatterySample(percent: nil, condition: nil,
                                                             cycles: nil)),
-            processes: [], procsAvailable: false,
+            processes: [], procsAvailable: false, procsSampledAt: Date(),
             diagnostics: [Diagnostic(code: "throttle_unavailable", severity: 1,
                                      message: "Bridage CPU illisible.")],
             verdict: .correct)
 
         let data = try JSONEncoder().encode(degrade)
         let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertNil(back.cpu)
         XCTAssertNil(back.load)
         XCTAssertNil(back.memory)
         XCTAssertNil(back.swap)
@@ -146,5 +146,210 @@ final class SnapshotTests: XCTestCase {
         XCTAssertFalse(back.procsAvailable,
                        "une liste vide seule ne distingue pas ps muet d'une machine calme")
         XCTAssertEqual(back.verdict, .correct)
+    }
+
+    // Le document produit doit etre celui de la spec 4.1, cle pour cle : c'est
+    // le meme schema que monitor_mac.sh --json, et l'historique du jalon 3
+    // l'ecrira tel quel sur disque.
+    func testEncodageAuSchemaDeLaSpec() throws {
+        let data = try JSONEncoder().encode(exempleSnapshot())
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(Set(obj.keys), [
+            "version", "timestamp", "host", "cpu", "load", "mem", "swap",
+            "throttle", "sensors", "verdict", "procs", "diagnostics",
+            "procs_available", "procs_sampled_at", "procs_failed",
+        ])
+
+        let host = try XCTUnwrap(obj["host"] as? [String: Any])
+        XCTAssertEqual(host["ncpu"] as? Int, 8)
+        XCTAssertEqual(host["mem_total_mb"] as? Int, 16384)
+        XCTAssertEqual(host["os"] as? String, "14.5")
+        XCTAssertEqual(host["arch"] as? String, "arm64")
+
+        let cpu = try XCTUnwrap(obj["cpu"] as? [String: Any])
+        XCTAssertEqual(Set(cpu.keys), ["busy", "usr", "sys", "idle"])
+
+        let mem = try XCTUnwrap(obj["mem"] as? [String: Any])
+        XCTAssertEqual(mem["used_mb"] as? Int, 4096)
+        XCTAssertEqual(mem["compressed_mb"] as? Int, 512)
+
+        let throttle = try XCTUnwrap(obj["throttle"] as? [String: Any])
+        XCTAssertEqual(throttle["speed_limit"] as? Int, 100)
+        XCTAssertEqual(throttle["power_source"] as? String, "secteur")
+
+        let sensors = try XCTUnwrap(obj["sensors"] as? [String: Any])
+        XCTAssertEqual(sensors["available"] as? Bool, false)
+        XCTAssertTrue(sensors["temp_c"] is NSNull,
+                      "un capteur absent s'ecrit null, pas une cle manquante")
+    }
+
+    // Une mesure absente s'ecrit null explicitement. JSONEncoder omet les cles
+    // nulles par defaut ; le script, lui, ecrit null. Deux representations de
+    // la meme absence obligeraient le lecteur a tester les deux formes.
+    func testLesAbsencesSEcriventNull() throws {
+        let degrade = Snapshot(
+            timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: nil, load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .inconnue,
+                                     battery: BatterySample(percent: nil,
+                                                            condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: false, procsSampledAt: Date(),
+            diagnostics: [], verdict: .correct)
+
+        let data = try JSONEncoder().encode(degrade)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertTrue(obj["load"] is NSNull)
+        XCTAssertTrue(obj["mem"] is NSNull)
+        XCTAssertTrue(obj["swap"] is NSNull)
+        XCTAssertTrue(obj["cpu"] is NSNull,
+                      "une occupation CPU illisible s'ecrit null, jamais 0/100")
+
+        let host = try XCTUnwrap(obj["host"] as? [String: Any])
+        XCTAssertTrue(host["mem_total_mb"] is NSNull,
+                      "memoire illisible : la taille totale l'est aussi")
+
+        let throttle = try XCTUnwrap(obj["throttle"] as? [String: Any])
+        XCTAssertTrue(throttle["speed_limit"] is NSNull)
+        XCTAssertTrue(throttle["level"] is NSNull)
+        XCTAssertTrue(throttle["cause"] is NSNull)
+    }
+
+    // --- Cardinalite : le modele porte tout, le document porte dix ------
+
+    // Revue finale (I2). Le modele en memoire porte les ~780 processus de la
+    // machine, parce que la vue doit pouvoir trier par memoire honnetement
+    // (spec 16.2) ; le document, lui, est celui de la spec 4.1 et de
+    // monitor_mac.sh, ou `procs` est le top-10 par score (spec 16.1). Les deux
+    // exigences sont tenues, chacune sur son terrain — mais elles n'ont
+    // volontairement pas la meme cardinalite, et c'est ce qui doit rester vrai.
+    func testProcsNEncodeQueLeTopDix() throws {
+        let t = Date()
+        let liste: [ProcessSample] = (0..<25).map { (i: Int) -> ProcessSample in
+            let score = Double(100 - i)
+            return ProcessSample(pid: Int32(1000 + i), name: "p\(i)",
+                                 cpu: score, memMB: 100, score: score,
+                                 guilty: false, isProtected: false)
+        }
+        let snap = Snapshot(
+            timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
+            load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: 100, level: .normal, cause: .aucun,
+                                     powerSource: .secteur,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: liste, procsAvailable: true, procsSampledAt: t,
+            diagnostics: [], verdict: .sain)
+
+        XCTAssertEqual(snap.processes.count, 25,
+                       "le modele en memoire garde la liste complete")
+
+        let data = try JSONEncoder().encode(snap)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let procs = try XCTUnwrap(obj["procs"] as? [[String: Any]])
+        XCTAssertEqual(procs.count, Scoring.rankingSize,
+                       "le document doit porter le top-10, comme monitor_mac.sh")
+        XCTAssertEqual(procs.first?["pid"] as? Int, 1000,
+                       "la liste est deja triee par score decroissant : "
+                       + "la troncature garde bien la tete")
+    }
+
+    // --- Date de la liste : trois etats, dont "jamais mesuree" ---------
+
+    // Revue finale (C1) : `nil` veut dire jamais mesuree, et doit s'ecrire null
+    // comme toute autre absence — pas se transformer en "il y a 0 s" a la
+    // relecture.
+    func testDateDeListeJamaisMesureeSEcritNullEtSeRelitNulle() throws {
+        let t = Date()
+        let jamais = Snapshot(
+            timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
+            load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .inconnue,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: false, procsSampledAt: nil,
+            diagnostics: [], verdict: .correct)
+
+        let data = try JSONEncoder().encode(jamais)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(obj["procs_sampled_at"] is NSNull,
+                      "jamais mesuree s'ecrit null, pas une cle absente")
+
+        let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertNil(back.procsSampledAt,
+                     "une liste jamais mesuree est revenue datee")
+    }
+
+    // Re-revue de la vague : le quatrieme etat de la liste voyage dans le
+    // document comme les trois autres. Sans lui, un instantane relu ne pouvait
+    // pas distinguer "on attend la premiere mesure" de "ps est mort depuis le
+    // lancement" — et l'historique du jalon 3 relira exactement ces documents.
+    func testLEchecDeLaListeSurvitAuRoundTrip() throws {
+        let mort = Snapshot(
+            timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
+            cpu: nil, load: nil, memory: nil, swap: nil,
+            throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
+                                     powerSource: .inconnue,
+                                     battery: BatterySample(percent: nil, condition: nil,
+                                                            cycles: nil)),
+            processes: [], procsAvailable: false, procsSampledAt: nil,
+            procsFailed: true,
+            diagnostics: [], verdict: .correct)
+
+        let data = try JSONEncoder().encode(mort)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(obj["procs_failed"] as? Bool, true)
+
+        let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertTrue(back.procsFailed)
+        XCTAssertNil(back.procsSampledAt,
+                     "les deux moities du quatrieme etat doivent survivre ensemble")
+    }
+
+    // Le document du script, lui, n'a pas cette cle : sa liste est prise au
+    // meme instant que le reste. La cle absente et la cle nulle ne veulent donc
+    // pas dire la meme chose, et le decodage doit les distinguer.
+    func testDateDeListeAbsenteDuDocumentVautLeTimestamp() throws {
+        let json = """
+        {"version":1,"timestamp":1000,"host":{"ncpu":8,"mem_total_mb":16384,
+         "os":"14.5","arch":"arm64"},
+         "cpu":{"busy":1,"usr":1,"sys":0,"idle":99},"load":null,"mem":null,
+         "swap":null,
+         "throttle":{"speed_limit":null,"level":null,"cause":null,
+                     "power_source":"secteur",
+                     "battery":{"pct":null,"condition":null,"cycles":null}},
+         "sensors":{"temp_c":null,"fan_rpm":null,"power_w":null,"available":false},
+         "verdict":{"level":0,"label":"SAIN"},"procs":[],"diagnostics":[]}
+        """
+        let back = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(back.procsSampledAt, back.timestamp)
+        XCTAssertFalse(back.procsFailed,
+                       "cle absente : defaut honnete, le script n'a pas cette notion")
+    }
+
+    // L'aller-retour reste vrai apres le changement de schema : ce qui est
+    // ecrit doit pouvoir etre relu, sinon l'historique du jalon 3 est un
+    // fichier mort.
+    func testRoundTripAuNouveauSchema() throws {
+        let original = exempleSnapshot()
+        let data = try JSONEncoder().encode(original)
+        let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertEqual(back.ncpu, original.ncpu)
+        XCTAssertEqual(back.os, original.os)
+        XCTAssertEqual(back.verdict, original.verdict)
+        XCTAssertEqual(back.memory?.totalMB, original.memory?.totalMB)
+        XCTAssertEqual(back.sensors.available, original.sensors.available)
+        XCTAssertEqual(back.procsAvailable, original.procsAvailable)
     }
 }

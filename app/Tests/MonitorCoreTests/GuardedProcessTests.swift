@@ -1,0 +1,50 @@
+import XCTest
+@testable import MonitorCore
+
+/// La garde de duree n'avait aucun test, alors que trois lecteurs du moteur en
+/// dependent (`ps`, `pmset -g therm`, `system_profiler`) et que `ps` est
+/// desormais rappele toutes les 2 a 15 secondes pendant des heures.
+final class GuardedProcessTests: XCTestCase {
+
+    // Un processus qui ignore SIGTERM ne sort jamais de lui-meme : c'est le cas
+    // que la borne dure existe pour couvrir. Sans SIGKILL, l'appelant attend
+    // indefiniment — un fil du pool cooperatif perdu pour la duree du
+    // programme.
+    ///
+    /// La boucle occupee plutot qu'un `sleep` : `sh -c "trap '' TERM; sleep 30"`
+    /// lancerait un petit-fils qui herite du tuyau, et `readDataToEndOfFile()`
+    /// attendrait la fermeture de SON extremite d'ecriture bien apres la mort
+    /// du fils. La garde ne borne que ce qu'elle a lance ; le cas du petit-fils
+    /// est verse au rapport de revue.
+    func testUnProcessusQuiIgnoreSigtermEstQuandMemeTue() {
+        let debut = Date()
+        let sortie = GuardedProcess.run(
+            executable: "/bin/sh",
+            arguments: ["-c", "trap '' TERM; while :; do :; done"],
+            softTimeout: 0.2, hardTimeout: 0.4)
+        let cout = Date().timeIntervalSince(debut)
+
+        XCTAssertNil(sortie, "un processus tue par signal ne rend pas de mesure")
+        XCTAssertLessThan(cout, 5.0,
+                          "la borne dure n'a pas ete appliquee : \(cout) s")
+    }
+
+    // Le cas nominal : une commande qui repond dans les temps rend bien sa
+    // sortie standard, sinon la garde ferait disparaitre les mesures qu'elle
+    // est censee proteger.
+    func testUneCommandeRapideRendSaSortie() throws {
+        let data = try XCTUnwrap(GuardedProcess.run(
+            executable: "/bin/echo", arguments: ["bonjour"],
+            softTimeout: 5, hardTimeout: 6))
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "bonjour\n")
+    }
+
+    // Un statut non nul est une absence de mesure, pas une mesure vide : une
+    // sortie partielle interpretee comme une liste de processus vide se lirait
+    // comme une machine sans aucun processus.
+    func testUnStatutNonNulNeRendRien() {
+        XCTAssertNil(GuardedProcess.run(executable: "/bin/sh",
+                                        arguments: ["-c", "echo partiel; exit 3"],
+                                        softTimeout: 5, hardTimeout: 6))
+    }
+}

@@ -103,7 +103,7 @@ public enum Scoring {
     /// diagnostic, parce qu'un seuil qui ne se declenche pas faute de donnee
     /// est indiscernable d'un seuil qui ne se declenche pas parce que tout va
     /// bien — et c'est le second que l'utilisateur lit.
-    public static func analyze(cpu: CPUSample,
+    public static func analyze(cpu: CPUSample?,
                                load: LoadSample?,
                                memory: MemorySample?,
                                swap: SwapSample?,
@@ -201,7 +201,7 @@ public enum Scoring {
     /// Isolee pour que le chemin "bridage illisible" traverse exactement les
     /// memes regles que le chemin normal, sans duplication.
     private static func rest(_ diags: inout [Diagnostic],
-                             cpu: CPUSample,
+                             cpu: CPUSample?,
                              load: LoadSample?,
                              memory: MemorySample?,
                              swap: SwapSample?,
@@ -258,17 +258,29 @@ public enum Scoring {
                        + "aucune donnee de charge pour cet instantane."))
         }
 
-        // Temps noyau qui ecrase le temps utilisateur : la machine s'occupe
-        // d'elle-meme au lieu de travailler. Le coupable n'est alors pas dans
-        // la liste, qui classe par CPU accumule — un processus qui meurt et
-        // renait toutes les cinq secondes n'en accumule aucun.
-        if cpu.system > 40 && cpu.system > cpu.user * 2 {
-            diags.append(Diagnostic(code: "sys_dominant", severity: 2,
-                message: "Temps noyau \(String(format: "%.1f", cpu.system))% contre "
-                       + "\(String(format: "%.1f", cpu.user))% utilisateur : la machine "
-                       + "se debat au lieu de travailler. Cherchez une boucle de "
-                       + "redemarrage plutot qu'un gros processus :\n"
-                       + "  ls -t ~/Library/Logs/DiagnosticReports | head"))
+        if let cpu {
+            // Temps noyau qui ecrase le temps utilisateur : la machine s'occupe
+            // d'elle-meme au lieu de travailler. Le coupable n'est alors pas dans
+            // la liste, qui classe par CPU accumule — un processus qui meurt et
+            // renait toutes les cinq secondes n'en accumule aucun.
+            if cpu.system > 40 && cpu.system > cpu.user * 2 {
+                diags.append(Diagnostic(code: "sys_dominant", severity: 2,
+                    message: "Temps noyau \(String(format: "%.1f", cpu.system))% contre "
+                           + "\(String(format: "%.1f", cpu.user))% utilisateur : la machine "
+                           + "se debat au lieu de travailler. Cherchez une boucle de "
+                           + "redemarrage plutot qu'un gros processus :\n"
+                           + "  ls -t ~/Library/Logs/DiagnosticReports | head"))
+            }
+        } else {
+            // Le CPU etait le seul releve de toute la chaine a coder un zero en
+            // dur faute de mesure (revue finale, I4) : `busy: 0, idle: 100`,
+            // c'est-a-dire la signature exacte d'une machine au repos, produite
+            // a partir d'une cecite. `sys_dominant` ne se declenche evidemment
+            // pas sans mesure : il compare deux composantes qui n'existent pas.
+            diags.append(Diagnostic(
+                code: "cpu_unavailable", severity: severityUnavailable,
+                message: "Occupation CPU illisible (host_statistics indisponible) : "
+                       + "aucune donnee d'occupation processeur pour cet instantane."))
         }
 
         if let guiltyCount {
@@ -277,10 +289,17 @@ public enum Scoring {
                     message: "\(guiltyCount) processus depasse(nt) les seuils de surcharge."))
             }
         } else {
+            // La phrase disait "ps n'a pas repondu", ce qui est faux pendant
+            // l'amorcage : `ps` a parfaitement repondu, il manquait seulement
+            // une reference precedente pour calculer un taux. Elle couvre
+            // maintenant les deux cas sans se tromper, et sans code de
+            // diagnostic supplementaire — c'est la vue qui distingue les
+            // quatre etats de la liste (`procsSampledAt` et `procsFailed`), pas
+            // ce bandeau (re-revue de la vague finale).
             diags.append(Diagnostic(
                 code: "procs_unavailable", severity: severityUnavailable,
-                message: "Liste des processus illisible (ps n'a pas repondu) : "
-                       + "aucun coupable ne peut etre designe pour cet instantane."))
+                message: "Aucune mesure de processus exploitable pour cet "
+                       + "instantane : aucun coupable ne peut etre designe."))
         }
 
         if diags.isEmpty {

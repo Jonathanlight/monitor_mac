@@ -427,6 +427,17 @@ par les mêmes outils qu'une sortie de script.
 Conséquence utile : `ConcordanceTests` peut comparer les deux documents clé par
 clé, au lieu des seuls champs choisis à la main.
 
+Un document produit par le moteur natif peut porter `null` là où le script écrit
+toujours une valeur : **`cpu`, `load`, `mem`, `swap`, `throttle.speed_limit`,
+`throttle.level`, `throttle.cause`, `host.mem_total_mb` et `procs_sampled_at`**.
+C'est la même règle partout — une mesure que le système n'a pas rendue vaut
+`null`, jamais zéro, parce qu'un zéro se lit comme une machine saine. Chacune de
+ces absences produit son diagnostic `*_unavailable` (§16.4 pour `procs`,
+`cpu_unavailable` pour l'occupation processeur, qui est restée le plus longtemps
+un zéro codé en dur), et aucune ne laisse le verdict au vert franc. Un lecteur
+de ce format doit donc accepter `null` sur ces clés ; le script, lui, ne les
+produit pas.
+
 ### 16.2 Le `Snapshot` porte tous les processus, la vue trie
 
 *Prime sur : la troncature à `Scoring.rankingSize` dans `NativeSource`.*
@@ -447,6 +458,21 @@ sur le top-10 par score — ce qui préserve la raison de la troncature (ne jama
 annoncer un coupable qu'aucune liste ne montre), à charge pour la vue de rendre
 ce classement toujours atteignable. `HistoryStore` n'écrit que le top-10 par
 score : l'historique n'a pas à porter 780 lignes toutes les 10 secondes.
+
+**Le modèle en mémoire et le document encodé n'ont pas la même cardinalité, et
+c'est voulu.** §16.1 veut deux documents interchangeables avec
+`monitor_mac.sh --json`, où `procs` est le top-10 par score (§4.1) ; la présente
+section veut que le modèle porte la liste complète, seule façon de trier par
+mémoire honnêtement. `Snapshot` étant les deux à la fois, il a d'abord écrit ses
+780 entrées dans `procs` là où le script en écrit dix, et les deux documents ont
+cessé d'être comparables sans que `ConcordanceTests` puisse le voir — il ne
+comparait que des jeux de clés, jamais des cardinalités.
+
+L'encodage n'écrit donc que les `Scoring.rankingSize` premiers (la liste est
+déjà triée par score décroissant), le modèle garde tout, et `ConcordanceTests`
+asserte désormais la cardinalité des deux documents. Conséquence assumée : un
+aller-retour JSON ne restitue que dix processus — c'est la définition du format
+de fil, pas une perte.
 
 ### 16.3 Deux cadences, dont une qui se limite elle-même
 
@@ -475,22 +501,59 @@ Des cadences découplées font porter au `Snapshot` une liste de processus vieil
 de plusieurs secondes. Sans le dire, ce serait une mesure périmée présentée
 comme fraîche — exactement ce que ce projet refuse partout ailleurs.
 
-Le protocole devient :
+Le protocole porte **deux verbes**, un par horloge :
 
 ```swift
 protocol MetricsSource {
-    func snapshot(refreshingProcesses: Bool) throws -> Snapshot
+    /// Instantané complet. Réutilise toujours le cache de processus.
+    func snapshot() throws -> Snapshot
+    /// Relance `ps` et ne met à jour que ce cache.
+    func refreshProcesses() throws
 }
 ```
 
+Un seul verbe paramétré (`snapshot(refreshingProcesses:)`) avait d'abord été
+retenu ; il cassait de deux façons à la fois, et la correction est faite.
+D'une part, les deux horloges appelaient la même méthode sur la même instance,
+qui porte de l'état mutable (cache de processus, compteurs CPU précédents,
+santé batterie) : sur machine bridée, `ps` dure 1,5 s pour des jauges à 1,1 s,
+donc le recouvrement est la règle et l'écriture d'un tableau Swift pendant sa
+lecture sur un autre fil est une course sur le compteur de références —
+insécurité mémoire, pas seulement valeur fausse. D'autre part le delta CPU
+était consommé par les deux appelants : quand leurs cadences dérivaient jusqu'à
+se rejoindre, le second calculait son delta sur quelques millisecondes et
+publiait un `CPUSample` à zéro, un zéro fabriqué gravé six minutes dans la
+sparkline.
+
+Deux verbes séparés donnent **un seul publieur et un seul propriétaire du delta
+CPU** : l'horloge des jauges appelle `snapshot()`, celle des processus appelle
+`refreshProcesses()` et ne publie rien. Le cache reste protégé par un verrou —
+il est écrit par un fil et lu par l'autre — mais ce verrou n'est jamais tenu
+pendant l'exécution de `ps`.
+
 `NativeSource` conserve le dernier échantillon de processus et le réutilise
-quand on ne le rafraîchit pas. `Snapshot` gagne `procsSampledAt`, et l'en-tête
+d'un instantané à l'autre. `Snapshot` gagne `procsSampledAt`, et l'en-tête
 de la liste affiche l'âge réel en permanence — pas au-delà d'un seuil, qui
 créerait deux régimes d'affichage dont l'un ment par omission.
 
-`ScriptSource` ignore le drapeau : le script fait tout ou rien, et son
-`procsSampledAt` vaut alors son `timestamp`. Dégradation honnête, pas exception
-cachée.
+`procsSampledAt` est **optionnel**, et ses trois états sont distincts :
+
+- `nil` — jamais mesurée. Il faut deux passages de `ps` pour connaître un taux
+  (le premier n'a pas de référence et rend 0 % partout, par construction), donc
+  la liste n'existe qu'au bout de 3 à 9 s. Le relevé d'amorçage n'entre pas dans
+  le cache ; l'en-tête dit « première mesure en cours ». Une date posée là
+  annoncerait « 0 processus · mesurés il y a 0 s » — un zéro présenté comme
+  frais ;
+- une date, avec `procsAvailable` vrai — l'âge réel de la mesure ;
+- une date, avec `procsAvailable` faux — `ps` a échoué. La liste précédente et
+  sa date sont **conservées intactes** ; l'échec se signale par `procsAvailable`
+  seul, la vue affiche son bandeau et l'âge continue de grandir honnêtement.
+
+`ScriptSource` n'a rien à découpler : le script fait tout ou rien, et son
+`procsSampledAt` vaut son `timestamp`. Dégradation honnête, pas exception
+cachée. Dans le document JSON, la clé absente vaut donc `timestamp` (document du
+script) tandis qu'un `null` explicite veut dire « jamais mesurée » : le décodage
+distingue les deux par la présence de la clé, pas par sa valeur.
 
 ### 16.5 Sémantique de l'arrêt d'un processus
 
@@ -544,3 +607,42 @@ Les notifications macOS exigent un vrai bundle avec identifiant et ne
 fonctionnent pas depuis `swift run`. À vérifier par un essai jetable dès
 l'étape 3, quand `make_app.sh` existera : le découvrir à l'étape 5 remettrait en
 cause la livraison des alertes.
+
+### 16.8 La barre d'actions : trois boutons, et un quatrième qui n'existera pas
+
+*Complète §6 (barre d'actions) et §7 (privilèges). Décidé le 18 août 2026, à
+livrer au jalon 2.*
+
+La demande initiale portait sur quatre leviers : libérer la mémoire, vider les
+fichiers de cache, libérer le swap, arrêter des processus. Trois sont réels, un
+ne l'est pas — et c'est le quatrième qui décide de la conception de cette barre.
+
+| Bouton | Mécanisme | Privilèges | Ce qu'il fait réellement |
+|---|---|---|---|
+| **Libérer la mémoire** | `purge` | `sudo` | Vide le cache disque et les pages inactives. Effet immédiat et mesurable sur `mem.pct`. |
+| **Vider les caches disque** | suppression dans `~/Library/Caches` | aucun | Libère de l'**espace disque**, pas de mémoire. Les deux sont couramment confondus, l'interface doit les distinguer. |
+| **Arrêter un processus** | `SIGTERM` puis `SIGKILL` | aucun | Voir §16.5 pour les trois refus préalables. |
+
+**Le swap n'aura pas de bouton, et c'est un choix, pas un oubli.** macOS n'offre
+aucun moyen supporté de libérer le swap : les fichiers de `/private/var/vm/`
+sont gérés par le noyau, `dynamic_pager` n'est plus pilotable sur les versions
+récentes, et les supprimer à la main casse la machine. Le seul levier est
+indirect — faire baisser la pression mémoire — et même alors, le swap déjà
+alloué ne rétrécit généralement qu'au redémarrage.
+
+La jauge SWAP reste donc affichée, sans bouton, avec une phrase qui dit
+pourquoi. Un bouton « libérer le swap » qui ne libérerait rien serait la faute
+que ce projet passe son temps à traquer : une interface qui affirme plus que ce
+que la mesure autorise.
+
+**Contraintes sur les deux boutons destructeurs.** `purge` et la suppression de
+caches modifient l'état de la machine, pas seulement son affichage :
+
+- confirmation nommée avant exécution, disant ce qui va être supprimé et ce que
+  ça ne fera pas (« vider les caches ne libère pas de mémoire ») ;
+- pour les caches, un décompte de l'espace récupérable **avant** de proposer
+  l'action — proposer de supprimer 0 octet est un bouton qui ment ;
+- jamais de suppression dans `/System`, jamais dans `/Library/Caches` sans
+  privilèges explicites ; le périmètre par défaut est le cache de l'utilisateur ;
+- la contrainte de sécurité de §7 s'applique sans exception : aucun chemin, aucun
+  nom, aucun PID interpolé dans une chaîne passée à `osascript`.

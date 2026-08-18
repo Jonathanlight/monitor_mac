@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// Compteurs bruts du noyau, cumules depuis le demarrage. Une valeur seule ne
-/// dit rien : c'est la difference entre deux relevés qui fait un pourcentage.
+/// dit rien : c'est la difference entre deux releves qui fait un pourcentage.
 public struct CPUTicks: Sendable, Equatable {
     public let user: UInt64
     public let system: UInt64
@@ -39,7 +39,14 @@ public struct SystemMetrics: Sendable {
     /// compteur qui recule (debordement, reinitialisation) donnerait sinon un
     /// pourcentage negatif, et un total nul donnerait NaN — qui contamine
     /// silencieusement tout le document jusqu'a l'encodage JSON.
-    public static func cpuSample(from a: CPUTicks, to b: CPUTicks) -> CPUSample {
+    ///
+    /// `nil` quand aucun tick ne separe les deux releves : il n'y a alors
+    /// aucune periode a repartir entre user, system et idle, donc rien a
+    /// mesurer. Cette fonction rendait `CPUSample(busy: 0, ..., idle: 0)` — un
+    /// quatrieme zero fabrique, incoherent en plus avec celui que rendait
+    /// `NativeSource` (`idle: 100`) pour la meme condition "pas de donnees"
+    /// (revue finale, I4). Les deux repondent desormais `nil`.
+    public static func cpuSample(from a: CPUTicks, to b: CPUTicks) -> CPUSample? {
         func delta(_ x: UInt64, _ y: UInt64) -> Double {
             y >= x ? Double(y - x) : 0
         }
@@ -47,9 +54,7 @@ public struct SystemMetrics: Sendable {
         let s = delta(a.system, b.system)
         let i = delta(a.idle, b.idle)
         let total = u + s + i
-        guard total > 0 else {
-            return CPUSample(busy: 0, user: 0, system: 0, idle: 0)
-        }
+        guard total > 0 else { return nil }
         let up = u / total * 100, sp = s / total * 100, ip = i / total * 100
         return CPUSample(busy: 100 - ip, user: up, system: sp, idle: ip)
     }

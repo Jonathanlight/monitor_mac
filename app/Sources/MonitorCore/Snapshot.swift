@@ -95,6 +95,12 @@ public struct CPUSample: Codable, Sendable, Equatable {
     public init(busy: Double, user: Double, system: Double, idle: Double) {
         self.busy = busy; self.user = user; self.system = system; self.idle = idle
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case busy, idle
+        case user = "usr"
+        case system = "sys"
+    }
 }
 
 public struct LoadSample: Codable, Sendable, Equatable {
@@ -106,6 +112,11 @@ public struct LoadSample: Codable, Sendable, Equatable {
     public init(m1: Double, m5: Double, m15: Double, percent: Int, trend: LoadTrend) {
         self.m1 = m1; self.m5 = m5; self.m15 = m15
         self.percent = percent; self.trend = trend
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case m1, m5, m15, trend
+        case percent = "pct"
     }
 }
 
@@ -119,6 +130,11 @@ public struct MemorySample: Codable, Sendable, Equatable {
         self.usedMB = usedMB; self.totalMB = totalMB; self.wiredMB = wiredMB
         self.compressedMB = compressedMB; self.percent = percent
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case usedMB = "used_mb", totalMB = "total_mb", wiredMB = "wired_mb"
+        case compressedMB = "compressed_mb", percent = "pct"
+    }
 }
 
 public struct SwapSample: Codable, Sendable, Equatable {
@@ -128,6 +144,10 @@ public struct SwapSample: Codable, Sendable, Equatable {
     public init(usedMB: Int, totalMB: Int, percent: Int) {
         self.usedMB = usedMB; self.totalMB = totalMB; self.percent = percent
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case usedMB = "used_mb", totalMB = "total_mb", percent = "pct"
+    }
 }
 
 public struct BatterySample: Codable, Sendable, Equatable {
@@ -136,6 +156,17 @@ public struct BatterySample: Codable, Sendable, Equatable {
     public let cycles: Int?
     public init(percent: Int?, condition: String?, cycles: Int?) {
         self.percent = percent; self.condition = condition; self.cycles = cycles
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case percent = "pct", condition, cycles
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(percent, forKey: .percent)
+        try c.encode(condition, forKey: .condition)
+        try c.encode(cycles, forKey: .cycles)
     }
 }
 
@@ -158,6 +189,53 @@ public struct ThrottleSample: Codable, Sendable, Equatable {
         self.speedLimit = speedLimit; self.level = level; self.cause = cause
         self.powerSource = powerSource; self.battery = battery
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case level, cause, battery
+        case speedLimit = "speed_limit"
+        case powerSource = "power_source"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(speedLimit, forKey: .speedLimit)
+        try c.encode(level, forKey: .level)
+        try c.encode(cause, forKey: .cause)
+        try c.encode(powerSource, forKey: .powerSource)
+        try c.encode(battery, forKey: .battery)
+    }
+}
+
+/// Temperature, ventilateurs et puissance instantanee.
+///
+/// Ces trois mesures viennent de `powermetrics`, qui exige des privileges. Tant
+/// que l'utilisateur ne les a pas accordes, `available` vaut `false` et les
+/// trois valeurs restent nulles — jamais des zeros, qui se liraient comme une
+/// machine froide, ventilateurs a l'arret (spec 4.2).
+public struct SensorsSample: Codable, Sendable, Equatable {
+    public let tempC: Double?
+    public let fanRPM: Int?
+    public let powerW: Double?
+    public let available: Bool
+
+    public init(tempC: Double? = nil, fanRPM: Int? = nil,
+                powerW: Double? = nil, available: Bool = false) {
+        self.tempC = tempC; self.fanRPM = fanRPM
+        self.powerW = powerW; self.available = available
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tempC = "temp_c", fanRPM = "fan_rpm", powerW = "power_w", available
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        // `encode` et non `encodeIfPresent` : l'absence s'ecrit null.
+        try c.encode(tempC, forKey: .tempC)
+        try c.encode(fanRPM, forKey: .fanRPM)
+        try c.encode(powerW, forKey: .powerW)
+        try c.encode(available, forKey: .available)
+    }
 }
 
 public struct ProcessSample: Codable, Sendable, Equatable {
@@ -173,6 +251,38 @@ public struct ProcessSample: Codable, Sendable, Equatable {
         self.pid = pid; self.name = name; self.cpu = cpu; self.memMB = memMB
         self.score = score; self.guilty = guilty; self.isProtected = isProtected
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case pid, name, cpu, score, guilty, power
+        case memMB = "mem_mb"
+        case isProtected = "protected"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(pid, forKey: .pid)
+        try c.encode(name, forKey: .name)
+        try c.encode(cpu, forKey: .cpu)
+        try c.encode(memMB, forKey: .memMB)
+        // L'impact energetique n'existe que dans `top -stats power`, dont ce
+        // moteur s'eloigne (spec 3.2). La cle existe, sa valeur est nulle : le
+        // document reste celui du script, sans mesure inventee.
+        try c.encodeNil(forKey: .power)
+        try c.encode(score, forKey: .score)
+        try c.encode(guilty, forKey: .guilty)
+        try c.encode(isProtected, forKey: .isProtected)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pid = try c.decode(Int32.self, forKey: .pid)
+        name = try c.decode(String.self, forKey: .name)
+        cpu = try c.decode(Double.self, forKey: .cpu)
+        memMB = try c.decode(Int.self, forKey: .memMB)
+        score = try c.decode(Double.self, forKey: .score)
+        guilty = try c.decode(Bool.self, forKey: .guilty)
+        isProtected = try c.decode(Bool.self, forKey: .isProtected)
+    }
 }
 
 public struct Diagnostic: Codable, Sendable, Equatable {
@@ -184,6 +294,14 @@ public struct Diagnostic: Codable, Sendable, Equatable {
     }
 }
 
+/// Instantane complet de la machine.
+///
+/// L'encodage suit le schema de la spec 4.1 terme a terme, parce que c'est le
+/// document qu'emet deja `monitor_mac.sh --json` : une ligne d'historique et
+/// une sortie de script doivent se lire avec les memes outils. Deux cles s'y
+/// ajoutent, `procs_available`, `procs_sampled_at` et `procs_failed`, que le
+/// script n'a pas les moyens de produire ; un decodeur qui ne les trouve pas
+/// prend leurs defauts.
 public struct Snapshot: Codable, Sendable {
     /// Version du contrat JSON (spec §4.1). La seule valeur que le contrat
     /// autorise aujourd'hui est 1 ; elle existe pour qu'un consommateur
@@ -193,7 +311,13 @@ public struct Snapshot: Codable, Sendable {
     public let ncpu: Int
     public let os: String
     public let arch: String
-    public let cpu: CPUSample
+    /// `nil` si `host_statistics` a echoue, ou tant qu'aucun releve precedent
+    /// ne permet de calculer un taux (un compteur cumule seul ne dit rien).
+    /// Ce champ etait le dernier de la chaine a coder un zero en dur —
+    /// `busy: 0, idle: 100`, soit la signature d'une machine au repos rendue a
+    /// partir d'une absence de mesure (revue finale, I4). `Scoring.analyze`
+    /// emet `cpu_unavailable` dans ce cas.
+    public let cpu: CPUSample?
     /// `nil` si `getloadavg` a echoue au moment de l'instantane (cf.
     /// `SystemMetrics.load(ncpu:)`). Une charge illisible n'est pas une
     /// charge nulle, indiscernable d'une machine au repos : le champ doit
@@ -207,25 +331,161 @@ public struct Snapshot: Codable, Sendable {
     /// a zero est exactement la signature d'une machine saine.
     public let swap: SwapSample?
     public let throttle: ThrottleSample
+    public let sensors: SensorsSample
     /// Vide **et** `procsAvailable == false` quand `ps` n'a pas pu etre lu :
     /// une liste vide seule est indiscernable d'une machine sans processus,
     /// c'est-a-dire d'une machine parfaitement calme.
+    ///
+    /// Porte les ~780 processus de la machine, tries par score decroissant. Un
+    /// aller-retour JSON n'en restitue que les `Scoring.rankingSize` premiers :
+    /// c'est voulu, voir le commentaire de `encode(to:)`.
     public let processes: [ProcessSample]
     public let procsAvailable: Bool
+    /// Le dernier `ps` a echoue. Distinct de `procsAvailable`, qui dit
+    /// seulement "il n'y a pas de mesure exploitable maintenant".
+    ///
+    /// Sans ce bit, deux situations tres differentes se confondaient dans le
+    /// couple (`procsSampledAt == nil`, `procsAvailable == false`) : les 3 a 9
+    /// secondes d'amorcage, legitimes, et un `ps` mort depuis le lancement
+    /// (bac a sable, borne de duree atteinte, machine en detresse). La vue
+    /// annoncait alors "Premiere mesure de la liste en cours…" indefiniment,
+    /// pour une mesure qui ne viendrait jamais — un panneau qui ment en
+    /// permanence sur l'etat de la mesure, c'est-a-dire le mode de defaillance
+    /// fondateur de ce projet (re-revue de la vague finale).
+    ///
+    /// Les quatre etats se lisent maintenant :
+    ///
+    /// | `procsSampledAt` | `procsFailed` | situation |
+    /// |---|---|---|
+    /// | `nil` | `false` | amorcage, la premiere mesure arrive |
+    /// | `nil` | `true` | `ps` mort depuis le lancement |
+    /// | date | `false` | mesuree, l'age est celui de la mesure |
+    /// | date | `true` | mesuree puis devenue illisible, liste figee |
+    public let procsFailed: Bool
+    /// Date de l'echantillon `ps` dont provient `processes`. Les jauges et la
+    /// liste ne battent pas a la meme cadence (spec 16.3) : sans cette date,
+    /// une liste vieille de cinq secondes passerait pour aussi fraiche que le
+    /// reste.
+    ///
+    /// `nil` signifie **jamais mesuree** — pas "mesuree a l'instant". Au
+    /// lancement, la liste n'existe qu'apres deux passages de `ps` (le premier
+    /// n'a pas de reference pour calculer un taux) : pendant ces quelques
+    /// secondes, poser `Date()` ici annoncait "mesures il y a 0 s" pour une
+    /// liste qui n'avait jamais ete mesuree, et un echec de `ps` faisait de
+    /// meme (revue finale, C1 et I3). Trois etats existent donc, et se
+    /// distinguent : jamais mesuree (`nil`), mesuree a telle date, illisible
+    /// depuis telle date (`procsAvailable == false` avec une date).
+    public let procsSampledAt: Date?
     public let diagnostics: [Diagnostic]
     public let verdict: VerdictLabel
+
     public init(version: Int = 1, timestamp: Date, ncpu: Int, os: String, arch: String,
-                cpu: CPUSample, load: LoadSample?,
+                cpu: CPUSample?, load: LoadSample?,
                 memory: MemorySample?, swap: SwapSample?, throttle: ThrottleSample,
+                sensors: SensorsSample = SensorsSample(),
                 processes: [ProcessSample], procsAvailable: Bool = true,
+                procsSampledAt: Date?, procsFailed: Bool = false,
                 diagnostics: [Diagnostic],
                 verdict: VerdictLabel) {
         self.version = version
         self.timestamp = timestamp; self.ncpu = ncpu; self.os = os; self.arch = arch
         self.cpu = cpu
         self.load = load; self.memory = memory; self.swap = swap
-        self.throttle = throttle; self.processes = processes
+        self.throttle = throttle; self.sensors = sensors
+        self.processes = processes
         self.procsAvailable = procsAvailable
+        self.procsSampledAt = procsSampledAt
+        self.procsFailed = procsFailed
         self.diagnostics = diagnostics; self.verdict = verdict
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, timestamp, host, cpu, load, mem, swap, throttle
+        case sensors, verdict, procs, diagnostics
+        case procsAvailable = "procs_available"
+        case procsSampledAt = "procs_sampled_at"
+        case procsFailed = "procs_failed"
+    }
+
+    private enum HostKeys: String, CodingKey {
+        case ncpu, os, arch
+        case memTotalMB = "mem_total_mb"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(timestamp, forKey: .timestamp)
+
+        var host = c.nestedContainer(keyedBy: HostKeys.self, forKey: .host)
+        try host.encode(ncpu, forKey: .ncpu)
+        // Memoire illisible : sa taille totale l'est aussi. Annoncer 0 Mo de
+        // RAM serait pire que ne rien annoncer.
+        try host.encode(memory?.totalMB, forKey: .memTotalMB)
+        try host.encode(os, forKey: .os)
+        try host.encode(arch, forKey: .arch)
+
+        try c.encode(cpu, forKey: .cpu)
+        try c.encode(load, forKey: .load)
+        try c.encode(memory, forKey: .mem)
+        try c.encode(swap, forKey: .swap)
+        try c.encode(throttle, forKey: .throttle)
+        try c.encode(sensors, forKey: .sensors)
+        try c.encode(verdict, forKey: .verdict)
+        // Le modele en memoire et le document encode n'ont volontairement pas
+        // la meme cardinalite (revue finale, I2). Le modele porte les ~780
+        // processus de la machine, parce que la vue doit pouvoir trier par
+        // memoire ou par CPU honnetement : un top-10 par score reordonne par
+        // memoire n'est pas le top-10 par memoire (spec 16.2). Le document,
+        // lui, est celui de la spec 4.1, que `monitor_mac.sh --json` emet
+        // deja, et dont `procs` est le top-10 par score (spec 16.1) — les deux
+        // documents doivent rester interchangeables, et `HistoryStore` n'a pas
+        // a ecrire 780 lignes toutes les dix secondes. La liste est deja triee
+        // par score decroissant, la troncature garde donc bien la tete.
+        try c.encode(Array(processes.prefix(Scoring.rankingSize)), forKey: .procs)
+        try c.encode(diagnostics, forKey: .diagnostics)
+        try c.encode(procsAvailable, forKey: .procsAvailable)
+        // `encode` et non `encodeIfPresent` : "jamais mesuree" s'ecrit null, la
+        // cle reste presente. Une cle omise voudrait dire "document d'un
+        // producteur qui ignore cette notion" — c'est le cas du script, et le
+        // decodage ci-dessous les distingue par la presence de la cle.
+        try c.encode(procsSampledAt, forKey: .procsSampledAt)
+        try c.encode(procsFailed, forKey: .procsFailed)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        timestamp = try c.decode(Date.self, forKey: .timestamp)
+
+        let host = try c.nestedContainer(keyedBy: HostKeys.self, forKey: .host)
+        ncpu = try host.decode(Int.self, forKey: .ncpu)
+        os = try host.decode(String.self, forKey: .os)
+        arch = try host.decode(String.self, forKey: .arch)
+
+        cpu = try c.decodeIfPresent(CPUSample.self, forKey: .cpu)
+        load = try c.decodeIfPresent(LoadSample.self, forKey: .load) ?? nil
+        memory = try c.decodeIfPresent(MemorySample.self, forKey: .mem) ?? nil
+        swap = try c.decodeIfPresent(SwapSample.self, forKey: .swap) ?? nil
+        throttle = try c.decode(ThrottleSample.self, forKey: .throttle)
+        sensors = try c.decodeIfPresent(SensorsSample.self, forKey: .sensors)
+                  ?? SensorsSample()
+        verdict = try c.decode(VerdictLabel.self, forKey: .verdict)
+        processes = try c.decode([ProcessSample].self, forKey: .procs)
+        diagnostics = try c.decode([Diagnostic].self, forKey: .diagnostics)
+        // Absentes d'un document produit par le script : defauts honnetes.
+        procsAvailable = try c.decodeIfPresent(Bool.self, forKey: .procsAvailable) ?? true
+        // La presence de la cle, pas sa valeur : un `null` explicite est un
+        // producteur qui dit "jamais mesuree" et doit se relire tel quel,
+        // tandis qu'une cle absente est un document du script, dont la liste
+        // est prise au meme instant que le reste.
+        if c.contains(.procsSampledAt) {
+            procsSampledAt = try c.decodeIfPresent(Date.self, forKey: .procsSampledAt)
+        } else {
+            procsSampledAt = timestamp
+        }
+        // Absente d'un document du script, qui n'a pas de notion d'echec
+        // partiel : son `ps` reussit ou son instantane n'existe pas.
+        procsFailed = try c.decodeIfPresent(Bool.self, forKey: .procsFailed) ?? false
     }
 }

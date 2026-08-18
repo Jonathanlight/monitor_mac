@@ -52,8 +52,10 @@ final class ConcordanceTests: XCTestCase {
         let script = try sortieDuScript()
 
         let source = NativeSource()
+        try source.refreshProcesses()
         _ = try source.snapshot()
         Thread.sleep(forTimeInterval: 0.5)
+        try source.refreshProcesses()
         let natif = try source.snapshot()
 
         // --- Proprietes de la machine : identiques ou le portage est faux ---
@@ -118,7 +120,7 @@ final class ConcordanceTests: XCTestCase {
             // corrige).
             "throttle_unavailable", "throttle_cause_unavailable",
             "mem_unavailable", "swap_unavailable", "load_unavailable",
-            "procs_unavailable",
+            "procs_unavailable", "cpu_unavailable",
         ]
         let vocabulaireConnu: Set<String> = [
             "throttle", "throttle_cause_heat", "throttle_cause_power",
@@ -166,5 +168,64 @@ final class ConcordanceTests: XCTestCase {
         // verrouille ci-dessus, c'est que le verdict se derive de la meme
         // echelle des deux cotes ; le reste est une divergence de mesure,
         // pas de jugement.
+    }
+
+    // Les deux moteurs emettent le meme schema (spec 16.1) : leurs documents
+    // doivent avoir exactement la meme forme, aux deux cles supplementaires du
+    // moteur natif pres. Un champ renomme d'un cote se voit ici, pas six mois
+    // plus tard dans l'application.
+    func testLesDeuxDocumentsOntLaMemeForme() throws {
+        let script = try sortieDuScript()
+
+        let source = NativeSource()
+        try source.refreshProcesses()
+        _ = try source.snapshot()
+        Thread.sleep(forTimeInterval: 0.5)
+        try source.refreshProcesses()
+        let natif = try source.snapshot()
+
+        let encodeur = JSONEncoder()
+        encodeur.dateEncodingStrategy = .iso8601
+        let data = try encodeur.encode(natif)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        let supplements: Set<String> = ["procs_available", "procs_sampled_at",
+                                       "procs_failed"]
+        XCTAssertEqual(Set(obj.keys).subtracting(supplements),
+                       Set(script.keys),
+                       "les deux documents n'ont pas les memes cles de premier niveau")
+
+        for bloc in ["host", "cpu", "mem", "swap", "throttle", "sensors", "verdict"] {
+            guard let cote = script[bloc] as? [String: Any] else { continue }
+            let natif = try XCTUnwrap(obj[bloc] as? [String: Any],
+                                      "bloc \(bloc) absent du document natif")
+            XCTAssertEqual(Set(natif.keys), Set(cote.keys),
+                           "le bloc \(bloc) n'a pas les memes cles des deux cotes")
+        }
+
+        // Cardinalite, et pas seulement jeux de cles (revue finale, I2). C'est
+        // ce trou qui a laisse passer la divergence : le moteur natif ecrivait
+        // ses 780 processus dans `procs` la ou le script en ecrit dix, et ce
+        // test, qui ne comparait que des noms de cles, ne pouvait pas le voir.
+        // Deux documents interchangeables ne le sont pas si l'un porte
+        // soixante-dix-huit fois plus de lignes que l'autre.
+        let procsScript = try XCTUnwrap(script["procs"] as? [[String: Any]])
+        let procsNatif = try XCTUnwrap(obj["procs"] as? [[String: Any]])
+        XCTAssertEqual(procsNatif.count, procsScript.count,
+                       "les deux documents ne portent pas le meme nombre de "
+                       + "processus : natif \(procsNatif.count), "
+                       + "script \(procsScript.count)")
+        XCTAssertEqual(procsNatif.count, Scoring.rankingSize,
+                       "procs doit porter exactement le top-10 (spec 4.1)")
+        XCTAssertGreaterThan(natif.processes.count, Scoring.rankingSize,
+                             "le modele en memoire, lui, doit garder la liste "
+                             + "complete : c'est ce qui rend le tri par memoire "
+                             + "honnete (spec 16.2)")
+
+        if let procScript = procsScript.first, let procNatif = procsNatif.first {
+            XCTAssertEqual(Set(procNatif.keys), Set(procScript.keys),
+                           "une entree de procs n'a pas les memes cles")
+        }
     }
 }

@@ -8,18 +8,31 @@ public struct PowerMetrics: Sendable {
 
     // MARK: Bridage
 
+    private typealias CopyCPUPowerStatus =
+        @convention(c) (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> Int32
+
     /// `IOPMCopyCPUPowerStatus` n'est pas declaree dans les en-tetes publics
     /// d'IOKit, mais le symbole est exporte par le framework. On le resout a
     /// l'execution plutot que de lier une declaration privee : si Apple le
     /// retire, on obtient nil et un mode degrade, pas un plantage au lancement.
-    public func speedLimit() -> Int? {
-        typealias Fn = @convention(c) (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> Int32
+    ///
+    /// Resolu une seule fois (revue finale, mineur) : `speedLimit()` est appele
+    /// une fois par seconde pendant des heures, et refaire `dlopen` a chaque
+    /// appel incrementait le compteur de references du handle sans jamais
+    /// appeler `dlclose`. Un `static let` fait le travail une fois pour toutes,
+    /// paresseusement et de facon atomique. Le handle n'est volontairement
+    /// jamais ferme : le framework reste charge pour la vie du processus, ce
+    /// qui est exactement ce qu'on veut d'un symbole relu chaque seconde.
+    private static let copyCPUPowerStatus: CopyCPUPowerStatus? = {
         guard let handle = dlopen(
                 "/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
               let sym = dlsym(handle, "IOPMCopyCPUPowerStatus")
         else { return nil }
+        return unsafeBitCast(sym, to: CopyCPUPowerStatus.self)
+    }()
 
-        let fn = unsafeBitCast(sym, to: Fn.self)
+    public func speedLimit() -> Int? {
+        guard let fn = Self.copyCPUPowerStatus else { return nil }
         var out: Unmanaged<CFDictionary>?
         guard fn(&out) == 0,
               let dict = out?.takeRetainedValue() as? [String: Any],

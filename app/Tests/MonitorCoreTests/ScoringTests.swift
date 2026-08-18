@@ -229,10 +229,12 @@ final class ScoringTests: XCTestCase {
                                load: LoadSample?,
                                swap: SwapSample?,
                                guiltyCount: Int?,
-                               throttle: ThrottleSample? = nil)
+                               throttle: ThrottleSample? = nil,
+                               cpu: CPUSample? = CPUSample(busy: 10, user: 8,
+                                                           system: 2, idle: 90))
         -> (diagnostics: [Diagnostic], verdict: VerdictLabel) {
         Scoring.analyze(
-            cpu: CPUSample(busy: 10, user: 8, system: 2, idle: 90),
+            cpu: cpu,
             load: load, memory: memory, swap: swap,
             throttle: throttle ?? ThrottleSample(
                 speedLimit: 100, level: .normal, cause: .aucun,
@@ -279,6 +281,41 @@ final class ScoringTests: XCTestCase {
             XCTAssertFalse(resultat.diagnostics.map(\.code).contains("all_clear"),
                            "\(code) : \"rien a signaler\" alors qu'une mesure manque")
         }
+    }
+
+    // L'occupation CPU etait le seul maillon de la chaine a coder un zero en
+    // dur quand `host_statistics` ne repondait pas (revue finale, I4) : une
+    // machine dont le CPU est illisible s'affichait a 0 % occupe, idle 100 %,
+    // sans qu'aucun diagnostic ne le dise. C'est la definition meme d'une
+    // machine saine, produite a partir d'une absence de mesure.
+    func testCpuAbsentEstDit() {
+        let (diags, verdict) = mesureAbsente(
+            memory: MemorySample(usedMB: 8000, totalMB: 32768, wiredMB: 2000,
+                                 compressedMB: 100, percent: 25),
+            load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 10, trend: .stable),
+            swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+            guiltyCount: 0,
+            cpu: nil)
+        let codes = diags.map(\.code)
+        XCTAssertTrue(codes.contains("cpu_unavailable"),
+                      "occupation CPU absente sans diagnostic")
+        XCTAssertNotEqual(verdict, .sain,
+                          "vert franc accorde a un CPU qu'on n'a pas pu lire")
+        XCTAssertFalse(codes.contains("all_clear"))
+    }
+
+    // `sys_dominant` compare deux composantes d'une mesure qui n'existe pas :
+    // sans CPU, la regle ne peut pas se declencher — ni dans un sens ni dans
+    // l'autre.
+    func testSysDominantNeSeDeclenchePasSansCpu() {
+        let (diags, _) = mesureAbsente(
+            memory: MemorySample(usedMB: 8000, totalMB: 32768, wiredMB: 2000,
+                                 compressedMB: 100, percent: 25),
+            load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 10, trend: .stable),
+            swap: SwapSample(usedMB: 0, totalMB: 2048, percent: 0),
+            guiltyCount: 0,
+            cpu: nil)
+        XCTAssertFalse(diags.map(\.code).contains("sys_dominant"))
     }
 
     // Le cas qui vide le diagnostic central de ce projet : si
