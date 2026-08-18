@@ -2,21 +2,29 @@ import Darwin
 import Foundation
 import MonitorCore
 
-/// Arrete un processus, et refuse de le faire pour six raisons differentes.
+/// Arrete un processus, et refuse de le faire pour sept raisons differentes.
 ///
-/// Les six tombent avant le moindre signal : PID recycle, processus disparu,
+/// Six tombent avant le moindre signal : PID recycle, processus disparu,
 /// verification impossible, processus protege, nous-memes, et processus qui ne
-/// nous appartient pas (`isOwned` faux). C'est le chemin normal.
+/// nous appartient pas (`isOwned` faux). C'est le chemin normal, et sur ces
+/// six-la rien n'a ete envoye a personne.
 ///
-/// Deux d'entre elles ont **aussi** un second chemin, apres une tentative
-/// d'envoi, et ce que le refus signifie alors n'est plus tout a fait le meme :
-/// - `.nonPossede` traduit un `EPERM` rendu par `kill(2)` : la cible est
-///   vivante et hors de portee, le signal n'est pas parti.
+/// Les deux autres situations vivent apres une tentative d'envoi, et ce que le
+/// refus signifie alors n'est plus le meme :
+/// - `.refuseParLeNoyau` traduit un `EPERM` rendu par `kill(2)`, sur `SIGTERM`
+///   comme sur `SIGKILL` : la cible est vivante et hors de portee. Ce cas est
+///   distinct de `.nonPossede` — `isOwned` a deja ete verifie vrai — parce que
+///   sa cause probable est un PID reattribue, et que les deux ne demandent pas
+///   la meme chose a l'utilisateur (voir la documentation des deux cas).
 /// - `.verificationImpossible` traduit soit un echec de `kill(2)` que rien ne
 ///   permet d'interpreter, soit une identite redevenue inverifiable a la
-///   reverification d'avant `SIGKILL` — et sur ce dernier chemin, notre
-///   `SIGTERM` est deja parti. Le refus dit donc « je ne peux pas affirmer ce
-///   qui s'est passe », pas « rien ne s'est passe ».
+///   reverification d'avant `SIGKILL` ; ce refus a donc aussi un chemin
+///   pre-signal, contrairement au precedent.
+///
+/// Sur le chemin `SIGKILL` de ces deux refus, notre `SIGTERM` est deja parti et
+/// a pu faire son effet : leurs messages ne revendiquent aucune issue. Ils
+/// disent « je ne peux pas affirmer ce qui s'est passe », jamais « rien ne
+/// s'est passe ».
 ///
 /// Les refus sont l'essentiel de ce composant. Un `kill` est irreversible, et
 /// la liste sur laquelle l'utilisateur clique a ete mesuree quelques secondes
@@ -71,7 +79,27 @@ public struct KillAction: Sendable {
         /// Son arret casserait la session ou le systeme.
         case protege
         /// Il appartient a root ou a un autre utilisateur (spec 16.9).
+        ///
+        /// Ne sort que du controle `isOwned`, avant tout signal, sur une
+        /// identite verifiee quelques microsecondes plus tot : la cible EST
+        /// celle qui est affichee, et elle appartient a quelqu'un d'autre.
+        /// C'est ce qui autorise son message a nommer `sudo kill <pid>` — le
+        /// seul recours utile, sans quoi l'utilisateur reste devant une boucle
+        /// de crash qu'il voit et ne peut pas arreter.
         case nonPossede
+        /// `kill(2)` a rendu `EPERM` : c'est le NOYAU qui refuse le signal,
+        /// pas nous.
+        ///
+        /// Distinct de `.nonPossede` (revue finale de branche) parce que les
+        /// deux ne demandent pas la meme chose a l'utilisateur. La cause
+        /// probable est ici celle que documente la tete de ce fichier : le PID
+        /// a ete reattribue a un processus root dans la fenetre residuelle.
+        /// Conseiller `sudo kill` sur ce PID reviendrait a conseiller
+        /// d'elever les privileges pour reussir a la main exactement ce que ce
+        /// refus vient d'empecher — alors que tout ce composant existe pour ne
+        /// pas frapper un PID recycle. La seule chose a faire d'abord est de
+        /// verifier a qui appartient ce PID.
+        case refuseParLeNoyau
         /// C'est nous.
         case soiMeme
     }
@@ -203,8 +231,12 @@ public struct KillAction: Sendable {
             // La cible est vivante mais nous n'avons pas le droit de la
             // toucher : le PID a pu etre reattribue a un processus root
             // dans la fenetre residuelle documentee plus haut, ou la cible
-            // est setuid. Ce n'est pas un arret.
-            return .refuse(.nonPossede)
+            // est setuid. Ce n'est pas un arret — et ce n'est pas
+            // `.nonPossede` : `isOwned` vient d'etre verifie vrai deux lignes
+            // plus haut, donc ce refus-ci ne parle pas de propriete mais du
+            // noyau qui dit non, avec un PID dont l'identite est desormais
+            // suspecte.
+            return .refuse(.refuseParLeNoyau)
         case .echecInconnu:
             return .refuse(.verificationImpossible)
         }
@@ -247,7 +279,10 @@ public struct KillAction: Sendable {
             // SIGTERM (ou autre chose) a suffi.
             return .arrete(force: false)
         case .nonAutorise:
-            return .refuse(.nonPossede)
+            // Le chemin le plus delicat des deux : notre `SIGTERM` est parti
+            // et a pu faire son effet pendant l'attente. Le refus dit que le
+            // noyau a dit non a l'escalade, jamais que rien ne s'est passe.
+            return .refuse(.refuseParLeNoyau)
         case .echecInconnu:
             return .refuse(.verificationImpossible)
         }

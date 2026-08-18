@@ -202,13 +202,14 @@ struct ProcessListView: View {
     /// serait laisse devant une boucle de crash qu'il voit et ne peut pas
     /// arreter.
     ///
-    /// Dire la verite suppose de savoir OU tombe chaque refus. Quatre d'entre
+    /// Dire la verite suppose de savoir OU tombe chaque refus. Cinq d'entre
     /// eux ne sortent qu'avant tout signal (`pidRecycle`, `disparu`,
-    /// `protege`, `soiMeme`) et peuvent donc affirmer que rien n'a ete
-    /// arrete. Les deux autres ont chacun un chemin pre-signal et un chemin
-    /// post-envoi (voir l'en-tete de `KillAction`) : leur message ne doit
-    /// revendiquer aucune issue, puisque l'un des deux chemins survient apres
-    /// que notre `SIGTERM` est parti.
+    /// `protege`, `soiMeme`, `nonPossede`) et peuvent donc affirmer que rien
+    /// n'a ete arrete. Les deux autres (`refuseParLeNoyau`,
+    /// `verificationImpossible`) ont un chemin qui survient apres que notre
+    /// `SIGTERM` est parti : leur message ne revendique aucune issue, et ne
+    /// conseille jamais d'elever les privileges sur un PID dont l'identite est
+    /// justement devenue suspecte (voir l'en-tete de `KillAction`).
     private func message(pour resultat: KillAction.Resultat, cible: ProcessSample) -> String {
         switch resultat {
         case .arrete(let force):
@@ -230,8 +231,21 @@ struct ProcessListView: View {
         case .refuse(.protege):
             return "Processus protégé : son arrêt casserait la session ou le système."
         case .refuse(.nonPossede):
+            // Seul chemin : le controle `isOwned`, avant tout signal, sur une
+            // identite verifiee juste avant. Le PID est donc encore le bon, et
+            // le conseil est sain — c'est meme le seul recours utile.
             return "Ce processus ne vous appartient pas. "
                  + "Pour l'arrêter depuis un terminal : sudo kill \(cible.pid)"
+        case .refuse(.refuseParLeNoyau):
+            // Ici, surtout pas `sudo kill` : la cause probable de l'EPERM est
+            // un PID reattribue a un processus root, et elever les privileges
+            // ferait reussir a la main ce que ce refus vient d'empecher. La
+            // phrase ne revendique aucune issue non plus : sur le chemin
+            // SIGKILL, notre SIGTERM est deja parti.
+            return "Le système a refusé le signal : ce PID n'est plus à votre portée "
+                 + "et a pu être réattribué à un autre processus. "
+                 + "L'issue de l'arrêt est inconnue. "
+                 + "Vérifiez d'abord à qui appartient ce PID : ps -p \(cible.pid)"
         case .refuse(.soiMeme):
             return "C'est le processus de cette application."
         case .refuse(.verificationImpossible):

@@ -276,13 +276,30 @@ final class KillActionTests: XCTestCase {
     // Ruling B : EPERM sur SIGTERM dit que la cible est VIVANTE mais hors de
     // notre portee (ex. PID reattribue a un processus root dans la fenetre
     // residuelle). Ce n'est pas un arret : le signal n'est jamais parti.
-    func testEchecNonAutoriseSurSigtermRendNonPossedeSansSigkill() {
+    //
+    // Et ce n'est pas non plus `.nonPossede` (revue finale, 7e cas de refus) :
+    // `.nonPossede` sort du controle `isOwned`, apres une identite tout juste
+    // verifiee, et son message conseille `sudo kill`. Ici c'est le NOYAU qui
+    // refuse, et la cause probable est justement un PID reattribue — conseiller
+    // d'elever les privileges reviendrait a faire reussir a la main ce que ce
+    // refus vient d'empecher.
+    func testEchecNonAutoriseSurSigtermRendRefusParLeNoyauSansSigkill() {
         let s = Signaux(noms: ["php-fpm"])
         s.resultatSigterm = .nonAutorise
         s.vivantApres = true
         let r = action(signaux: s).arreter(cible())
-        XCTAssertEqual(r, .refuse(.nonPossede))
+        XCTAssertEqual(r, .refuse(.refuseParLeNoyau))
         XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM])
+    }
+
+    // Le refus du noyau et le refus de propriete ne doivent jamais se
+    // confondre : celui-ci sort avant tout signal, celui-la seulement apres
+    // une tentative d'envoi.
+    func testNonPossedeNeSortQueDuControleIsOwned() {
+        let s = Signaux(noms: ["mysqld"])
+        let r = action(signaux: s).arreter(cible(name: "mysqld", possede: false))
+        XCTAssertEqual(r, .refuse(.nonPossede))
+        XCTAssertTrue(s.envoyes.isEmpty, "aucun signal ne doit partir sur ce chemin")
     }
 
     // Ruling B : une erreur non interpretable sur SIGTERM ne doit etre lue
@@ -299,12 +316,17 @@ final class KillActionTests: XCTestCase {
 
     // Meme mapping cote SIGKILL : `.arrete(force: true)` seulement si
     // l'envoi a reellement reussi, jamais jete comme avant cette ronde.
-    func testSigkillNonAutoriseRendNonPossedeMemeApresSigtermReussi() {
+    //
+    // C'est le chemin le plus delicat des deux : notre SIGTERM est deja parti
+    // et a pu faire son effet, donc le message de ce refus ne doit revendiquer
+    // aucune issue — pas plus qu'il ne doit conseiller `sudo kill` sur un PID
+    // que le noyau vient de nous refuser.
+    func testSigkillNonAutoriseRendRefusParLeNoyauMemeApresSigtermReussi() {
         let s = Signaux(noms: ["php-fpm", "php-fpm"])
         s.vivantApres = true
         s.resultatSigkill = .nonAutorise
         let r = action(signaux: s).arreter(cible())
-        XCTAssertEqual(r, .refuse(.nonPossede))
+        XCTAssertEqual(r, .refuse(.refuseParLeNoyau))
         XCTAssertEqual(s.envoyes.map(\.sig), [SIGTERM, SIGKILL])
     }
 
