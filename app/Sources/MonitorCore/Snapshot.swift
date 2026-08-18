@@ -310,7 +310,13 @@ public struct Snapshot: Codable, Sendable {
     public let ncpu: Int
     public let os: String
     public let arch: String
-    public let cpu: CPUSample
+    /// `nil` si `host_statistics` a echoue, ou tant qu'aucun relevé precedent
+    /// ne permet de calculer un taux (un compteur cumule seul ne dit rien).
+    /// Ce champ etait le dernier de la chaine a coder un zero en dur —
+    /// `busy: 0, idle: 100`, soit la signature d'une machine au repos rendue a
+    /// partir d'une absence de mesure (revue finale, I4). `Scoring.analyze`
+    /// emet `cpu_unavailable` dans ce cas.
+    public let cpu: CPUSample?
     /// `nil` si `getloadavg` a echoue au moment de l'instantane (cf.
     /// `SystemMetrics.load(ncpu:)`). Une charge illisible n'est pas une
     /// charge nulle, indiscernable d'une machine au repos : le champ doit
@@ -348,7 +354,7 @@ public struct Snapshot: Codable, Sendable {
     public let verdict: VerdictLabel
 
     public init(version: Int = 1, timestamp: Date, ncpu: Int, os: String, arch: String,
-                cpu: CPUSample, load: LoadSample?,
+                cpu: CPUSample?, load: LoadSample?,
                 memory: MemorySample?, swap: SwapSample?, throttle: ThrottleSample,
                 sensors: SensorsSample = SensorsSample(),
                 processes: [ProcessSample], procsAvailable: Bool = true,
@@ -418,7 +424,7 @@ public struct Snapshot: Codable, Sendable {
         os = try host.decode(String.self, forKey: .os)
         arch = try host.decode(String.self, forKey: .arch)
 
-        cpu = try c.decode(CPUSample.self, forKey: .cpu)
+        cpu = try c.decodeIfPresent(CPUSample.self, forKey: .cpu)
         load = try c.decodeIfPresent(LoadSample.self, forKey: .load) ?? nil
         memory = try c.decodeIfPresent(MemorySample.self, forKey: .mem) ?? nil
         swap = try c.decodeIfPresent(SwapSample.self, forKey: .swap) ?? nil

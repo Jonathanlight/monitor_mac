@@ -34,6 +34,12 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
         lock.lock()
         _snapshotCount += 1
         let echoue = _erreurALaProchaine
+        // Comme toute source honnete, le premier instantane n'a pas
+        // d'occupation CPU a rendre : un taux se calcule entre deux relevés de
+        // compteurs cumules, et le premier appel n'en a qu'un (revue finale,
+        // I4). C'est ce qui rend testable la publication d'un instantane a
+        // `cpu == nil` sans passer par `NativeSource`.
+        let premier = _snapshotCount == 1
         if echoue { _erreurALaProchaine = false }
         lock.unlock()
         if echoue { throw Boom() }
@@ -41,7 +47,7 @@ final class FakeSource: MetricsSource, @unchecked Sendable {
         let t = Date()
         return Snapshot(
             timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
-            cpu: CPUSample(busy: 42, user: 30, system: 12, idle: 58),
+            cpu: premier ? nil : CPUSample(busy: 42, user: 30, system: 12, idle: 58),
             load: LoadSample(m1: 1, m5: 1, m15: 1, percent: 12, trend: .stable),
             memory: MemorySample(usedMB: 8192, totalMB: 16384, wiredMB: 1024,
                                  compressedMB: 512, percent: 50),
@@ -77,10 +83,7 @@ final class SamplerTests: XCTestCase {
                        "machine tres lente : le plafond evite que la liste derive")
     }
 
-    // Le tout premier tour de jauge est un tour d'amorcage (cf.
-    // testLePremierTourDeJaugeNEstPasPublie) : il faut un second tour pour
-    // que l'etat soit publie.
-    func testLEtatEstPublieApresLeDeuxiemeEchantillon() async throws {
+    func testLEtatEstPublie() async throws {
         let source = FakeSource()
         let sampler = Sampler(source: source, gaugeInterval: 0.05)
         sampler.start()
@@ -88,20 +91,20 @@ final class SamplerTests: XCTestCase {
         sampler.stop()
 
         XCTAssertNotNil(sampler.latest)
-        XCTAssertEqual(sampler.latest?.cpu.busy, 42)
+        XCTAssertEqual(sampler.latest?.cpu?.busy, 42)
         XCTAssertGreaterThan(source.snapshotCount, 1)
     }
 
-    // Exigence ajoutee a la tache 8 : le tout premier tour de jauge ne doit
-    // jamais etre publie. Sur `NativeSource`, ce tour rend un `CPUSample`
-    // fabrique (busy: 0, idle: 100) faute de reference de compteurs
-    // precedente — un zero qui n'est pas une mesure. Le `Sampler` doit donc
-    // ignorer ce tour d'amorcage, quelle que soit la source : ne rien poser
-    // dans `latest`, ne rien pousser dans les anneaux.
-    func testLePremierTourDeJaugeNEstPasPublie() async throws {
+    // Remplace testLePremierTourDeJaugeNEstPasPublie (revue finale, I4). La
+    // garde d'amorcage du `Sampler` a disparu : elle vivait dans la mauvaise
+    // couche et ne couvrait que le tour 1. Le premier instantane est donc
+    // publie — mais avec son occupation CPU absente, jamais un zero fabrique.
+    // Le perdre serait tout aussi faux : la memoire, le swap, le bridage et la
+    // liste, eux, sont mesures des le premier tour.
+    func testLePremierInstantaneEstPublieAvecUnCpuAbsent() async throws {
         let source = FakeSource()
-        // Intervalle large : la fenetre d'observation ne doit laisser passer
-        // qu'un seul tour, celui d'amorcage.
+        // Intervalle large : la fenetre d'observation ne laisse passer qu'un
+        // seul tour, le premier.
         let sampler = Sampler(source: source, gaugeInterval: 5.0)
         sampler.start()
         try await Task.sleep(for: .milliseconds(300))
@@ -109,9 +112,12 @@ final class SamplerTests: XCTestCase {
 
         XCTAssertEqual(source.snapshotCount, 1,
                        "le premier tour doit avoir appele snapshot() une fois")
-        XCTAssertNil(sampler.latest, "le tour d'amorcage a ete publie")
-        XCTAssertTrue(sampler.cpuHistory.isEmpty, "le tour d'amorcage a nourri l'anneau CPU")
-        XCTAssertTrue(sampler.memHistory.isEmpty, "le tour d'amorcage a nourri l'anneau memoire")
+        let premier = try XCTUnwrap(sampler.latest,
+                                    "le premier instantane a ete perdu")
+        XCTAssertNil(premier.cpu,
+                     "le premier tour ne peut pas connaitre d'occupation CPU")
+        XCTAssertEqual(premier.memory?.percent, 50,
+                       "le reste de l'instantane, lui, est bien mesure")
     }
 
     // Les sparklines se nourrissent des jauges, une valeur par tour.

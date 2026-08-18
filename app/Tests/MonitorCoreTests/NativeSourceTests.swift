@@ -12,8 +12,9 @@ final class NativeSourceTests: XCTestCase {
         let s = try src.snapshot()
 
         XCTAssertGreaterThan(s.ncpu, 0)
-        XCTAssertTrue(s.cpu.busy >= 0 && s.cpu.busy <= 100)
-        XCTAssertFalse(s.cpu.busy.isNaN)
+        let cpu = try XCTUnwrap(s.cpu, "host_statistics muet sur cette machine")
+        XCTAssertTrue(cpu.busy >= 0 && cpu.busy <= 100)
+        XCTAssertFalse(cpu.busy.isNaN)
         XCTAssertGreaterThan(try XCTUnwrap(s.memory).totalMB, 512)
         let speedLimit = try XCTUnwrap(s.throttle.speedLimit)
         XCTAssertTrue(speedLimit > 0 && speedLimit <= 100)
@@ -107,6 +108,29 @@ final class NativeSourceTests: XCTestCase {
         XCTAssertGreaterThan(rates.count, 50)
         XCTAssertTrue(rates.contains { $0.pid == 1 },
                       "launchd absent : le choix de ps perd sa raison d'etre")
+    }
+
+    // Revue finale (I4) : le premier instantane n'a pas de relevé de compteurs
+    // precedent, donc aucune occupation CPU a rendre. Il rendait
+    // `CPUSample(busy: 0, ..., idle: 100)` — une machine au repos fabriquee a
+    // partir d'une absence de mesure, qu'aucun diagnostic ne signalait.
+    func testLePremierInstantaneNAPasDOccupationCpu() throws {
+        let s = try NativeSource().snapshot()
+        XCTAssertNil(s.cpu, "un taux sans reference precedente est invente")
+        XCTAssertTrue(s.diagnostics.map(\.code).contains("cpu_unavailable"),
+                      "occupation CPU absente sans diagnostic")
+        XCTAssertNotEqual(s.verdict, .sain)
+    }
+
+    // Le second instantane, lui, a sa reference : le nil ne dure que le temps
+    // de l'amorcage.
+    func testLeSecondInstantaneAUneOccupationCpu() throws {
+        let src = NativeSource()
+        _ = try src.snapshot()
+        Thread.sleep(forTimeInterval: 0.3)
+        let s = try src.snapshot()
+        XCTAssertNotNil(s.cpu)
+        XCTAssertFalse(s.diagnostics.map(\.code).contains("cpu_unavailable"))
     }
 
     // --- Les trois etats de la liste (revue finale, C1 et I3) -----------

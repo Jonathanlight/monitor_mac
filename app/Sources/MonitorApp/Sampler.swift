@@ -62,17 +62,15 @@ public final class Sampler: ObservableObject {
     private var swapRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
     private var throttleRing = MetricsRing<Double>(capacity: Sampler.historyCapacity)
 
-    /// Vrai jusqu'a la fin du tout premier tour de jauge, puis fige a faux.
-    ///
-    /// Au tout premier appel, `NativeSource.snapshot()` n'a pas encore de
-    /// reference de compteurs CPU precedente et rend un `CPUSample` fabrique
-    /// (busy: 0, idle: 100) faute de mieux. Publier ce zero afficherait une
-    /// machine au repos pendant une seconde, y compris quand elle brule — ce
-    /// qu'interdit la regle "une mesure absente vaut nil, jamais zero". Ce
-    /// tour d'amorcage n'est donc jamais pose dans `latest` ni pousse dans les
-    /// anneaux ; l'interface garde sa phrase "Premiere mesure..." une seconde
-    /// de plus, ce qui reste vrai.
-    private var estTourDAmorcage = true
+    // La garde d'amorcage qui vivait ici a ete retiree a la revue finale
+    // (I4). Elle existait parce que `NativeSource` fabriquait un
+    // `CPUSample(busy: 0, idle: 100)` au premier tour ; c'etait un
+    // contournement dans la mauvaise couche — son commentaire decrivait
+    // l'implementation interne d'une source, elle privait toute source
+    // conforme de son premier instantane, et elle ne couvrait que le tour 1
+    // alors que le zero se refabriquait a chaque echec ulterieur.
+    // `Snapshot.cpu` est desormais optionnel : le premier instantane est
+    // publie, avec son CPU absent affiche comme absent.
 
     public init(source: MetricsSource, gaugeInterval: TimeInterval = 1.0) {
         self.source = source
@@ -126,13 +124,6 @@ public final class Sampler: ObservableObject {
     /// le seul qui publie.
     private func gaugeTick() async {
         let source = self.source
-        // Le tour d'amorcage est consomme ici, avant meme l'appel : c'est le
-        // tout premier appel a snapshot() par cette horloge qui compte, pas
-        // le premier succes — un echec initial ne doit pas repousser le
-        // filtre sur le tour suivant.
-        let etaitTourDAmorcage = estTourDAmorcage
-        estTourDAmorcage = false
-
         // La collecte quitte le fil principal ; l'etat y revient.
         let resultat = await Task.detached(priority: .utility) { () -> Result<Snapshot, Error> in
             do { return .success(try source.snapshot()) }
@@ -141,7 +132,6 @@ public final class Sampler: ObservableObject {
 
         switch resultat {
         case .success(let snap):
-            guard !etaitTourDAmorcage else { return }
             latest = snap
             lastError = nil
             record(snap)
@@ -169,8 +159,10 @@ public final class Sampler: ObservableObject {
     }
 
     private func record(_ snap: Snapshot) {
-        cpuRing.append(snap.cpu.busy)
-        cpuHistory = cpuRing.values
+        if let cpu = snap.cpu {
+            cpuRing.append(cpu.busy)
+            cpuHistory = cpuRing.values
+        }
         if let mem = snap.memory {
             memRing.append(Double(mem.percent))
             memHistory = memRing.values

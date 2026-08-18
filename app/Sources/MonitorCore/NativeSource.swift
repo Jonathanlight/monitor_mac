@@ -68,15 +68,21 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
     public func snapshot() throws -> Snapshot {
         let ncpu = ProcessInfo.processInfo.activeProcessorCount
 
-        // CPU : sans relevé precedent, on ne peut pas calculer de taux.
+        // CPU : sans relevé precedent, on ne peut pas calculer de taux — et on
+        // n'en fabrique pas. `CPUSample(busy: 0, ..., idle: 100)` etait rendu
+        // ici des que `cpuTicks()` echouait, pas seulement au premier tour, et
+        // aucun diagnostic ne s'en apercevait (revue finale, I4).
         let ticks = system.cpuTicks()
-        let cpu: CPUSample
-        if let now = ticks, let before = previousTicks {
-            cpu = SystemMetrics.cpuSample(from: before, to: now)
-        } else {
-            cpu = CPUSample(busy: 0, user: 0, system: 0, idle: 100)
-        }
-        previousTicks = ticks
+        let cpu: CPUSample? = {
+            guard let now = ticks, let before = previousTicks else { return nil }
+            return SystemMetrics.cpuSample(from: before, to: now)
+        }()
+        // N'ecraser la reference que par une lecture reussie : `previousTicks =
+        // ticks` avec `ticks == nil` fabriquait un second tour aveugle apres
+        // chaque echec, en detruisant une reference encore parfaitement bonne.
+        // Le delta suivant couvrira alors deux periodes, ce qui reste une
+        // mesure vraie de la periode ecoulee.
+        if let ticks { previousTicks = ticks }
 
         // Les trois releves suivants sont optionnels de bout en bout : ni
         // substitut neutre ici, ni releve fabrique pour le calcul. Un

@@ -124,8 +124,7 @@ final class SnapshotTests: XCTestCase {
     func testInstantaneSansMesuresSurvitAuRoundTrip() throws {
         let degrade = Snapshot(
             timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
-            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
-            load: nil, memory: nil, swap: nil,
+            cpu: nil, load: nil, memory: nil, swap: nil,
             throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
                                      powerSource: .inconnue,
                                      battery: BatterySample(percent: nil, condition: nil,
@@ -137,6 +136,7 @@ final class SnapshotTests: XCTestCase {
 
         let data = try JSONEncoder().encode(degrade)
         let back = try JSONDecoder().decode(Snapshot.self, from: data)
+        XCTAssertNil(back.cpu)
         XCTAssertNil(back.load)
         XCTAssertNil(back.memory)
         XCTAssertNil(back.swap)
@@ -191,8 +191,7 @@ final class SnapshotTests: XCTestCase {
     func testLesAbsencesSEcriventNull() throws {
         let degrade = Snapshot(
             timestamp: Date(), ncpu: 8, os: "14.5", arch: "arm64",
-            cpu: CPUSample(busy: 12.0, user: 8.0, system: 4.0, idle: 88.0),
-            load: nil, memory: nil, swap: nil,
+            cpu: nil, load: nil, memory: nil, swap: nil,
             throttle: ThrottleSample(speedLimit: nil, level: nil, cause: nil,
                                      powerSource: .inconnue,
                                      battery: BatterySample(percent: nil,
@@ -208,6 +207,8 @@ final class SnapshotTests: XCTestCase {
         XCTAssertTrue(obj["load"] is NSNull)
         XCTAssertTrue(obj["mem"] is NSNull)
         XCTAssertTrue(obj["swap"] is NSNull)
+        XCTAssertTrue(obj["cpu"] is NSNull,
+                      "une occupation CPU illisible s'ecrit null, jamais 0/100")
 
         let host = try XCTUnwrap(obj["host"] as? [String: Any])
         XCTAssertTrue(host["mem_total_mb"] is NSNull,

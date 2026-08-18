@@ -120,7 +120,7 @@ final class ConcordanceTests: XCTestCase {
             // corrige).
             "throttle_unavailable", "throttle_cause_unavailable",
             "mem_unavailable", "swap_unavailable", "load_unavailable",
-            "procs_unavailable",
+            "procs_unavailable", "cpu_unavailable",
         ]
         let vocabulaireConnu: Set<String> = [
             "throttle", "throttle_cause_heat", "throttle_cause_power",

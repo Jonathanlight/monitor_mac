@@ -16,9 +16,10 @@ struct GaugesView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            gauge("CPU", value: snapshot.cpu.busy, unit: "%",
-                  detail: String(format: "usr %.0f · sys %.0f",
-                                 snapshot.cpu.user, snapshot.cpu.system),
+            gauge("CPU", value: snapshot.cpu.map(\.busy), unit: "%",
+                  detail: snapshot.cpu.map {
+                      String(format: "usr %.0f · sys %.0f", $0.user, $0.system)
+                  } ?? "host_statistics muet",
                   history: cpu, maximum: 100)
 
             gauge("CHARGE", value: snapshot.load.map { Double($0.percent) }, unit: "%",
