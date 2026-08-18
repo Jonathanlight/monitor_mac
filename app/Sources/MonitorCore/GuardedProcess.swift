@@ -33,7 +33,7 @@ import Foundation
 /// completement demanderait de posseder l'appel `waitpid`, donc de remplacer
 /// `Process` par `posix_spawn`. Le choix fait ici est de reduire la fenetre a
 /// quelques microsecondes plutot que de reecrire le lancement de processus.
-enum GuardedProcess {
+public enum GuardedProcess {
 
     private final class SignalGate: @unchecked Sendable {
         private let lock = NSLock()
@@ -63,7 +63,7 @@ enum GuardedProcess {
     ///   avec un statut nul dans les temps ; `nil` dans tous les autres cas
     ///   (lancement impossible, delai depasse, statut non nul, mort par
     ///   signal). Un `nil` est une mesure absente, jamais une mesure a zero.
-    static func run(executable: String,
+    public static func run(executable: String,
                     arguments: [String],
                     softTimeout: TimeInterval,
                     hardTimeout: TimeInterval) -> Data? {
