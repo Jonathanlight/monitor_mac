@@ -250,9 +250,12 @@ lancement) et dans `/Library`, puis les présente groupées sous « Votre compte
 et « Système ».
 
 Une case n'est cochée d'avance que pour une trace du compte dont le nom est
-l'identifiant de l'app (ou commence par lui suivi d'un point), et seulement si
-la signature de l'app est valide et ancrée chez Apple. Les traces système ne
-sont jamais cochées d'avance. Après confirmation, tout part à la Corbeille. Les
+l'identifiant de l'app ou `group.<identifiant>` (ou commence par l'un d'eux
+suivi d'un point), et seulement si la signature de l'app est valide et ancrée
+chez Apple. Elle reste décochée si une autre copie de l'app reste installée, si
+le nom correspond à l'identifiant plus long d'une autre app, ou si l'identifiant
+est inhabituel (détail : spec de la désinstallation, §5 et §9). Les traces
+système ne sont jamais cochées d'avance. Après confirmation, tout part à la Corbeille. Les
 processus de l'app sont arrêtés d'abord, par `KillAction` ; un service système
 déjà lancé ne s'arrête qu'au redémarrage, que l'app recommande.
 
@@ -280,7 +283,7 @@ Pour les éléments système, elle pilote le Finder par un `osascript` **non
 élevé** : le texte du script est une constante, et les chemins ne sont passés
 qu'en arguments (`on run argv`), jamais écrits dans le script. Le Finder lui-même
 demande le mot de passe. Ce n'est donc pas une élévation de privilèges par
-l'app, et aucune donnée du disque ne construit une commande.
+l'app, et aucune donnée du disque n'entre dans le texte d'un script ni dans une commande élevée.
 
 ## 8. Alertes
 

@@ -82,9 +82,13 @@ Emplacements fixes, relatifs au compte (`~`) et au système (`/`) :
 Seuls les éléments **directement** dans ces dossiers sont examinés (un niveau),
 jamais en profondeur. Règles de correspondance, sur le nom de l'élément :
 
-- **Sûre (cochée)** : le nom est égal à l'identifiant, ou commence par
+- **Sûre** : le nom est égal à l'identifiant, ou commence par
   `identifiant.` (ex. `com.x.app.plist`, `com.x.app.helper`,
-  `com.x.app.savedState`).
+  `com.x.app.savedState`) ; voir aussi `group.<identifiant>` (§9.7). Seules les
+  traces **du compte** d'une app dont la signature est vérifiée (§9.8) sont
+  cochées d'avance ; une trace sûre peut encore être décochée par les §9.1
+  (identifiant imbriqué), §9.2 (autre copie) et §9.9 (identifiant inhabituel).
+  Les traces système ne sont jamais cochées d'avance.
 - **À vérifier (décochée)** :
   - le nom est égal au nom de l'app (ex. `Application Support/Slack`) ;
   - dans `Group Containers`, le nom commence par `TEAMID.` (conteneur partagé par
@@ -195,6 +199,69 @@ Cookies…) est signalé comme un emplacement système illisible, avec le bouton
 
 Dans `Group Containers`, un nom égal à `group.<identifiant>` ou commençant par
 `group.<identifiant>.` est une correspondance **sûre**.
+
+### 9.8 Signature
+
+*Décision du 22 décembre, revues.*
+
+- La signature n'est vérifiée que pour l'app choisie, avec
+  `kSecCSDoNotValidateResources` (pas de relecture de tout le paquet).
+- Elle est « vérifiée » si et seulement si : l'exigence `anchor apple generic`
+  est satisfaite ; le Team ID est non vide ; la signature n'est pas ad hoc ;
+  l'identifiant de signature est égal à l'identifiant de bundle.
+- Signature non vérifiée : toute trace qui aurait été sûre devient « à
+  vérifier », avec la raison « signature de l'app non vérifiée ». Rien n'est
+  coché d'avance.
+- Les traces système ne sont jamais cochées d'avance, signature vérifiée ou
+  non. La confirmation liste les chemins système qui partiront.
+- Risque résiduel : une app Developer ID peut se déclarer l'identifiant d'un
+  autre éditeur. Le risque est limité aux traces du compte (les traces système
+  ne sont jamais pré-cochées) et récupérable (tout va à la Corbeille).
+
+### 9.9 Identifiants et noms Apple
+
+*Décision du 22 décembre, revues.*
+
+- Un identifiant de moins de 3 composantes, ou dont une composante sort de
+  `[A-Za-z0-9-]`, est « inhabituel » : ses traces sont « à vérifier », avec la
+  raison « identifiant inhabituel ».
+- Un élément nommé `com.apple`, `com.apple.*` ou `group.com.apple.*` n'est
+  jamais listé, sans tenir compte de la casse.
+- L'inventaire des applications exclut les identifiants `com.apple` et
+  `com.apple.*`, sans tenir compte de la casse.
+
+### 9.10 Liens
+
+*Décision du 22 décembre, revues.*
+
+- Un `.app` qui est un lien symbolique n'est pas listé dans l'inventaire.
+- Un lien symbolique système n'est jamais envoyé au Finder (on ne sait pas
+  s'il le suit) : il est rapporté en échec, « lien système non déplacé — à
+  retirer à la main ». Les liens du compte vont à la Corbeille (le lien, pas sa
+  cible).
+- Après le lot Finder, le sort de chaque élément est relu par `lstat` : seule
+  une absence constatée compte comme déplacée, l'échec du lot pouvant être
+  partiel.
+
+### 9.11 Ordre
+
+*Décision du 22 décembre, revues.*
+
+- Aucune trace du compte n'est retirée tant que l'app reste installée.
+- App qui n'appartient pas à l'utilisateur (elle part dans le lot Finder) : le
+  lot système est envoyé **d'abord**, après revérification. Si l'app existe
+  encore après le lot (`lstat` ; mot de passe annulé, refus…), aucune trace du
+  compte n'est déplacée : chacune des traces cochées est un échec « non tentée :
+  l'application est restée ». Si l'app est partie, les traces du compte suivent,
+  une par une.
+- App qui appartient à l'utilisateur : l'app par la Corbeille d'abord, puis les
+  traces du compte, puis le lot système. Si l'app elle-même n'a pas pu être mise
+  à la Corbeille, les traces du compte sont écartées avec la même raison.
+- Risque résiduel : la revérification a lieu juste avant l'appel au Finder,
+  mais le Finder n'agit qu'après la saisie du mot de passe. Pendant cette
+  fenêtre, un chemin peut encore changer ; le Finder déplace alors ce qu'il
+  trouve. Ce risque est accepté : tout reste dans la Corbeille et le sort de
+  chaque élément est relu ensuite (§9.10).
 
 ## 10. Laissé à l'implémenteur
 
