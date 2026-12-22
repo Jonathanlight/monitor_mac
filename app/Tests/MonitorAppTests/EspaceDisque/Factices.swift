@@ -71,3 +71,15 @@ func sonder(delai: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
     }
     return condition()
 }
+
+/// Variante asynchrone de `sonder` pour un etat @MainActor : verifie, puis
+/// cede le fil principal 10 ms, jusqu'a la condition ou l'echeance.
+@MainActor
+func sonderAsync(delai: TimeInterval = 2, _ condition: @MainActor () -> Bool) async -> Bool {
+    let limite = Date().addingTimeInterval(delai)
+    while Date() < limite {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
