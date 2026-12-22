@@ -197,70 +197,17 @@ struct ProcessListView: View {
         }
     }
 
-    /// Chaque refus dit la verite et, quand c'est possible, dit quoi faire :
-    /// `nonPossede` nomme la commande a taper, faute de quoi l'utilisateur
-    /// serait laisse devant une boucle de crash qu'il voit et ne peut pas
-    /// arreter.
-    ///
-    /// Dire la verite suppose de savoir OU tombe chaque refus. Cinq d'entre
-    /// eux ne sortent qu'avant tout signal (`pidRecycle`, `disparu`,
-    /// `protege`, `soiMeme`, `nonPossede`) et peuvent donc affirmer que rien
-    /// n'a ete arrete. Les deux autres (`refuseParLeNoyau`,
-    /// `verificationImpossible`) ont un chemin qui survient apres que notre
-    /// `SIGTERM` est parti : leur message ne revendique aucune issue, et ne
-    /// conseille jamais d'elever les privileges sur un PID dont l'identite est
-    /// justement devenue suspecte (voir l'en-tete de `KillAction`).
+    /// Les refus ont leur texte dans `KillAction.Refus.message(pid:)`,
+    /// partage avec la desinstallation ; seule l'issue d'un arret reussi est
+    /// propre a cette liste.
     private func message(pour resultat: KillAction.Resultat, cible: ProcessSample) -> String {
         switch resultat {
         case .arrete(let force):
             return force
                 ? "\(cible.name) (PID \(cible.pid)) a été arrêté de force."
                 : "\(cible.name) (PID \(cible.pid)) a été arrêté."
-        case .refuse(.pidRecycle):
-            // « Rien n'a ete arrete » est vrai ici, et seulement ici parmi les
-            // refus a deux chemins : `.pidRecycle` ne sort que du premier
-            // controle d'identite, avant tout signal (verifie site de retour
-            // par site de retour). En revanche cette vue ne rafraichit rien —
-            // l'instantane lui est passe par le sampler, a sa propre cadence :
-            // annoncer un rafraichissement au passe compose etait le meme
-            // defaut, une phrase plus forte que ce qui s'est produit.
-            return "Ce PID a été réattribué à un autre processus depuis l'affichage. "
-                 + "Rien n'a été arrêté ; la liste se remettra à jour au prochain relevé."
-        case .refuse(.disparu):
-            return "Ce processus s'est déjà terminé."
-        case .refuse(.protege):
-            return "Processus protégé : son arrêt casserait la session ou le système."
-        case .refuse(.nonPossede):
-            // Seul chemin : le controle `isOwned`, avant tout signal, sur une
-            // identite verifiee juste avant. Le PID est donc encore le bon, et
-            // le conseil est sain — c'est meme le seul recours utile.
-            return "Ce processus ne vous appartient pas. "
-                 + "Pour l'arrêter depuis un terminal : sudo kill \(cible.pid)"
-        case .refuse(.refuseParLeNoyau):
-            // Ici, surtout pas `sudo kill` : la cause probable de l'EPERM est
-            // un PID reattribue a un processus root, et elever les privileges
-            // ferait reussir a la main ce que ce refus vient d'empecher. La
-            // phrase ne revendique aucune issue non plus : sur le chemin
-            // SIGKILL, notre SIGTERM est deja parti.
-            return "Le système a refusé le signal : ce PID n'est plus à votre portée "
-                 + "et a pu être réattribué à un autre processus. "
-                 + "L'issue de l'arrêt est inconnue. "
-                 + "Vérifiez d'abord à qui appartient ce PID : ps -p \(cible.pid)"
-        case .refuse(.soiMeme):
-            return "C'est le processus de cette application."
-        case .refuse(.verificationImpossible):
-            // Ce refus a quatre sites de retour, et un seul est anterieur a
-            // tout signal. Sur les trois autres — `kill` qui rend une erreur
-            // ininterpretable, et surtout la reidentification d'avant
-            // `SIGKILL` — notre `SIGTERM` est deja parti : la cible a pu
-            // s'arreter, ou etre en train de le faire. « Rien n'a ete
-            // arrete » etait donc faux trois fois sur quatre, a l'ecran.
-            // La phrase ci-dessous reste vraie que le signal soit parti ou
-            // non : elle ne revendique aucune issue, ce qui est exactement ce
-            // que ce refus signifie.
-            return "Impossible de vérifier l'identité de ce processus : "
-                 + "l'arrêt a été interrompu et son issue est inconnue. "
-                 + "Vérifiez la liste au prochain relevé."
+        case .refuse(let refus):
+            return refus.message(pid: cible.pid)
         }
     }
 

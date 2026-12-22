@@ -204,16 +204,9 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
             appliquer(.amorcage)
             return
         }
-        var samples: [ProcessSample] = releve.rates.map { r in
-            let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
-            return ProcessSample(
-                pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
-                score: sc,
-                guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent,
-                                         memMB: r.memMB),
-                isProtected: Scoring.isProtected(name: r.name, pid: r.pid),
-                isOwned: r.uid == getuid(),
-                startedAt: r.startedAt)
+        let uidCourant = getuid()
+        var samples: [ProcessSample] = releve.rates.map {
+            ProcessSample(releve: $0, uidCourant: uidCourant)
         }
         samples.sort { $0.score > $1.score }
         appliquer(.mesure(samples, Date()))

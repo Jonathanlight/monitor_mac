@@ -330,3 +330,54 @@ public final class ProcessSampler: @unchecked Sendable {
         return ProcessReleve(rates: rates, amorcage: amorcage)
     }
 }
+
+// MARK: - Echantillon d'un seul PID
+
+extension ProcessSample {
+    /// Regle unique qui fait d'un taux mesure un `ProcessSample` : score,
+    /// culpabilite, protection et propriete. Partagee entre le releve complet
+    /// (`NativeSource.refreshProcesses`) et l'echantillon d'un seul PID
+    /// (`ProcessSampler.echantillon(pid:)`) : deux copies de la meme regle
+    /// finiraient par diverger, et c'est `isProtected`/`isOwned` qui
+    /// decident si `KillAction` frappe.
+    public init(releve r: ProcessRate, uidCourant: uid_t) {
+        let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
+        self.init(pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
+                  score: sc,
+                  guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent, memMB: r.memMB),
+                  isProtected: Scoring.isProtected(name: r.name, pid: r.pid),
+                  isOwned: r.uid == uidCourant,
+                  startedAt: r.startedAt)
+    }
+}
+
+extension ProcessSampler {
+    /// Echantillon d'un seul PID, lu comme le fait le releve complet : `ps`
+    /// au meme format, la meme analyse, la date de lancement par sysctl, et
+    /// la meme construction de `ProcessSample`.
+    ///
+    /// Une seule lecture ne donne aucun taux : `cpu` vaut zero et ne mesure
+    /// rien. Cet echantillon sert a `KillAction` (identite, protection,
+    /// propriete), jamais a l'affichage.
+    ///
+    /// `nil` si `ps` n'a pas repondu dans les temps ou si le PID n'existe
+    /// plus.
+    public static func echantillon(pid: Int32) -> ProcessSample? {
+        guard let data = GuardedProcess.run(executable: "/bin/ps",
+                                            arguments: ["-p", String(pid), "-o", "pid,uid,time,rss,comm"],
+                                            softTimeout: 2, hardTimeout: 3)
+        else { return nil }
+        return echantillon(pid: pid, sortiePs: String(decoding: data, as: UTF8.self),
+                           startedAt: startTime(pid: pid), uidCourant: getuid())
+    }
+
+    /// Partie pure de `echantillon(pid:)`, testable sur une sortie de `ps`
+    /// figee. Seule une ligne portant exactement ce PID est retenue.
+    public static func echantillon(pid: Int32, sortiePs: String, startedAt: Date?,
+                                   uidCourant: uid_t) -> ProcessSample? {
+        guard let p = parse(sortiePs).first(where: { $0.pid == pid }) else { return nil }
+        let taux = ProcessRate(pid: p.pid, uid: p.uid, name: p.name, cpuPercent: 0,
+                               memMB: p.rssMB, startedAt: startedAt)
+        return ProcessSample(releve: taux, uidCourant: uidCourant)
+    }
+}

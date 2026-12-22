@@ -264,4 +264,67 @@ final class ProcessSamplerTests: XCTestCase {
     func testDateDeLancementDUnPidAbsentEstNulle() {
         XCTAssertNil(ProcessSampler.startTime(pid: 999_999))
     }
+
+    // Echantillon d'un seul PID (desinstallation, spec 9.5) : meme analyse
+    // de `ps` et memes regles de protection et de propriete que le releve
+    // complet, pas une reconstruction a la main.
+    func testEchantillonDUnPidReprendLesReglesDuReleve() {
+        let sortie = """
+          PID   UID     TIME      RSS COMM
+          712   501     0:04    20480 /Applications/Slack.app/Contents/MacOS/Slack
+        """
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let e = ProcessSampler.echantillon(pid: 712, sortiePs: sortie,
+                                          startedAt: date, uidCourant: 501)
+        XCTAssertEqual(e?.pid, 712)
+        XCTAssertEqual(e?.name, "Slack")
+        XCTAssertEqual(e?.memMB, 20)
+        XCTAssertEqual(e?.isOwned, true)
+        XCTAssertEqual(e?.isProtected, false)
+        XCTAssertEqual(e?.startedAt, date)
+    }
+
+    func testEchantillonDUnAutreUtilisateurNEstPasPossede() {
+        let sortie = """
+          PID   UID     TIME      RSS COMM
+          712     0     0:04    20480 /Applications/Slack.app/Contents/MacOS/Slack
+        """
+        let e = ProcessSampler.echantillon(pid: 712, sortiePs: sortie,
+                                          startedAt: nil, uidCourant: 501)
+        XCTAssertEqual(e?.isOwned, false)
+    }
+
+    func testEchantillonDUnNomProtegeEstProtege() {
+        let sortie = """
+          PID   UID     TIME      RSS COMM
+          235   501  1:23.45   776192 /System/Library/.../WindowServer
+        """
+        let e = ProcessSampler.echantillon(pid: 235, sortiePs: sortie,
+                                          startedAt: nil, uidCourant: 501)
+        XCTAssertEqual(e?.isProtected, true)
+    }
+
+    // `ps -p` d'un PID disparu ne rend que l'entete ; une ligne d'un autre
+    // PID ne doit jamais etre prise pour la cible.
+    func testEchantillonAbsentOuDUnAutrePidEstNul() {
+        XCTAssertNil(ProcessSampler.echantillon(
+            pid: 712, sortiePs: "  PID   UID     TIME      RSS COMM\n",
+            startedAt: nil, uidCourant: 501))
+        XCTAssertNil(ProcessSampler.echantillon(
+            pid: 712, sortiePs: "  713   501     0:04    20480 /usr/bin/truc\n",
+            startedAt: nil, uidCourant: 501))
+    }
+
+    // Le releve complet et l'echantillon d'un PID construisent leurs
+    // `ProcessSample` par la meme regle.
+    func testConstructionPartageeDepuisUnTaux() {
+        let r = ProcessRate(pid: 42, uid: 501, name: "kernel_task",
+                            cpuPercent: 90, memMB: 2048)
+        let e = ProcessSample(releve: r, uidCourant: 501)
+        XCTAssertEqual(e.score, Scoring.score(cpu: 90, memMB: 2048))
+        XCTAssertEqual(e.guilty, Scoring.isGuilty(score: e.score, cpu: 90, memMB: 2048))
+        XCTAssertEqual(e.isProtected, Scoring.isProtected(name: "kernel_task", pid: 42))
+        XCTAssertTrue(e.isOwned)
+        XCTAssertFalse(ProcessSample(releve: r, uidCourant: 0).isOwned)
+    }
 }
