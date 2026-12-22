@@ -39,11 +39,13 @@ struct MonitorMacApp: App {
     @StateObject private var espaceDisque = EspaceDisqueModele(
         catalogue: Catalogue.standard(home: URL(fileURLWithPath: NSHomeDirectory())))
     @StateObject private var explorateur = ExplorateurModele()
+    @StateObject private var desinstallation = DesinstallationModele()
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup("Monitor Mac") {
-            ContentView(sampler: sampler, espaceDisque: espaceDisque, explorateur: explorateur)
+            ContentView(sampler: sampler, espaceDisque: espaceDisque, explorateur: explorateur,
+                        desinstallation: desinstallation)
                 .frame(minWidth: 900, minHeight: 640)
                 .onAppear {
                     sampler.start()
@@ -65,12 +67,13 @@ struct MonitorMacApp: App {
     }
 }
 
-enum Onglet: Hashable { case surveillance, espaceDisque, explorateur }
+enum Onglet: Hashable { case surveillance, espaceDisque, explorateur, applications }
 
 struct ContentView: View {
     @ObservedObject var sampler: Sampler
     @ObservedObject var espaceDisque: EspaceDisqueModele
     @ObservedObject var explorateur: ExplorateurModele
+    @ObservedObject var desinstallation: DesinstallationModele
     @State private var onglet: Onglet = .surveillance
 
     var body: some View {
@@ -84,6 +87,9 @@ struct ContentView: View {
             ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { onglet = .espaceDisque })
                 .tabItem { Label("Explorateur", systemImage: "folder") }
                 .tag(Onglet.explorateur)
+            ApplicationsView(modele: desinstallation)
+                .tabItem { Label("Applications", systemImage: "app.badge.checkmark") }
+                .tag(Onglet.applications)
         }
     }
 
