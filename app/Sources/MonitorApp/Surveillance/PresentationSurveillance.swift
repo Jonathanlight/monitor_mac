@@ -200,6 +200,11 @@ public struct PresentationSurveillance: Equatable, Sendable {
     public let noteSwap: String
     public let processus: [LigneProcessus]
     public let ageListe: String?
+    /// La liste n'a encore jamais ete mesuree et `ps` n'a pas echoue : les
+    /// deux premiers passages sont en cours (3 a 9 s au lancement). Les themes
+    /// y montrent un squelette de lignes ; pas apres un echec, qui ne promet
+    /// aucune liste.
+    public let listeEnAmorcage: Bool
     public let bandeauPs: String?
     public let bandeauErreur: String?
 
@@ -212,6 +217,7 @@ public struct PresentationSurveillance: Equatable, Sendable {
         noteSwap = ConstructionPresentation.noteSwap
         processus = Self.lignes(snapshot, tri)
         ageListe = Self.age(snapshot, maintenant)
+        listeEnAmorcage = snapshot.procsSampledAt == nil && !snapshot.procsFailed
         bandeauPs = Self.bandeau(snapshot)
         bandeauErreur = erreur.map { "Dernière mesure en échec : \($0)" }
     }

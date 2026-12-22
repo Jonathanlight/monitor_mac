@@ -40,6 +40,9 @@ struct MonitorMacApp: App {
         catalogue: Catalogue.standard(home: URL(fileURLWithPath: NSHomeDirectory())))
     @StateObject private var explorateur = ExplorateurModele()
     @StateObject private var desinstallation = DesinstallationModele()
+    /// L'etat des actions de la Surveillance (tri, arret, purge) : cree ici,
+    /// il survit aux changements de theme et d'onglet.
+    @StateObject private var etatSurveillance = EtatSurveillance()
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -49,7 +52,8 @@ struct MonitorMacApp: App {
         // fenetre visible aurait pu rester figee pendant que la premiere
         // etait cachee.
         Window("Monitor Mac", id: "principale") {
-            ContentView(sampler: sampler, espaceDisque: espaceDisque, explorateur: explorateur,
+            ContentView(sampler: sampler, etatSurveillance: etatSurveillance,
+                        espaceDisque: espaceDisque, explorateur: explorateur,
                         desinstallation: desinstallation)
                 .frame(minWidth: 900, minHeight: 640)
                 .onAppear {
@@ -102,6 +106,7 @@ struct ContentView: View {
     // la vue de son onglet. Observes a ce niveau, chaque tour de jauge (une
     // fois par seconde) recalculait la fenetre entiere, quatre onglets compris.
     let sampler: Sampler
+    let etatSurveillance: EtatSurveillance
     let espaceDisque: EspaceDisqueModele
     let explorateur: ExplorateurModele
     let desinstallation: DesinstallationModele
@@ -142,7 +147,7 @@ struct ContentView: View {
         // fenetre ; mesure du 22 decembre).
         Enveloppe(onglet: onglet, choisir: choisir) {
             ZStack {
-                onglet(.surveillance) { SurveillanceView(sampler: sampler) }
+                onglet(.surveillance) { SurveillanceView(sampler: sampler, etat: etatSurveillance) }
                 onglet(.espaceDisque) { EspaceDisqueView(modele: espaceDisque) }
                 onglet(.explorateur) {
                     ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { choisir(.espaceDisque) })
@@ -175,6 +180,9 @@ struct ContentView: View {
                 .allowsHitTesting(actif)
                 .accessibilityHidden(!actif)
                 .disabled(!actif)
+                // Un onglet masque n'est pas a l'ecran : ses animations
+                // continues (squelettes) s'arretent comme fenetre cachee.
+                .environment(\.fenetreVisible, fenetreVisible && actif)
         }
     }
 
@@ -196,41 +204,5 @@ struct ContentView: View {
     /// s'arrete quand personne ne peut la voir.
     private func ajusterSuspension() {
         sampler.affichageSuspendu = !(fenetreVisible && onglet == .surveillance)
-    }
-}
-
-struct SurveillanceView: View {
-    @ObservedObject var sampler: Sampler
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let snap = sampler.latest {
-                GaugesView(snapshot: snap,
-                           cpu: sampler.cpuHistory,
-                           mem: sampler.memHistory,
-                           load: sampler.loadHistory,
-                           swap: sampler.swapHistory,
-                           throttle: sampler.throttleHistory)
-                Divider()
-                DiagnosticView(verdict: snap.verdict, diagnostics: snap.diagnostics)
-                Divider()
-                ProcessListView(snapshot: snap)
-                Divider()
-                ActionBarView()
-            } else {
-                // Premier instantane : les compteurs CPU ont besoin d'une
-                // reference precedente, il n'y a rien a montrer avant.
-                ProgressView("Première mesure…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            if let erreur = sampler.lastError {
-                Text("Dernière mesure en échec : \(erreur)")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal)
-            }
-        }
-        .padding(.vertical)
     }
 }

@@ -166,7 +166,8 @@ extension EnvironmentValues {
     }
 
     /// La fenetre principale est visible a l'ecran (pose par `ContentView`) :
-    /// les animations continues s'arretent quand elle ne l'est pas.
+    /// les animations continues s'arretent quand elle ne l'est pas. Faux
+    /// aussi dans un onglet masque, qui n'est pas a l'ecran non plus.
     var fenetreVisible: Bool {
         get { self[CleFenetreVisible.self] }
         set { self[CleFenetreVisible.self] = newValue }

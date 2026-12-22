@@ -4,11 +4,17 @@ import SwiftUI
 
 /// La navigation de chaque theme autour du contenu des onglets.
 ///
-/// Le contenu garde la meme place dans l'arbre quel que soit le theme : seules
-/// les barres de navigation apparaissent ou disparaissent autour de lui
-/// (`if`, pas un `switch` qui rendrait trois types d'enveloppe). Change de
-/// theme, SwiftUI garderait sinon le contenu pour une autre vue et
-/// recreerait les quatre onglets, avec leur travail de premiere ouverture.
+/// Le contenu garde la meme place dans l'arbre quel que soit le theme : les
+/// trois barres de navigation sont toujours la, posees par-dessus lui, et
+/// seule celle du theme est visible. Change de theme, un `switch` sur trois
+/// types d'enveloppe aurait fait recreer les quatre onglets, avec leur
+/// travail de premiere ouverture.
+///
+/// Changer de theme est un fondu pur (spec §5.6) : les barres se croisent en
+/// opacite, et la place qu'elles reservent au contenu (marge a gauche pour
+/// la barre laterale, en haut pour les onglets) change d'un coup, dans une
+/// transaction sans animation. Inserees dans la mise en page, la largeur du
+/// contenu glissait avec la barre laterale.
 ///
 /// Tout est dessine en SwiftUI (boutons `.plain`, formes), sans aucun des
 /// controles AppKit mesures comme fuyants sur macOS 26 des que la fenetre se
@@ -21,32 +27,56 @@ struct Enveloppe<Contenu: View>: View {
 
     @Environment(\.palette) private var palette
     @Environment(\.reglagesApparence) private var reglages
-    /// L'onglet actif glisse d'un onglet a l'autre (A et B).
-    @Namespace private var espace
+    /// Theme dont le contenu suit la mise en page ; `nil` jusqu'au premier
+    /// changement (le theme courant). Mis a jour hors animation.
+    @State private var disposition: Theme?
 
     var body: some View {
-        HStack(spacing: 0) {
-            if reglages.theme == .cartesSombres {
-                BarreLaterale(onglet: onglet, choisir: choisir, espace: espace)
-                    .transition(.opacity)
-            }
-            VStack(spacing: 0) {
-                if reglages.theme == .clairEpure {
-                    OngletsCapsule(onglet: onglet, choisir: choisir, espace: espace)
-                        .transition(.opacity)
-                }
-                if reglages.theme == .consoleNeon {
-                    OngletsConsole(onglet: onglet, choisir: choisir)
-                        .transition(.opacity)
-                }
-                contenu
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
+        let theme = reglages.theme
+        let mise = disposition ?? theme
+        ZStack(alignment: .topLeading) {
+            contenu
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.leading, mise == .cartesSombres ? Dimensions.largeurBarreLaterale : 0)
+                .padding(.top, mise == .cartesSombres ? 0 : Dimensions.hauteurBarreHaut)
+
+            BarreLaterale(onglet: onglet, choisir: choisir)
+                .visible(theme == .cartesSombres)
+            OngletsCapsule(onglet: onglet, choisir: choisir)
+                .frame(height: Dimensions.hauteurBarreHaut)
+                .visible(theme == .clairEpure)
+            OngletsConsole(onglet: onglet, choisir: choisir)
+                .frame(height: Dimensions.hauteurBarreHaut)
+                .visible(theme == .consoleNeon)
+        }
+        .onChange(of: theme) { nouveau in
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { disposition = nouveau }
         }
         .fontDesign(palette.mono ? .monospaced : nil)
         .tint(palette.accent)
         .background(FondTheme())
         .background(RaccourcisOnglets(choisir: choisir))
+    }
+}
+
+/// Place reservee au contenu par les barres de navigation.
+private enum Dimensions {
+    /// Largeur de la barre laterale (A).
+    static let largeurBarreLaterale: CGFloat = 150
+    /// Hauteur commune des barres du haut (B et C).
+    static let hauteurBarreHaut: CGFloat = 46
+}
+
+private extension View {
+    /// Barre de navigation d'un autre theme : transparente, et hors d'atteinte
+    /// du clic, du clavier et de la lecture d'ecran.
+    func visible(_ visible: Bool) -> some View {
+        self.opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .disabled(!visible)
+            .accessibilityHidden(!visible)
     }
 }
 
@@ -70,6 +100,7 @@ private struct RaccourcisOnglets: View {
         ZStack {
             ForEach(Array(Onglet.allCases.enumerated()), id: \.element) { rang, cible in
                 Button(cible.titre) { choisir(cible) }
+                    .buttonStyle(.plain)
                     .keyboardShortcut(KeyEquivalent(Character(String(rang + 1))), modifiers: .command)
             }
         }
@@ -84,7 +115,10 @@ private struct RaccourcisOnglets: View {
 private struct BarreLaterale: View {
     let onglet: Onglet
     let choisir: (Onglet) -> Void
-    let espace: Namespace.ID
+    /// L'onglet actif glisse d'un onglet a l'autre. Espace propre a cette
+    /// barre : partage avec la capsule de B, le surlignage glissait d'une
+    /// enveloppe a l'autre au changement de theme.
+    @Namespace private var espace
 
     @Environment(\.palette) private var palette
     @Environment(\.reglagesApparence) private var reglages
@@ -142,7 +176,7 @@ private struct BarreLaterale: View {
             .accessibilityHint("Ouvre les Réglages")
         }
         .padding(10)
-        .frame(width: 150)
+        .frame(width: Dimensions.largeurBarreLaterale)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.white.opacity(0.035))
         .overlay(alignment: .trailing) {
@@ -183,7 +217,7 @@ private struct OngletLateral: View {
                                              startPoint: .leading, endPoint: .trailing))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(teinte.opacity(0.35), lineWidth: 1))
-                        .matchedGeometryEffect(id: "actif", in: espace)
+                        .matchedGeometryEffect(id: "actifLateral", in: espace)
                 } else if survol {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.white.opacity(0.05))
@@ -202,7 +236,8 @@ private struct OngletLateral: View {
 private struct OngletsCapsule: View {
     let onglet: Onglet
     let choisir: (Onglet) -> Void
-    let espace: Namespace.ID
+    /// Espace propre a la capsule (voir `BarreLaterale`).
+    @Namespace private var espace
 
     @Environment(\.palette) private var palette
 
@@ -224,7 +259,7 @@ private struct OngletsCapsule: View {
                                     .fill(palette.schema == .dark ? Color.white.opacity(0.13) : palette.surface)
                                     .shadow(color: palette.ombre, radius: 1, y: 0.5)
                                     .shadow(color: palette.ombre, radius: 4, y: 2)
-                                    .matchedGeometryEffect(id: "actif", in: espace)
+                                    .matchedGeometryEffect(id: "actifCapsule", in: espace)
                             }
                         }
                         .contentShape(Capsule())
@@ -235,8 +270,7 @@ private struct OngletsCapsule: View {
         }
         .padding(3)
         .background(Capsule().fill(palette.creux))
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -279,7 +313,7 @@ private struct OngletsConsole: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .frame(maxHeight: .infinity)
             Rectangle()
                 .fill(palette.bordure)
                 .frame(height: 1)

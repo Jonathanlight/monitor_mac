@@ -1,0 +1,372 @@
+import AppKit
+import MonitorApp
+import SwiftUI
+
+// Briques visuelles partagees par les trois Surveillances : anneau, courbe,
+// squelette de chargement et selecteur a segments. Toutes dessinees en
+// SwiftUI (formes et boutons `.plain`), sans controle AppKit mis a jour a
+// chaque tour (spec §5.7).
+
+// MARK: Anneau
+
+/// Anneau de jauge. Une mesure absente n'a pas d'arc du tout : un arc a zero
+/// et une mesure illisible se ressembleraient trop (spec §5.4).
+struct Anneau: View {
+    /// 0...1 ; `nil` = mesure absente.
+    let fraction: Double?
+    /// Degrade de l'arc (une seule couleur = arc uni).
+    let couleurs: [Color]
+    let epaisseur: CGFloat
+    /// Texte au centre (la vraie valeur, meme au-dela de l'echelle).
+    let texte: String
+
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduire
+
+    var body: some View {
+        let teinte = couleurs.first ?? palette.accent
+        ZStack {
+            Circle()
+                .stroke(teinte.opacity(0.14), lineWidth: epaisseur)
+            if let fraction {
+                Circle()
+                    .trim(from: 0, to: max(0, min(1, fraction)))
+                    .stroke(AngularGradient(colors: couleurs.count > 1 ? couleurs : [teinte, teinte],
+                                            center: .center,
+                                            startAngle: .degrees(0), endAngle: .degrees(360)),
+                            style: StrokeStyle(lineWidth: epaisseur, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: palette.lueur ? teinte.opacity(0.6) : .clear, radius: 4)
+            }
+            GeometryReader { geo in
+                Text(texte)
+                    .font(.system(size: min(geo.size.width, geo.size.height) * 0.24, weight: .bold,
+                                  design: palette.mono ? .monospaced : .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(fraction == nil ? palette.secondaire : palette.texte)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .padding(epaisseur)
+        }
+        .padding(epaisseur / 2)
+        .animation(Mouvement.valeur(reduire), value: fraction)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(texte)
+    }
+}
+
+// MARK: Courbe
+
+/// Trace d'un historique sur une echelle fixe, rompu a chaque trou (`nil`) :
+/// une ligne recousue par-dessus une mesure absente serait indiscernable
+/// d'une mesure stable. La geometrie vient de `GeometrieCourbe`.
+struct Courbe: View {
+    let valeurs: [Double?]
+    let maximum: Double
+    let couleur: Color
+    /// Aplat degrade sous le trace.
+    let remplissage: Bool
+    /// Halo autour du trace (C).
+    let lueur: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduire
+    /// Avancement du trace : progressif a la premiere apparition seulement,
+    /// les tours suivants remplacent la courbe sans la redessiner.
+    @State private var trace: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            if remplissage {
+                TraceCourbe(valeurs: valeurs, maximum: maximum, ferme: true)
+                    .fill(LinearGradient(colors: [couleur.opacity(0.22), couleur.opacity(0)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .opacity(Double(trace))
+            }
+            TraceCourbe(valeurs: valeurs, maximum: maximum, ferme: false)
+                .trim(from: 0, to: trace)
+                .stroke(couleur, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                .shadow(color: lueur ? couleur.opacity(0.8) : .clear, radius: 3)
+        }
+        .onAppear {
+            guard trace < 1 else { return }
+            withAnimation(reduire ? nil : .easeOut(duration: 0.8)) { trace = 1 }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Les segments de `GeometrieCourbe` en chemin ; `ferme` referme chaque
+/// segment sur le bas du cadre pour l'aplat.
+private struct TraceCourbe: Shape {
+    let valeurs: [Double?]
+    let maximum: Double
+    let ferme: Bool
+
+    func path(in cadre: CGRect) -> Path {
+        // Un trace colle au bord haut (valeur au maximum) y perdrait la
+        // moitie de son epaisseur.
+        let rect = cadre.insetBy(dx: 0, dy: 1)
+        var chemin = Path()
+        let segments = GeometrieCourbe.segments(valeurs: valeurs, maximum: maximum,
+                                                largeur: rect.width, hauteur: rect.height)
+        for segment in segments where segment.count >= 2 {
+            let points = segment.map { CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y) }
+            chemin.move(to: points[0])
+            for p in points.dropFirst() { chemin.addLine(to: p) }
+            if ferme, let premier = points.first, let dernier = points.last {
+                chemin.addLine(to: CGPoint(x: dernier.x, y: rect.maxY))
+                chemin.addLine(to: CGPoint(x: premier.x, y: rect.maxY))
+                chemin.closeSubpath()
+            }
+        }
+        return chemin
+    }
+}
+
+// MARK: Squelette
+
+/// Effet d'attente propre a chaque theme (spec §5.5).
+enum StyleSquelette {
+    /// Reflet qui glisse (A).
+    case reflet
+    /// Gris qui pulse (B).
+    case pulsation
+    /// Curseur qui clignote (C).
+    case curseur
+}
+
+/// Emplacement d'une valeur pas encore mesuree. Le cadre est donne par
+/// l'appelant. L'animation ne tourne que si la vue est a l'ecran (fenetre
+/// visible et onglet affiche, voir `fenetreVisible`) et que « Reduire les
+/// animations » est inactif ; sinon le squelette reste fixe.
+///
+/// L'animation est confiee a Core Animation, qui la joue hors du processus
+/// (serveur de rendu) : un ecran de chargement porte une cinquantaine de
+/// squelettes, et animes par une horloge SwiftUI ils coutaient de 15 a 25 %
+/// d'un coeur, contre 2 % fixes. La couche ne depend que de sa
+/// configuration : un tour de mesure qui la reevalue ne relance rien.
+struct Squelette: View {
+    let style: StyleSquelette
+
+    @Environment(\.palette) private var palette
+    @Environment(\.fenetreVisible) private var visible
+    @Environment(\.accessibilityReduceMotion) private var reduire
+
+    var body: some View {
+        let configuration: CoucheSquelette.Configuration = {
+            switch style {
+            case .pulsation:
+                return .init(style: style, fond: NSColor(palette.secondaire.opacity(0.18)),
+                             bordure: nil, trait: nil, anime: visible && !reduire)
+            case .reflet:
+                return .init(style: style, fond: NSColor(palette.secondaire.opacity(0.14)),
+                             bordure: nil, trait: NSColor(white: 1, alpha: 0.16), anime: visible && !reduire)
+            case .curseur:
+                return .init(style: style, fond: NSColor(palette.accent.opacity(0.05)),
+                             bordure: NSColor(palette.bordure), trait: NSColor(palette.accent),
+                             anime: visible && !reduire)
+            }
+        }()
+        CoucheSquelette(configuration: configuration)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CoucheSquelette: NSViewRepresentable {
+    struct Configuration: Equatable {
+        let style: StyleSquelette
+        let fond: NSColor
+        /// Contour (C).
+        let bordure: NSColor?
+        /// Reflet (A) ou curseur (C).
+        let trait: NSColor?
+        let anime: Bool
+    }
+
+    let configuration: Configuration
+
+    func makeNSView(context: Context) -> VueSquelette { VueSquelette() }
+
+    func updateNSView(_ vue: VueSquelette, context: Context) {
+        vue.configurer(configuration)
+    }
+}
+
+private final class VueSquelette: NSView {
+    private var configuration: CoucheSquelette.Configuration?
+    private let trait = CALayer()
+    private let reflet = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        reflet.startPoint = CGPoint(x: 0, y: 0.5)
+        reflet.endPoint = CGPoint(x: 1, y: 0.5)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    /// Decor : jamais la cible d'un clic.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configurer(_ nouvelle: CoucheSquelette.Configuration) {
+        guard nouvelle != configuration else { return }
+        configuration = nouvelle
+        guard let couche = layer else { return }
+        couche.backgroundColor = nouvelle.fond.cgColor
+        couche.borderColor = nouvelle.bordure?.cgColor
+        couche.borderWidth = nouvelle.bordure == nil ? 0 : 1
+        trait.removeFromSuperlayer()
+        reflet.removeFromSuperlayer()
+        couche.removeAllAnimations()
+        couche.opacity = 1
+        switch nouvelle.style {
+        case .pulsation:
+            break
+        case .reflet:
+            if nouvelle.anime, let blanc = nouvelle.trait {
+                reflet.colors = [blanc.withAlphaComponent(0).cgColor, blanc.cgColor,
+                                 blanc.withAlphaComponent(0).cgColor]
+                couche.addSublayer(reflet)
+            }
+        case .curseur:
+            trait.backgroundColor = nouvelle.trait?.cgColor
+            couche.addSublayer(trait)
+        }
+        needsLayout = true
+        animer()
+    }
+
+    override func layout() {
+        super.layout()
+        // Les sous-couches suivent la taille ; l'animation du reflet depend
+        // de la largeur, elle repart donc avec elle.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trait.frame = CGRect(x: 5, y: 3, width: 7, height: max(0, bounds.height - 6))
+        let largeur = max(40, bounds.width * 0.5)
+        reflet.frame = CGRect(x: -largeur, y: 0, width: largeur, height: bounds.height)
+        CATransaction.commit()
+        animer()
+    }
+
+    private func animer() {
+        guard let configuration, configuration.anime, let couche = layer else { return }
+        switch configuration.style {
+        case .pulsation:
+            guard couche.animation(forKey: "pulsation") == nil else { return }
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 1
+            a.toValue = 0.45
+            a.duration = 0.8
+            a.autoreverses = true
+            a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            couche.add(a, forKey: "pulsation")
+        case .reflet:
+            let largeur = reflet.bounds.width
+            let a = CABasicAnimation(keyPath: "position.x")
+            a.fromValue = -largeur / 2
+            a.toValue = bounds.width + largeur / 2
+            a.duration = 1.6
+            a.repeatCount = .infinity
+            reflet.add(a, forKey: "reflet")
+        case .curseur:
+            guard trait.animation(forKey: "curseur") == nil else { return }
+            let a = CAKeyframeAnimation(keyPath: "opacity")
+            a.values = [1, 0]
+            a.keyTimes = [0, 0.55]
+            a.calculationMode = .discrete
+            a.duration = 1.1
+            a.repeatCount = .infinity
+            trait.add(a, forKey: "curseur")
+        }
+    }
+}
+
+// MARK: Selecteur a segments
+
+/// Selecteur dessine (tri, mesure de la courbe) : un `Picker` segmente,
+/// reconstruit a chaque tour, laissait des registres de suivi jamais liberes
+/// sur macOS 26 (mesure du 22 decembre).
+struct SelecteurSegments<V: Hashable>: View {
+    let options: [(V, String)]
+    @Binding var selection: V
+
+    @Environment(\.palette) private var palette
+    @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.accessibilityReduceMotion) private var reduire
+    @Namespace private var espace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let (valeur, titre) = options[i]
+                let actif = valeur == selection
+                Button {
+                    withAnimation(Mouvement.onglet(reduire)) { selection = valeur }
+                } label: {
+                    Text(titre)
+                        .font(.system(size: 11.5, weight: actif ? .semibold : .medium))
+                        .foregroundStyle(couleurTexte(actif))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background {
+                            if actif {
+                                fondActif.matchedGeometryEffect(id: "segment", in: espace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(actif ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(fondRail)
+    }
+
+    private func couleurTexte(_ actif: Bool) -> Color {
+        guard actif else { return palette.secondaire }
+        switch reglages.theme {
+        case .cartesSombres: return .white
+        case .clairEpure: return palette.texte
+        case .consoleNeon: return palette.fond
+        }
+    }
+
+    @ViewBuilder
+    private var fondActif: some View {
+        switch reglages.theme {
+        case .cartesSombres:
+            Capsule().fill(LinearGradient(colors: palette.degrade,
+                                          startPoint: .leading, endPoint: .trailing))
+        case .clairEpure:
+            Capsule()
+                .fill(palette.schema == .dark ? Color.white.opacity(0.13) : palette.surface)
+                .shadow(color: palette.ombre, radius: 1, y: 0.5)
+                .shadow(color: palette.ombre, radius: 3, y: 1)
+        case .consoleNeon:
+            RoundedRectangle(cornerRadius: 3)
+                .fill(palette.accent)
+                .shadow(color: palette.lueur ? palette.accent.opacity(0.5) : .clear, radius: 5)
+        }
+    }
+
+    @ViewBuilder
+    private var fondRail: some View {
+        switch reglages.theme {
+        case .consoleNeon:
+            RoundedRectangle(cornerRadius: 4).strokeBorder(palette.bordure, lineWidth: 1)
+        default:
+            Capsule().fill(palette.creux)
+        }
+    }
+}

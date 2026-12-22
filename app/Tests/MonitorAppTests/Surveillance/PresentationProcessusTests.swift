@@ -88,6 +88,16 @@ final class PresentationProcessusTests: XCTestCase {
             "2 processus · dernière mesure valable il y a 4 s")
     }
 
+    /// Seul l'amorcage (jamais mesuree, sans echec) promet une liste a venir :
+    /// un `ps` mort depuis le lancement n'a pas de squelette a montrer.
+    func testListeEnAmorcage() {
+        XCTAssertTrue(presentation(snapshot(sampledAt: nil)).listeEnAmorcage)
+        XCTAssertFalse(presentation(snapshot(sampledAt: nil, failed: true)).listeEnAmorcage)
+        XCTAssertFalse(presentation(snapshot(sampledAt: Date())).listeEnAmorcage)
+        XCTAssertFalse(presentation(snapshot(sampledAt: Date(), available: false, failed: true))
+                       .listeEnAmorcage)
+    }
+
     func testBandeauPs() {
         XCTAssertNil(presentation(snapshot()).bandeauPs)
         XCTAssertEqual(presentation(snapshot(sampledAt: nil, failed: true)).bandeauPs,
