@@ -10,6 +10,7 @@ final class CorbeilleFactice: Corbeille, @unchecked Sendable {
     private let verrou = NSLock()
     private var _recues: [URL] = []
     private var _leve = false
+    private var _echouePour: Set<String> = []
 
     var recues: [URL] { verrou.lock(); defer { verrou.unlock() }; return _recues }
     var leve: Bool {
@@ -17,10 +18,16 @@ final class CorbeilleFactice: Corbeille, @unchecked Sendable {
         set { verrou.lock(); defer { verrou.unlock() }; _leve = newValue }
     }
 
+    /// Chemins (standardises) sur lesquels `jeter` leve.
+    var echouePour: Set<String> {
+        get { verrou.lock(); defer { verrou.unlock() }; return _echouePour }
+        set { verrou.lock(); defer { verrou.unlock() }; _echouePour = newValue }
+    }
+
     func jeter(_ url: URL) throws {
         verrou.lock(); defer { verrou.unlock() }
         _recues.append(url)
-        if _leve { throw Echec() }
+        if _leve || _echouePour.contains(url.standardizedFileURL.path) { throw Echec() }
     }
 }
 
@@ -29,6 +36,8 @@ final class ExplorateurModeleTests: XCTestCase {
     private var racine: URL!
     private var externe: URL!
     private var corbeille: CorbeilleFactice!
+    /// Dossiers rendus illisibles par un test, rouverts au tearDown.
+    private var verrouilles: [URL] = []
 
     override func setUp() async throws {
         let tmp = FileManager.default.temporaryDirectory
@@ -39,6 +48,9 @@ final class ExplorateurModeleTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        for u in verrouilles {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: u.path)
+        }
         try? FileManager.default.removeItem(at: racine)
         try? FileManager.default.removeItem(at: externe)
     }
@@ -225,5 +237,230 @@ final class ExplorateurModeleTests: XCTestCase {
         XCTAssertTrue(arrete, "phase : \(m.phase)")
         XCTAssertEqual(m.racine?.etat, .incomplet)
         XCTAssertEqual(m.racine?.minimum, true)
+    }
+    // MARK: - node_modules
+
+    private func entree(_ m: ExplorateurModele, _ relatif: String) throws -> DossierNodeModules {
+        try XCTUnwrap(m.nodeModules.first { $0.id == id(relatif) }, "\(relatif) non releve")
+    }
+
+    func testNodeModulesRelevesTriesEtReinitialises() async throws {
+        try ecrire("p1/node_modules/a.bin", 20_000)
+        try ecrire("p2/node_modules/a.bin", 60_000)
+        try ecrire("p3/node_modules/a.bin", 40_000)
+        let m = modele()
+        XCTAssertEqual(m.nodeModules, [])
+        // Deux analyses d'affilee : la premiere, perimee, ne doit rien ajouter.
+        m.analyser()
+        await analyserJusquaLaFin(m)
+        XCTAssertEqual(m.nodeModules.map(\.id),
+                       [id("p2/node_modules"), id("p3/node_modules"), id("p1/node_modules")])
+        XCTAssertTrue(m.nodeModules.allSatisfy(\.complet))
+        XCTAssertEqual(m.totalNodeModulesJetables, m.nodeModules.reduce(0) { $0 + $1.taille })
+
+        // Une nouvelle analyse repart d'une liste vide, sans doublon a la fin.
+        await analyserJusquaLaFin(m)
+        XCTAssertEqual(m.nodeModules.map(\.id),
+                       [id("p2/node_modules"), id("p3/node_modules"), id("p1/node_modules")])
+    }
+
+    func testJeterNodeModulesRetireDeLArbreEtDeLaListe() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p1/src.bin", 30_000)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let nm = try entree(m, "p1/node_modules")
+        let avant = try XCTUnwrap(m.racine?.taille)
+        XCTAssertNotNil(m.racine?.descendant(chemin: [id("p1"), id("p1/node_modules")]))
+
+        let ok = await m.jeterNodeModules(nm.id)
+
+        XCTAssertTrue(ok)
+        XCTAssertEqual(corbeille.recues, [nm.url])
+        XCTAssertEqual(m.racine?.taille, avant - nm.taille)
+        XCTAssertNil(m.racine?.descendant(chemin: [id("p1"), id("p1/node_modules")]))
+        XCTAssertEqual(m.nodeModules, [])
+        let message = try XCTUnwrap(m.messageNodeModules)
+        XCTAssertTrue(message.contains("quand vous la viderez"), message)
+        XCTAssertFalse(message.contains("libéré.") || message.contains("libérés"), message)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: nm.url.path))   // jamais de vrai disque
+    }
+
+    func testToutJeterContinueApresUnEchec() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p2/node_modules/a.bin", 40_000)
+        try ecrire("p3/node_modules/a.bin", 20_000)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let (n1, n2, n3) = (try entree(m, "p1/node_modules"), try entree(m, "p2/node_modules"),
+                            try entree(m, "p3/node_modules"))
+        XCTAssertEqual(m.nodeModules.map(\.id), [n1.id, n2.id, n3.id])
+        corbeille.echouePour = [n2.url.standardizedFileURL.path]
+        let avant = try XCTUnwrap(m.racine?.taille)
+
+        let bilan = await m.jeterTousNodeModules()
+
+        XCTAssertEqual(bilan, ExplorateurModele.BilanCorbeille(deplaces: 2, echecs: 1))
+        XCTAssertEqual(corbeille.recues, [n1.url, n2.url, n3.url])     // un par un, dans l'ordre
+        XCTAssertEqual(m.racine?.taille, avant - n1.taille - n3.taille)
+        XCTAssertNotNil(m.racine?.descendant(chemin: [id("p2"), id("p2/node_modules")]))
+        XCTAssertEqual(m.nodeModules, [n2])
+        XCTAssertEqual(m.messageNodeModules,
+                       "2 déplacés dans la Corbeille, 1 échecs — l'espace sera libéré quand vous la viderez.")
+
+        corbeille.echouePour = []
+        let fin = await m.jeterTousNodeModules()
+        XCTAssertEqual(fin, ExplorateurModele.BilanCorbeille(deplaces: 1, echecs: 0))
+        XCTAssertEqual(m.messageNodeModules,
+                       "1 déplacés dans la Corbeille — l'espace sera libéré quand vous la viderez.")
+        XCTAssertEqual(m.nodeModules, [])
+    }
+
+    func testIncompletExcluDeTout() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p2/node_modules/ok.bin", 40_000)
+        try ecrire("p2/node_modules/ferme/x.bin", 1_000)
+        let ferme = racine.appendingPathComponent("p2/node_modules/ferme")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: ferme.path)
+        verrouilles.append(ferme)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let complet = try entree(m, "p1/node_modules")
+        let partiel = try entree(m, "p2/node_modules")
+        XCTAssertTrue(complet.complet)
+        XCTAssertFalse(partiel.complet)
+        XCTAssertEqual(m.totalNodeModulesJetables, complet.taille)
+
+        let bilan = await m.jeterTousNodeModules()
+
+        XCTAssertEqual(bilan, ExplorateurModele.BilanCorbeille(deplaces: 1, echecs: 0))
+        XCTAssertEqual(corbeille.recues, [complet.url])
+        XCTAssertEqual(m.nodeModules, [partiel])
+        XCTAssertEqual(m.totalNodeModulesJetables, 0)
+
+        // Jetable un par un.
+        let ok = await m.jeterNodeModules(partiel.id)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(corbeille.recues, [complet.url, partiel.url])
+        XCTAssertEqual(m.nodeModules, [])
+    }
+
+    func testPetitNodeModulesFonduSoustrait() async throws {
+        // seuil 10 000 : node_modules de p (3 000) fondu dans « Autres » de p avec petit.bin.
+        try ecrire("p/gros.bin", 50_000)
+        try ecrire("p/petit.bin", 1_000)
+        try ecrire("p/node_modules/x.bin", 3_000)
+        // q/proj (fondu entier dans « Autres » de q) contient un node_modules.
+        try ecrire("q/gros.bin", 50_000)
+        try ecrire("q/proj/package.json", 500)
+        try ecrire("q/proj/node_modules/y.bin", 2_000)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let r0 = try XCTUnwrap(m.racine)
+        let p0 = try XCTUnwrap(r0.descendant(chemin: [id("p")]))
+        let autresP0 = try XCTUnwrap(p0.enfants.first { $0.id == id("p") + "#autres" })
+        XCTAssertEqual(autresP0.genre, .autres(nombre: 2))
+        XCTAssertNil(p0.enfants.first { $0.id == id("p/node_modules") })
+        let nmP = try entree(m, "p/node_modules")
+        let nmQ = try entree(m, "q/proj/node_modules")
+
+        let okP = await m.jeterNodeModules(nmP.id)
+        XCTAssertTrue(okP)
+        let r1 = try XCTUnwrap(m.racine)
+        let p1 = try XCTUnwrap(r1.descendant(chemin: [id("p")]))
+        let autresP1 = try XCTUnwrap(p1.enfants.first { $0.id == id("p") + "#autres" })
+        XCTAssertEqual(autresP1.genre, .autres(nombre: 1))
+        XCTAssertEqual(autresP1.taille, autresP0.taille - nmP.taille)
+        XCTAssertEqual(p1.taille, p0.taille - nmP.taille)
+        XCTAssertEqual(r1.taille, r0.taille - nmP.taille)
+
+        let q0 = try XCTUnwrap(r1.descendant(chemin: [id("q")]))
+        let autresQ0 = try XCTUnwrap(q0.enfants.first { $0.id == id("q") + "#autres" })
+        XCTAssertEqual(autresQ0.genre, .autres(nombre: 1))
+        let okQ = await m.jeterNodeModules(nmQ.id)
+        XCTAssertTrue(okQ)
+        let r2 = try XCTUnwrap(m.racine)
+        let q1 = try XCTUnwrap(r2.descendant(chemin: [id("q")]))
+        let autresQ1 = try XCTUnwrap(q1.enfants.first { $0.id == id("q") + "#autres" })
+        XCTAssertEqual(autresQ1.genre, .autres(nombre: 1))   // proj reste, plus petit
+        XCTAssertEqual(autresQ1.taille, autresQ0.taille - nmQ.taille)
+        XCTAssertEqual(q1.taille, q0.taille - nmQ.taille)
+        XCTAssertEqual(r2.taille, r1.taille - nmQ.taille)
+        XCTAssertEqual(m.nodeModules, [])
+    }
+
+    func testNodeModulesRefuseHorsRacineOuLien() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p2/node_modules/a.bin", 50_000)
+        try ecrire("p3/node_modules/a.bin", 40_000)
+        try ecrire("interne/a.bin", 1_000)
+        try ecrire("ailleurs/node_modules/a.bin", 1_000, dans: externe)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let avant = m.nodeModules
+        let arbre = m.racine
+        XCTAssertEqual(avant.count, 3)
+
+        // Depuis l'analyse : p1 devient un lien hors de la racine,
+        let p1 = racine.appendingPathComponent("p1")
+        try FileManager.default.removeItem(at: p1)
+        try FileManager.default.createSymbolicLink(at: p1, withDestinationURL: externe.appendingPathComponent("ailleurs"))
+        // p2/node_modules un lien vers un dossier de la racine,
+        let nm2 = racine.appendingPathComponent("p2/node_modules")
+        try FileManager.default.removeItem(at: nm2)
+        try FileManager.default.createSymbolicLink(at: nm2, withDestinationURL: racine.appendingPathComponent("interne"))
+        // p3 un lien vers un dossier de la racine (lien sur un ancetre).
+        let p3 = racine.appendingPathComponent("p3")
+        let p3bis = racine.appendingPathComponent("p3bis")
+        try FileManager.default.moveItem(at: p3, to: p3bis)
+        try FileManager.default.createSymbolicLink(at: p3, withDestinationURL: p3bis)
+
+        for e in avant {
+            let ok = await m.jeterNodeModules(e.id)
+            XCTAssertFalse(ok, e.id)
+        }
+        let inconnu = await m.jeterNodeModules(id("inconnu/node_modules"))
+        XCTAssertFalse(inconnu)
+        let bilan = await m.jeterTousNodeModules()
+
+        XCTAssertEqual(bilan, ExplorateurModele.BilanCorbeille(deplaces: 0, echecs: 3))
+        XCTAssertTrue(corbeille.recues.isEmpty)
+        XCTAssertEqual(m.nodeModules, avant)
+        XCTAssertEqual(m.racine, arbre)
+    }
+
+    func testNodeModulesRefusePendantLeParcours() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        let file = DispatchQueue(label: "test.explorateur.nm.encours", qos: .utility)
+        let m = modele(file: file)
+        await analyserJusquaLaFin(m)
+        let nm = try entree(m, "p1/node_modules")
+
+        file.suspend()
+        var suspendue = true
+        defer { if suspendue { file.resume() } }
+        m.analyser()
+        guard case .enCours = m.phase else { return XCTFail("phase : \(m.phase)") }
+        XCTAssertEqual(m.nodeModules, [])
+        let ok = await m.jeterNodeModules(nm.id)
+        let bilan = await m.jeterTousNodeModules()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(bilan, ExplorateurModele.BilanCorbeille(deplaces: 0, echecs: 0))
+        XCTAssertTrue(corbeille.recues.isEmpty)
+
+        file.resume(); suspendue = false
+        let fini = await sonderAsync(delai: 5) { m.phase == .termine }
+        XCTAssertTrue(fini, "phase : \(m.phase)")
+        XCTAssertEqual(m.nodeModules.map(\.id), [nm.id])
+    }
+
+    func testReconnaissanceDuModele() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let nm = try XCTUnwrap(m.racine?.descendant(chemin: [id("p1"), id("p1/node_modules")]))
+        XCTAssertEqual(m.reconnaissance(pour: nm)?.etiquette, "Dépendances npm")
+        let p1 = try XCTUnwrap(m.racine?.descendant(chemin: [id("p1")]))
+        XCTAssertNil(m.reconnaissance(pour: p1))
     }
 }

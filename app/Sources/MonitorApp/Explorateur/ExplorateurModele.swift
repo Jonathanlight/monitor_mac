@@ -22,10 +22,23 @@ public final class ExplorateurModele: ObservableObject {
     @Published public private(set) var chemin: [String] = []
     /// Message affiche, par id de noeud.
     @Published public private(set) var messages: [String: String] = [:]
+    /// `node_modules` de projet releves par le parcours en cours ou le dernier ;
+    /// tries par taille decroissante, vides a chaque `analyser`.
+    @Published public private(set) var nodeModules: [DossierNodeModules] = []
+    /// Dernier message de la vue `node_modules`.
+    @Published public private(set) var messageNodeModules: String?
+
+    /// Bilan d'une mise a la Corbeille groupee.
+    public struct BilanCorbeille: Equatable, Sendable {
+        public let deplaces: Int
+        public let echecs: Int
+        public init(deplaces: Int, echecs: Int) { self.deplaces = deplaces; self.echecs = echecs }
+    }
 
     private let parcoureur: Parcoureur
     private let corbeille: any Corbeille
     private let politique: PolitiqueExplorateur
+    private let reconnaisseur: ReconnaisseurExplorateur
     private let file: DispatchQueue
     /// Incrementee a chaque `analyser` : une publication d'un parcours perime est ignoree.
     private var generation = 0
@@ -46,6 +59,7 @@ public final class ExplorateurModele: ObservableObject {
         self.parcoureur = parcoureur
         self.corbeille = corbeille
         self.politique = PolitiqueExplorateur(racine: parcoureur.racine, racinesCatalogue: racinesCatalogue)
+        self.reconnaisseur = ReconnaisseurExplorateur(racine: parcoureur.racine)
         self.file = file ?? DispatchQueue(label: "explorateur.parcours", qos: .utility)
     }
 
@@ -70,6 +84,8 @@ public final class ExplorateurModele: ObservableObject {
         racine = nil
         chemin = []
         messages = [:]
+        nodeModules = []
+        messageNodeModules = nil
         phase = .enCours(termines: 0, total: 0, dossier: "")
 
         // Le modele (acteur principal, donc Sendable) est retenu le temps du parcours ;
@@ -105,8 +121,11 @@ public final class ExplorateurModele: ObservableObject {
             phase = .enCours(termines: max(termines, nouveauxTermines), total: nouveauTotal, dossier: dossier)
         case .dossierCourant(let courant):
             phase = .enCours(termines: termines, total: total, dossier: courant)
-        case .nodeModules:
-            break  // rempli par la vue node_modules (tache 4)
+        case .nodeModules(let releve):
+            // Un meme id remplace l'entree (jamais de doublon) ; tri stable et deterministe.
+            nodeModules.removeAll { $0.id == releve.id }
+            nodeModules.append(releve)
+            nodeModules.sort { $0.taille != $1.taille ? $0.taille > $1.taille : $0.id < $1.id }
         }
         tronquerChemin()
     }
@@ -163,9 +182,7 @@ public final class ExplorateurModele: ObservableObject {
         guard let racine, !enCorbeille.contains(id),
               let (noeud, parentId) = Self.trouver(id, dans: racine, parent: nil),
               action(pour: noeud) == .corbeille else { return }
-        let base = CheminsEspaceDisque.normalise(parcoureur.racine)
-        let prefixe = base.hasSuffix("/") ? base : base + "/"
-        guard CheminsEspaceDisque.normalise(noeud.url).hasPrefix(prefixe) else { return }
+        guard estSousRacineSansLien(noeud.url) else { return }
 
         enCorbeille.insert(id)
         defer { enCorbeille.remove(id) }
@@ -189,6 +206,96 @@ public final class ExplorateurModele: ObservableObject {
         case .failure(let erreur):
             messages[id] = "Impossible de mettre à la Corbeille : \(erreur.localizedDescription)"
         }
+    }
+
+    /// Controle au moment de l'action : l'url, resolue, est strictement sous la racine
+    /// normalisee, et aucun composant entre la racine et l'url (comprise) n'est un lien.
+    /// Le parcours ne suit jamais un lien : un lien apparu depuis est un refus.
+    private func estSousRacineSansLien(_ url: URL) -> Bool {
+        let base = CheminsEspaceDisque.normalise(parcoureur.racine)
+        let prefixe = base.hasSuffix("/") ? base : base + "/"
+        guard CheminsEspaceDisque.normalise(url).hasPrefix(prefixe) else { return false }
+        let racineLexicale = parcoureur.racine.standardizedFileURL.path
+        var courant = url.standardizedFileURL
+        while courant.path != racineLexicale {
+            guard courant.path.count > racineLexicale.count,
+                  !CheminsEspaceDisque.estLienSymbolique(courant) else { return false }
+            courant = courant.deletingLastPathComponent().standardizedFileURL
+        }
+        return true
+    }
+
+    // MARK: - Reconnaissance et node_modules
+
+    /// Etiquette et explication d'un dossier reconnu ; nil si aucune regle.
+    public func reconnaissance(pour noeud: Noeud) -> Reconnaissance? {
+        reconnaisseur.reconnaitre(noeud)
+    }
+
+    /// Somme des `node_modules` complets : ceux que « Tout mettre a la Corbeille » enverrait.
+    public var totalNodeModulesJetables: Int64 {
+        nodeModules.filter(\.complet).reduce(0) { $0 + $1.taille }
+    }
+
+    /// Met un `node_modules` releve a la Corbeille. Sans la politique de B (spec 6) :
+    /// seuls l'appartenance a la racine et l'absence de lien sont reverifiees.
+    @discardableResult
+    public func jeterNodeModules(_ id: String) async -> Bool {
+        let ok = await envoyerNodeModules(id)
+        switch ok {
+        case .success:
+            messageNodeModules = "node_modules déplacé dans la Corbeille — "
+                + "l'espace sera libéré quand vous la viderez."
+        case .failure(let erreur):
+            messageNodeModules = "Impossible de mettre à la Corbeille : \(erreur.localizedDescription)"
+        case nil:
+            break
+        }
+        return (try? ok?.get()) != nil
+    }
+
+    /// Met a la Corbeille, un par un, les `node_modules` complets ; un echec n'arrete pas les suivants.
+    @discardableResult
+    public func jeterTousNodeModules() async -> BilanCorbeille {
+        guard !parcoursEnCours else { return BilanCorbeille(deplaces: 0, echecs: 0) }
+        let cibles = nodeModules.filter(\.complet).map(\.id)
+        var deplaces = 0
+        var echecs = 0
+        for id in cibles {
+            if case .success? = await envoyerNodeModules(id) { deplaces += 1 } else { echecs += 1 }
+        }
+        messageNodeModules = "\(deplaces) déplacés dans la Corbeille"
+            + (echecs > 0 ? ", \(echecs) échecs" : "")
+            + " — l'espace sera libéré quand vous la viderez."
+        return BilanCorbeille(deplaces: deplaces, echecs: echecs)
+    }
+
+    /// nil : refuse avant tout envoi (parcours en cours, inconnu, deja en cours, hors racine, lien).
+    private func envoyerNodeModules(_ id: String) async -> Result<Void, Error>? {
+        guard !parcoursEnCours, !enCorbeille.contains(id),
+              let entree = nodeModules.first(where: { $0.id == id }),
+              estSousRacineSansLien(entree.url) else { return nil }
+
+        enCorbeille.insert(id)
+        defer { enCorbeille.remove(id) }
+        let gen = generation
+        let corbeille = self.corbeille
+        let url = entree.url
+        let resultat = await Task.detached { Result { try corbeille.jeter(url) } }.value
+        guard case .success = resultat else { return resultat }
+
+        // Un nouveau parcours lance entre-temps reflete deja le disque.
+        if gen == generation {
+            if racine?.retirer(id: id) == nil, let ancetre = racine?.ancetreConserve(de: id) {
+                let parent = (id as NSString).deletingLastPathComponent
+                racine?.soustraireFondu(ancetreId: ancetre, octets: entree.taille,
+                                        fonduDirect: parent == ancetre)
+            }
+            nodeModules.removeAll { $0.id == id }
+            messages[id] = nil
+            tronquerChemin()
+        }
+        return resultat
     }
 
     /// Cherche `id` dans l'arbre ; rend le noeud et l'id de son parent.

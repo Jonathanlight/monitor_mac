@@ -53,6 +53,56 @@ public struct Noeud: Identifiable, Equatable, Sendable {
         return nil
     }
 
+    /// Soustrait `octets` d'un element fondu sous l'ancetre conserve `ancetreId` :
+    /// taille de chaque noeud de la racine a l'ancetre, et de son enfant « Autres elements »
+    /// (taille, nombre - 1 ; retire a 0). Rend false si l'ancetre est introuvable.
+    /// `fonduDirect` faux : l'element fondu est un dossier qui contenait la cible ; il reste,
+    /// plus petit, et le nombre d'« Autres elements » ne change pas.
+    @discardableResult
+    public mutating func soustraireFondu(ancetreId: String, octets: Int64, fonduDirect: Bool = true) -> Bool {
+        if id == ancetreId {
+            guard genre == .dossier || genre == .paquet else { return false }
+            taille -= octets
+            if let i = enfants.firstIndex(where: { $0.id == id + "#autres" }),
+               case .autres(let nombre) = enfants[i].genre {
+                let reste = fonduDirect ? nombre - 1 : nombre
+                if reste <= 0 {
+                    enfants.remove(at: i)
+                } else {
+                    let a = enfants[i]
+                    enfants[i] = Noeud(id: a.id, url: a.url, nom: a.nom, genre: .autres(nombre: reste),
+                                       taille: max(0, a.taille - octets), etat: a.etat,
+                                       minimum: a.minimum, enfants: a.enfants)
+                }
+            }
+            trierEnfants()
+            recalculerMinimum()
+            return true
+        }
+        guard let i = enfants.firstIndex(where: { $0.id == ancetreId || ancetreId.hasPrefix(Self.prefixe($0.id)) }),
+              enfants[i].soustraireFondu(ancetreId: ancetreId, octets: octets, fonduDirect: fonduDirect)
+        else { return false }
+        taille -= octets
+        trierEnfants()
+        recalculerMinimum()
+        return true
+    }
+
+    /// Id du noeud conserve le plus profond dont l'id est un prefixe (composant entier) de `id`.
+    public func ancetreConserve(de cible: String) -> String? {
+        guard cible == id || cible.hasPrefix(Self.prefixe(id)) else { return nil }
+        if case .autres = genre { return nil }
+        for enfant in enfants {
+            if let trouve = enfant.ancetreConserve(de: cible) { return trouve }
+        }
+        return id
+    }
+
+    /// Prefixe d'un id pour comparer par composant entier ("/" reste "/").
+    static func prefixe(_ id: String) -> String {
+        id.hasSuffix("/") ? id : id + "/"
+    }
+
     /// Remplace l'enfant direct de meme id (publication au fil de l'eau), re-trie, recalcule taille et minimum.
     /// Attention : un id inconnu est AJOUTE ; l'appelant doit ecarter les publications perimees.
     public mutating func remplacerEnfant(_ enfant: Noeud) {
