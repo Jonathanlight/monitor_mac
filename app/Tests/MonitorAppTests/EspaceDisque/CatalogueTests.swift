@@ -22,7 +22,57 @@ final class CatalogueTests: XCTestCase {
         XCTAssertEqual(Set(ids).count, ids.count)
         XCTAssertEqual(Set(ids), ["simulateurs", "deriveesXcode", "docker", "uv", "npm", "homebrew",
                                   "cachesOutils", "cachesApplications", "journaux", "corbeille",
-                                  "telechargements"])
+                                  "telechargements", "gradle", "cargo", "pubCache", "cocoapods",
+                                  "bun", "goModules", "huggingface", "deviceSupport"])
+    }
+
+    func testNouvellesEntrees() {
+        let ids = catalogue().map(\.id)
+        XCTAssertTrue(Set(ids).isSuperset(of: ["gradle", "cargo", "pubCache", "cocoapods", "bun",
+                                               "goModules", "huggingface", "deviceSupport"]))
+    }
+
+    private func parId() -> [String: Emplacement] {
+        Dictionary(uniqueKeysWithValues: catalogue().map { ($0.id, $0) })
+    }
+
+    func testHuggingfaceSortDesCachesOutils() {
+        let c = parId()
+        XCTAssertTrue(c["cachesOutils"]!.exclusions.contains(c["huggingface"]!.racines[0]))
+        XCTAssertTrue(c["cachesOutils"]!.exclusions.contains(c["uv"]!.racines[0]))
+        XCTAssertEqual(c["huggingface"]!.racines.map(\.path), ["/Users/test/.cache/huggingface"])
+        XCTAssertEqual(c["huggingface"]!.risque, .aVerifier)
+    }
+
+    func testRacinesEtRisquesDesNouvellesEntrees() {
+        let c = parId()
+        let attendu: [String: ([String], Risque)] = [
+            "gradle": ([".gradle/caches", ".gradle/wrapper/dists"], .sur),
+            "cargo": ([".cargo/registry", ".cargo/git"], .sur),
+            "pubCache": ([".pub-cache"], .sur),
+            "cocoapods": ([".cocoapods/repos"], .aVerifier),
+            "bun": ([".bun/install/cache"], .sur),
+            "goModules": (["go/pkg/mod"], .sur),
+            "huggingface": ([".cache/huggingface"], .aVerifier),
+            "deviceSupport": (["Library/Developer/Xcode/iOS DeviceSupport"], .sur),
+        ]
+        for (id, (racines, risque)) in attendu {
+            XCTAssertEqual(c[id]!.racines.map(\.path), racines.map { "/Users/test/" + $0 }, id)
+            XCTAssertEqual(c[id]!.risque, risque, id)
+            XCTAssertTrue(c[id]!.exclusions.isEmpty, id)
+            XCTAssertNil(c[id]!.aBlanc, id)
+            XCTAssertFalse(c[id]!.partiel, id)
+            if id != "goModules" {
+                XCTAssertEqual(c[id]!.action, .supprimerContenu, id)
+                XCTAssertNil(c[id]!.outilRequis, id)
+            }
+        }
+    }
+
+    func testGoModulesLanceLaCommandeOfficielle() {
+        let g = parId()["goModules"]!
+        XCTAssertEqual(g.action, .outil(.goNettoieModules))
+        XCTAssertEqual(g.outilRequis, "go")
     }
 
     func testTelechargementsJamaisSupprimes() {
@@ -32,7 +82,7 @@ final class CatalogueTests: XCTestCase {
 
     func testExclusionsCroisees() {
         let c = Dictionary(uniqueKeysWithValues: catalogue().map { ($0.id, $0) })
-        XCTAssertEqual(c["cachesOutils"]!.exclusions, c["uv"]!.racines)
+        XCTAssertEqual(c["cachesOutils"]!.exclusions, c["uv"]!.racines + c["huggingface"]!.racines)
         XCTAssertEqual(c["cachesApplications"]!.exclusions, c["homebrew"]!.racines)
     }
 

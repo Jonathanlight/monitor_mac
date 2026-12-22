@@ -12,6 +12,7 @@ public enum OutilCommande: CaseIterable, Sendable {
     case dockerPrune
     case uvPrune
     case npmNettoie
+    case goNettoieModules
 
     public var executable: String {
         switch self {
@@ -19,6 +20,7 @@ public enum OutilCommande: CaseIterable, Sendable {
         case .dockerInfo, .dockerDf, .dockerPrune: return "docker"
         case .uvPrune: return "uv"
         case .npmNettoie: return "npm"
+        case .goNettoieModules: return "go"
         }
     }
 
@@ -32,6 +34,7 @@ public enum OutilCommande: CaseIterable, Sendable {
         case .dockerPrune: return ["system", "prune", "-a", "-f"]
         case .uvPrune: return ["cache", "prune"]
         case .npmNettoie: return ["cache", "clean", "--force"]
+        case .goNettoieModules: return ["clean", "-modcache"]
         }
     }
 
@@ -45,6 +48,18 @@ public enum OutilCommande: CaseIterable, Sendable {
         case .dockerPrune: return (600, 630)
         case .uvPrune: return (300, 330)
         case .npmNettoie: return (120, 150)
+        case .goNettoieModules: return (300, 330)
+        }
+    }
+
+    /// Variables d'environnement ajoutees a celles du sous-processus. Go vide
+    /// exactement le cache mesure (~/go/pkg/mod), meme si GOMODCACHE pointe ailleurs.
+    public func environnementSupplementaire(home: URL) -> [String: String] {
+        switch self {
+        case .goNettoieModules:
+            return ["GOMODCACHE": home.appendingPathComponent("go/pkg/mod").path]
+        default:
+            return [:]
         }
     }
 }
@@ -95,6 +110,7 @@ public struct ExecuteurOutilSysteme: ExecuteurOutil {
             URL(fileURLWithPath: "/usr/bin"),
             URL(fileURLWithPath: "/opt/homebrew/bin"),
             URL(fileURLWithPath: "/usr/local/bin"),
+            URL(fileURLWithPath: "/usr/local/go/bin"),
             home.appendingPathComponent(".local/bin"),
             home.appendingPathComponent(".cargo/bin"),
             home.appendingPathComponent(".volta/bin"),
@@ -157,9 +173,10 @@ public struct ExecuteurOutilSysteme: ExecuteurOutil {
 
     public func executer(_ commande: OutilCommande) -> SortieOutil? {
         guard let url = Self.resoudre(commande.executable, dans: repertoires) else { return nil }
-        let env = Self.environnement(base: ProcessInfo.processInfo.environment, home: home,
+        var env = Self.environnement(base: ProcessInfo.processInfo.environment, home: home,
                                      repertoireOutil: url.deletingLastPathComponent(),
                                      repertoires: repertoires)
+        env.merge(commande.environnementSupplementaire(home: home)) { _, nouveau in nouveau }
         let delai = commande.delai
         guard let r = GuardedProcess.runDetaille(executable: url.path,
                                                  arguments: commande.arguments,

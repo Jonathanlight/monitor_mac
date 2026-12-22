@@ -27,6 +27,31 @@ final class OutilCommandeTests: XCTestCase {
         XCTAssertEqual(reps.last, "/Applications/Docker.app/Contents/Resources/bin")
     }
 
+    func testGoForceGOMODCACHE() {
+        let home = URL(fileURLWithPath: "/Users/t")
+        XCTAssertEqual(OutilCommande.goNettoieModules.environnementSupplementaire(home: home)["GOMODCACHE"],
+                       "/Users/t/go/pkg/mod")
+        XCTAssertEqual(OutilCommande.goNettoieModules.executable, "go")
+        XCTAssertEqual(OutilCommande.goNettoieModules.arguments, ["clean", "-modcache"])
+        XCTAssertEqual(OutilCommande.goNettoieModules.delai.souple, 300)
+        XCTAssertEqual(OutilCommande.goNettoieModules.delai.dur, 330)
+    }
+
+    func testAutresCommandesSansEnvironnementSupplementaire() {
+        let home = URL(fileURLWithPath: "/Users/t")
+        for c in OutilCommande.allCases where c != .goNettoieModules {
+            XCTAssertTrue(c.environnementSupplementaire(home: home).isEmpty, "\(c)")
+        }
+    }
+
+    func testGoDansLesRepertoiresCandidats() {
+        let reps = ExecuteurOutilSysteme.repertoiresCandidats(home: URL(fileURLWithPath: "/Users/test")).map(\.path)
+        let local = reps.firstIndex(of: "/usr/local/bin")
+        let go = reps.firstIndex(of: "/usr/local/go/bin")
+        XCTAssertNotNil(go)
+        XCTAssertEqual(go, local.map { $0 + 1 })
+    }
+
     func testDelais() {
         XCTAssertEqual(OutilCommande.simctlListeIndisponibles.delai.souple, 60)
         XCTAssertEqual(OutilCommande.simctlSupprimeIndisponibles.delai.dur, 330)
