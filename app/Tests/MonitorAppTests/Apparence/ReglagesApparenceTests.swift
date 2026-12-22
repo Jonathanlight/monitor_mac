@@ -1,0 +1,41 @@
+import XCTest
+@testable import MonitorApp
+
+final class ReglagesApparenceTests: XCTestCase {
+    private let suite = "ReglagesApparenceTests"
+    private var d: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        UserDefaults().removePersistentDomain(forName: suite)
+        d = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() {
+        d.removePersistentDomain(forName: suite)
+        d = nil
+        super.tearDown()
+    }
+
+    func testVideDonneLesDefauts() {
+        XCTAssertEqual(
+            ReglagesApparence(lire: d),
+            ReglagesApparence(theme: .clairEpure, accent: .indigo, apparence: .auto, couleur: .vert))
+    }
+
+    func testLitLesValeursEnregistrees() {
+        d.set("consoleNeon", forKey: "theme")
+        d.set("ambre", forKey: "variante.consoleNeon")
+        let r = ReglagesApparence(lire: d)
+        XCTAssertEqual(r.theme, .consoleNeon)
+        XCTAssertEqual(r.couleur, .ambre)
+    }
+
+    func testValeurInconnueRetombeSurLeDefaut() {
+        d.set("rose", forKey: "theme")
+        d.set(42, forKey: "variante.cartesSombres")
+        let r = ReglagesApparence(lire: d)
+        XCTAssertEqual(r.theme, .clairEpure)
+        XCTAssertEqual(r.accent, .indigo)
+    }
+}

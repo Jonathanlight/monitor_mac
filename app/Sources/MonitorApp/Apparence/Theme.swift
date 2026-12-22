@@ -1,0 +1,87 @@
+import Foundation
+
+// Reglages d'apparence : le theme et la variante propre a chaque theme.
+// Valeurs lues dans UserDefaults par leur raw value ; toute valeur absente
+// ou inconnue retombe sur le defaut.
+
+public enum Theme: String, CaseIterable, Sendable {
+    case cartesSombres, clairEpure, consoleNeon
+
+    public var nom: String {
+        switch self {
+        case .cartesSombres: return "Cartes sombres"
+        case .clairEpure: return "Clair épuré"
+        case .consoleNeon: return "Console néon"
+        }
+    }
+
+    public static let parDefaut = Theme.clairEpure
+}
+
+public enum AccentCartes: String, CaseIterable, Sendable {
+    case indigo, violet, cyan
+
+    public var nom: String {
+        switch self {
+        case .indigo: return "Indigo"
+        case .violet: return "Violet"
+        case .cyan: return "Cyan"
+        }
+    }
+
+    public static let parDefaut = AccentCartes.indigo
+}
+
+public enum ApparenceClair: String, CaseIterable, Sendable {
+    case auto, clair, sombre
+
+    public var nom: String {
+        switch self {
+        case .auto: return "Auto"
+        case .clair: return "Clair"
+        case .sombre: return "Sombre"
+        }
+    }
+
+    public static let parDefaut = ApparenceClair.auto
+}
+
+public enum CouleurConsole: String, CaseIterable, Sendable {
+    case vert, ambre, bleu
+
+    public var nom: String {
+        switch self {
+        case .vert: return "Vert"
+        case .ambre: return "Ambre"
+        case .bleu: return "Bleu"
+        }
+    }
+
+    public static let parDefaut = CouleurConsole.vert
+}
+
+public struct ReglagesApparence: Equatable, Sendable {
+    public static let cleTheme = "theme"
+    public static let cleAccent = "variante.cartesSombres"
+    public static let cleApparence = "variante.clairEpure"
+    public static let cleCouleur = "variante.consoleNeon"
+
+    public var theme: Theme
+    public var accent: AccentCartes
+    public var apparence: ApparenceClair
+    public var couleur: CouleurConsole
+
+    public init(theme: Theme, accent: AccentCartes, apparence: ApparenceClair, couleur: CouleurConsole) {
+        self.theme = theme
+        self.accent = accent
+        self.apparence = apparence
+        self.couleur = couleur
+    }
+
+    public init(lire defaults: UserDefaults) {
+        theme = defaults.string(forKey: Self.cleTheme).flatMap(Theme.init(rawValue:)) ?? .parDefaut
+        accent = defaults.string(forKey: Self.cleAccent).flatMap(AccentCartes.init(rawValue:)) ?? .parDefaut
+        apparence = defaults.string(forKey: Self.cleApparence).flatMap(ApparenceClair.init(rawValue:)) ?? .parDefaut
+        couleur = defaults.string(forKey: Self.cleCouleur).flatMap(CouleurConsole.init(rawValue:)) ?? .parDefaut
+    }
+}
