@@ -152,7 +152,7 @@ final class DesinstalleurTests: XCTestCase {
         try dossier("Library/Caches/com.exemple.app", sous: systeme)
         let c = CorbeilleFactice(), l = LotFactice()
         let issue = desinstalleur(c, l, arret: arretQuiRefuse(app)).desinstaller(app, traces: traces(app))
-        XCTAssertEqual(issue, .arretRefuse("Exemple est toujours en cours d'exécution."))
+        XCTAssertEqual(issue, .arretRefuse("Exemple est toujours en cours d'exécution (un service de l'app la relance peut-être ; redémarrez ou retirez ses services d'abord)."))
         XCTAssertTrue(c.jetes.isEmpty)
         XCTAssertTrue(l.appels.isEmpty)
     }
@@ -203,6 +203,53 @@ final class DesinstalleurTests: XCTestCase {
         XCTAssertTrue(b.complete)
         XCTAssertTrue(b.elementsSystemeDeplaces)
         XCTAssertEqual(b.deplaces, 2)
+    }
+
+    // MARK: - Ordre (Ruling 11)
+
+    private let raisonAppRestee = "non tentée : l'application est restée"
+
+    func testAppNonPossedeeMotDePasseAnnuleAucuneTraceDuCompteTouchee() throws {
+        let app = try paquet(possede: false)
+        let cache = try dossier("Library/Caches/com.exemple.app", sous: compte)
+        let prefs = try fichier("Library/Preferences/com.exemple.app.plist", sous: compte)
+        let support = try dossier("Library/Application Support/com.exemple.app", sous: systeme)
+        let c = CorbeilleFactice(), l = LotFactice(.failure(.annule))
+        let b = try bilan(desinstalleur(c, l).desinstaller(app, traces: traces(app)))
+        XCTAssertTrue(c.jetes.isEmpty, "une trace du compte a ete touchee alors que l'app est restee")
+        XCTAssertEqual(l.appels.count, 1)
+        XCTAssertEqual(Set(l.appels[0].map(\.path)), [app.url.path, support.path])
+        XCTAssertEqual(b.deplaces, 0)
+        let attendus = [ElementBilan(chemin: app.url.path, raison: "annulé"),
+                        ElementBilan(chemin: support.path, raison: "annulé"),
+                        ElementBilan(chemin: cache.path, raison: raisonAppRestee),
+                        ElementBilan(chemin: prefs.path, raison: raisonAppRestee)]
+        XCTAssertEqual(b.echecs.sorted { $0.chemin < $1.chemin }, attendus.sorted { $0.chemin < $1.chemin })
+    }
+
+    func testAppNonPossedeeDeplaceeLesTracesDuCompteSuivent() throws {
+        let app = try paquet(possede: false)
+        let cache = try dossier("Library/Caches/com.exemple.app", sous: compte)
+        let support = try dossier("Library/Application Support/com.exemple.app", sous: systeme)
+        // Le lot echoue pour la trace systeme mais l'app est bien partie.
+        let c = CorbeilleFactice(), l = LotFactice(.failure(.echec("erreur Finder")), deplaces: [app.url.path])
+        let b = try bilan(desinstalleur(c, l).desinstaller(app, traces: traces(app)))
+        XCTAssertEqual(c.jetes.map(\.path), [cache.path])
+        XCTAssertEqual(b.deplaces, 2)
+        XCTAssertEqual(b.echecs, [ElementBilan(chemin: support.path, raison: "erreur Finder")])
+    }
+
+    func testAppPossedeeEchecDeLaCorbeilleLesTracesDuCompteSontEcartees() throws {
+        let app = try paquet()
+        let cache = try dossier("Library/Caches/com.exemple.app", sous: compte)
+        let support = try dossier("Library/Application Support/com.exemple.app", sous: systeme)
+        let c = CorbeilleFactice(echouePour: [app.url.path]), l = LotFactice()
+        let b = try bilan(desinstalleur(c, l).desinstaller(app, traces: traces(app)))
+        XCTAssertEqual(c.jetes.map(\.path), [app.url.path])
+        XCTAssertEqual(l.appels.map { $0.map(\.path) }, [[support.path]])
+        XCTAssertEqual(b.echecs, [ElementBilan(chemin: app.url.path, raison: "refus simulé"),
+                                  ElementBilan(chemin: cache.path, raison: raisonAppRestee)])
+        XCTAssertEqual(b.deplaces, 1)
     }
 
     // MARK: - Reverification

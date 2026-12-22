@@ -24,8 +24,11 @@ enum CheminsEspaceDisque {
 
     /// Vrai si l'URL, telle que donnee (avant toute resolution), est elle-meme
     /// un lien symbolique : semantique lstat. Ne jamais suivre une racine liee.
+    /// Lu par lstat a chaque appel : jamais de valeur de ressource en cache.
     static func estLienSymbolique(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+        var etat = stat()
+        guard lstat(url.path, &etat) == 0 else { return false }
+        return (etat.st_mode & S_IFMT) == S_IFLNK
     }
 
     static func est(_ erreur: Error, absente: Bool) -> Bool {

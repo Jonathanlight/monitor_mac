@@ -58,8 +58,8 @@ public struct CorbeilleFinder: CorbeilleLot {
         let chemins = urls.map(\.path)
         // Un chemin absolu commence par "/" : il ne peut pas passer pour une option.
         guard chemins.allSatisfy({ $0.hasPrefix("/") }) else { return .failure(.echec("chemin non absolu")) }
-        // Jamais de lien symbolique au Finder (semantique lstat : l'URL telle que donnee).
-        for url in urls where (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+        // Jamais de lien symbolique au Finder (lstat, sans cache : l'URL telle que donnee).
+        for url in urls where CheminsEspaceDisque.estLienSymbolique(url) {
             return .failure(.echec("lien symbolique"))
         }
         var arguments: [String] = []

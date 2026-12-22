@@ -412,14 +412,15 @@ final class DesinstallationModeleTests: XCTestCase {
         await m.desinstaller()
         guard case .bilan(let b)? = m.issue else { return XCTFail("bilan attendu") }
         XCTAssertFalse(b.complete)
-        XCTAssertEqual(b.deplaces, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+        // Ruling 11 : l'app est restee, ses traces du compte ne sont pas tentees.
+        XCTAssertEqual(b.deplaces, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.path))
         XCTAssertEqual(m.applications.map(\.id), [idApp])
         XCTAssertNotEqual(DesinstallationModele.titre(issue: .bilan(b), nom: "Exemple"),
                           "« Exemple » a été désinstallée.")
         XCTAssertFalse(DesinstallationModele.titre(issue: .bilan(b), nom: "Exemple").contains("désinstallée"))
-        // La recherche est relue : la trace partie n'est plus proposee.
-        XCTAssertEqual(m.recherche?.traces.count, 0)
+        // La recherche est relue : la trace restee est toujours proposee.
+        XCTAssertEqual(m.recherche?.traces.map(\.url.path), [cache.path])
         // L'issue reste affichee apres la relecture.
         XCTAssertNotNil(m.issue)
         m.fermerIssue()

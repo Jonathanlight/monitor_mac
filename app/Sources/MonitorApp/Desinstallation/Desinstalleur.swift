@@ -65,7 +65,8 @@ public enum IssueDesinstallation: Equatable, Sendable {
 /// Orchestration de la desinstallation (spec 6, 9.3, 9.4, 9.5) : arret des
 /// processus, reverification de chaque chemin juste avant son deplacement,
 /// Corbeille un par un pour le compte, un seul lot Finder pour le systeme,
-/// puis bilan honnete.
+/// puis bilan honnete. Ordre (spec 9.11) : l'app d'abord ; les traces du
+/// compte ne sont retirees que si l'app est effectivement partie.
 ///
 /// Toutes les dependances qui touchent au systeme sont injectees : aucun
 /// test ne deplace un vrai fichier, ne lance osascript ni n'arrete un processus.
@@ -74,6 +75,7 @@ public struct Desinstalleur: Sendable {
     static let raisonLienSysteme = "lien système non déplacé — à retirer à la main"
     static let raisonCheminRefuse = "chemin refusé"
     static let raisonToujoursPresent = "toujours présent"
+    static let raisonAppRestee = "non tentée : l'application est restée"
 
     private let recherche: RechercheTraces
     private let arret: ArretApplication
@@ -129,12 +131,10 @@ public struct Desinstalleur: Sendable {
         // Partition. Les elements du compte sont reverifies juste avant
         // chacun de leurs deplacements ; ceux du systeme juste avant le lot.
         let appElement = Element(url: app.url, estService: false, estLien: false)
+        let verifierApp = { self.appInchangee(app) }
         var compte: [(element: Element, verifier: () -> Bool)] = []
         var systeme: [(element: Element, verifier: () -> Bool)] = []
-        let verifierApp = { self.appInchangee(app) }
-        if app.appartientAUtilisateur {
-            compte.append((appElement, verifierApp))
-        } else {
+        if !app.appartientAUtilisateur {
             systeme.append((appElement, verifierApp))
         }
         for trace in traces {
@@ -147,40 +147,54 @@ public struct Desinstalleur: Sendable {
         }
 
         // Compte : un par un ; un echec n'arrete pas les suivants.
-        for (element, verifier) in compte {
-            guard verifier() else {
-                echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonChange))
-                continue
+        func jeterCompte(_ liste: [(element: Element, verifier: () -> Bool)]) -> Bool {
+            var tousDeplaces = true
+            for (element, verifier) in liste {
+                guard verifier() else {
+                    echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonChange))
+                    tousDeplaces = false
+                    continue
+                }
+                do {
+                    try corbeille.jeter(element.url)
+                    deplaces += 1
+                    if element.estService { redemarrage = true }
+                } catch {
+                    echecs.append(ElementBilan(chemin: element.url.path, raison: error.localizedDescription))
+                    tousDeplaces = false
+                }
             }
-            do {
-                try corbeille.jeter(element.url)
-                deplaces += 1
-                if element.estService { redemarrage = true }
-            } catch {
-                echecs.append(ElementBilan(chemin: element.url.path, raison: error.localizedDescription))
+            return tousDeplaces
+        }
+
+        // Ruling 11 : aucune trace du compte n'est retiree tant que l'app reste.
+        func ecarterCompte() {
+            for (element, _) in compte {
+                echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonAppRestee))
             }
         }
 
         // Systeme : reverification de tous, puis un seul appel au Finder.
-        var lotAJeter: [Element] = []
-        for (element, verifier) in systeme {
-            guard verifier() else {
-                echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonChange))
-                continue
+        func jeterSysteme() {
+            var lotAJeter: [Element] = []
+            for (element, verifier) in systeme {
+                guard verifier() else {
+                    echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonChange))
+                    continue
+                }
+                // Ruling 6 : jamais de lien au Finder (on ne sait pas s'il le suit).
+                if element.estLien || CheminsEspaceDisque.estLienSymbolique(element.url) {
+                    echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonLienSysteme))
+                    continue
+                }
+                // Le lot refuserait tout entier un chemin trop court : on l'ecarte seul.
+                guard element.url.pathComponents.count >= 3 else {
+                    echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonCheminRefuse))
+                    continue
+                }
+                lotAJeter.append(element)
             }
-            // Ruling 6 : jamais de lien au Finder (on ne sait pas s'il le suit).
-            if element.estLien || CheminsEspaceDisque.estLienSymbolique(element.url) {
-                echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonLienSysteme))
-                continue
-            }
-            // Le lot refuserait tout entier un chemin trop court : on l'ecarte seul.
-            guard element.url.pathComponents.count >= 3 else {
-                echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonCheminRefuse))
-                continue
-            }
-            lotAJeter.append(element)
-        }
-        if !lotAJeter.isEmpty {
+            guard !lotAJeter.isEmpty else { return }
             let resultat = lot.jeterLot(lotAJeter.map(\.url))
             // Ruling 7 : le sort de chaque element est relu sur le disque,
             // l'echec du lot pouvant etre partiel.
@@ -197,6 +211,25 @@ public struct Desinstalleur: Sendable {
                     systemeDeplace = true
                     if element.estService { redemarrage = true }
                 }
+            }
+        }
+
+        if app.appartientAUtilisateur {
+            // L'app d'abord par la Corbeille ; ses traces du compte seulement si elle est partie.
+            if jeterCompte([(appElement, verifierApp)]) {
+                _ = jeterCompte(compte)
+            } else {
+                ecarterCompte()
+            }
+            jeterSysteme()
+        } else {
+            // L'app part avec le lot Finder ; ses traces du compte seulement
+            // si elle n'existe plus apres le lot (mot de passe annule, refus...).
+            jeterSysteme()
+            if existe(app.url) {
+                ecarterCompte()
+            } else {
+                _ = jeterCompte(compte)
             }
         }
 

@@ -221,7 +221,7 @@ final class ArretApplicationTests: XCTestCase {
         s.echantillonNomme(11, "intrus")
         let t = Temps()
         XCTAssertEqual(arret(s, t).arreter(slack),
-                       .refus("Slack est toujours en cours d'exécution."))
+                       .refus("Slack est toujours en cours d'exécution (un service de l'app la relance peut-être ; redémarrez ou retirez ses services d'abord)."))
         XCTAssertTrue(s.signaux.isEmpty, "KillAction a ete appele sur un intrus")
     }
 
@@ -232,7 +232,7 @@ final class ArretApplicationTests: XCTestCase {
         s.relirePlutot(11, "/usr/local/bin/Slack Helper")
         let t = Temps()
         XCTAssertEqual(arret(s, t).arreter(slack),
-                       .refus("Slack est toujours en cours d'exécution."))
+                       .refus("Slack est toujours en cours d'exécution (un service de l'app la relance peut-être ; redémarrez ou retirez ses services d'abord)."))
         XCTAssertTrue(s.signaux.isEmpty, "KillAction a ete appele hors du paquet")
     }
 
@@ -246,7 +246,7 @@ final class ArretApplicationTests: XCTestCase {
                                                    envoyerSignal: s.envoyer, estVivant: s.vivant,
                                                    pidCourant: 999, delaiAvantKill: 0),
                                  attente: 10, horloge: t.lire, pause: t.pause)
-        XCTAssertEqual(a.arreter(slack), .refus("Slack est toujours en cours d'exécution."))
+        XCTAssertEqual(a.arreter(slack), .refus("Slack est toujours en cours d'exécution (un service de l'app la relance peut-être ; redémarrez ou retirez ses services d'abord)."))
         XCTAssertTrue(s.signaux.isEmpty)
     }
 
@@ -256,7 +256,7 @@ final class ArretApplicationTests: XCTestCase {
         let s = Systeme([.init(pid: 10, chemin: principal)], immortels: [10])
         let t = Temps()
         XCTAssertEqual(arret(s, t).arreter(slack),
-                       .refus("Slack est toujours en cours d'exécution."))
+                       .refus("Slack est toujours en cours d'exécution (un service de l'app la relance peut-être ; redémarrez ou retirez ses services d'abord)."))
         XCTAssertEqual(s.signaux.map(\.sig), [SIGTERM, SIGKILL])
     }
 

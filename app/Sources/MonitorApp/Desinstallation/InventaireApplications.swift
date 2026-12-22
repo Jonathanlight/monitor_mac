@@ -162,8 +162,7 @@ public struct InventaireApplications: Sendable {
         return dict[kSecCodeInfoIdentifier as String] as? String == identifiant
     }
 
-    /// Copie de l'app avec le resultat de la verification de signature.
-        public static func proprietaireReel(_ url: URL) -> uid_t? {
+    public static func proprietaireReel(_ url: URL) -> uid_t? {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
         return (attrs?[.ownerAccountID] as? NSNumber).map { uid_t($0.uint32Value) }
     }

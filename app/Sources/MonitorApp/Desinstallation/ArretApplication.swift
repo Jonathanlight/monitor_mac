@@ -113,7 +113,8 @@ public struct ArretApplication: Sendable {
         }
 
         guard dansLePaquet(paquet).isEmpty else {
-            return .refus("\(app.nom) est toujours en cours d'exécution.")
+            return .refus("\(app.nom) est toujours en cours d'exécution (un service de l'app la relance peut-être ; "
+                         + "redémarrez ou retirez ses services d'abord).")
         }
         return .arretee
     }
