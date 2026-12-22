@@ -34,8 +34,28 @@ import MonitorCore
 @MainActor
 public final class Sampler: ObservableObject {
 
-    @Published public private(set) var latest: Snapshot?
-    @Published public private(set) var lastError: String?
+    // Aucun `@Published` : un tour change jusqu'a sept proprietes, et
+    // chacune envoyait sa propre notification, donc sept invalidations de
+    // l'interface par seconde. `publier()` en envoie une seule par tour,
+    // et aucune pendant `affichageSuspendu`.
+    public private(set) var latest: Snapshot?
+    public private(set) var lastError: String?
+
+    /// Vrai quand l'onglet Surveillance n'est pas visible (fenetre cachee,
+    /// reduite ou recouverte, autre onglet). La collecte et l'historique
+    /// continuent ; seule l'interface n'est plus prevenue, ce qui lui evite
+    /// de se recalculer chaque seconde pour rien. Repasser a faux la previent
+    /// une fois, avec l'etat courant.
+    public var affichageSuspendu = false {
+        didSet {
+            if oldValue && !affichageSuspendu && enAttente {
+                enAttente = false
+                objectWillChange.send()
+            }
+        }
+    }
+    /// Un tour a change l'etat pendant la suspension.
+    private var enAttente = false
 
     /// Les cinq historiques portent des `Double?` et sont nourris a CHAQUE tour
     /// publie, `nil` compris (revue finale, I1).
@@ -48,11 +68,11 @@ public final class Sampler: ObservableObject {
     /// arriere quand celle du CPU commencait a 6, cote a cote, a la meme
     /// largeur. Un `nil` pousse a chaque tour garde les cinq anneaux alignes et
     /// laisse `Sparkline` rompre le trace.
-    @Published public private(set) var cpuHistory: [Double?] = []
-    @Published public private(set) var memHistory: [Double?] = []
-    @Published public private(set) var loadHistory: [Double?] = []
-    @Published public private(set) var swapHistory: [Double?] = []
-    @Published public private(set) var throttleHistory: [Double?] = []
+    public private(set) var cpuHistory: [Double?] = []
+    public private(set) var memHistory: [Double?] = []
+    public private(set) var loadHistory: [Double?] = []
+    public private(set) var swapHistory: [Double?] = []
+    public private(set) var throttleHistory: [Double?] = []
 
     /// Six minutes a 1 s (spec 16.3).
     public static let historyCapacity = 360
@@ -157,11 +177,17 @@ public final class Sampler: ObservableObject {
     private func gaugeTick() async {
         let source = self.source
         // La collecte quitte le fil principal ; l'etat y revient.
+        // La reserve d'autorelease vide a chaque tour ce que les lectures
+        // systeme laissent derriere elles : les fils de la concurrence Swift
+        // ne le font pas.
         let resultat = await Task.detached(priority: .utility) { () -> Result<Snapshot, Error> in
-            do { return .success(try source.snapshot()) }
-            catch { return .failure(error) }
+            autoreleasepool {
+                do { return .success(try source.snapshot()) }
+                catch { return .failure(error) }
+            }
         }.value
 
+        publier()
         switch resultat {
         case .success(let snap):
             latest = snap
@@ -171,6 +197,16 @@ public final class Sampler: ObservableObject {
             // On n'efface rien : l'interface continue d'afficher le dernier
             // etat valable, avec son age.
             lastError = String(describing: error)
+        }
+    }
+
+    /// Une notification par tour, envoyee avant le changement comme le veut
+    /// `ObservableObject` ; aucune pendant la suspension.
+    private func publier() {
+        if affichageSuspendu {
+            enAttente = true
+        } else {
+            objectWillChange.send()
         }
     }
 
@@ -185,8 +221,10 @@ public final class Sampler: ObservableObject {
     private func processTick() async {
         let source = self.source
         _ = await Task.detached(priority: .utility) { () -> Result<Void, Error> in
-            do { try source.refreshProcesses(); return .success(()) }
-            catch { return .failure(error) }
+            autoreleasepool {
+                do { try source.refreshProcesses(); return .success(()) }
+                catch { return .failure(error) }
+            }
         }.value
     }
 
