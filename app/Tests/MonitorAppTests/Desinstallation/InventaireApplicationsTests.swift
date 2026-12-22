@@ -74,6 +74,14 @@ final class InventaireApplicationsTests: XCTestCase {
         XCTAssertEqual(inventaire().lister().map(\.identifiant), ["com.exemple.autre"])
     }
 
+    func testAppleExclueSansEgardALaCasse() throws {
+        try creerApp("A.app", plist: ["CFBundleIdentifier": "Com.Apple.foo"])
+        try creerApp("B.app", plist: ["CFBundleIdentifier": "com.apple"])
+        try creerApp("C.app", plist: ["CFBundleIdentifier": "COM.APPLE"])
+        try creerApp("D.app", plist: ["CFBundleIdentifier": "com.applesauce.d"])
+        XCTAssertEqual(inventaire().lister().map(\.identifiant), ["com.applesauce.d"])
+    }
+
     func testIdentifiantPropreExclu() throws {
         try creerApp("Moi.app", plist: ["CFBundleIdentifier": "com.exemple.moi"])
         try creerApp("Autre.app", plist: ["CFBundleIdentifier": "com.exemple.autre"])

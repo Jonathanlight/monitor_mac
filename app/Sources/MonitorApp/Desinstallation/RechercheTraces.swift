@@ -93,7 +93,8 @@ public struct RechercheTraces: Sendable {
 
     static let raisonMemeNom = "même nom que l'app"
     static let raisonEditeur = "conteneur partagé par l'éditeur"
-    static let raisonAutreCopie = "une autre copie de cette app reste installée"
+    static let raisonAutreCopie = "une autre copie de cette app reste installée ; ses réglages sont partagés"
+    static let raisonIdentifiantInhabituel = "identifiant inhabituel"
     static func raisonImbrique(_ nom: String) -> String { "appartient peut-être à \(nom)" }
 
     private let racineCompte: URL
@@ -143,19 +144,22 @@ public struct RechercheTraces: Sendable {
                 let groupe = emplacement == Self.groupContainers
                 for entree in entrees.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                     let nom = entree.lastPathComponent
+                    // Elements d'Apple : jamais listes, quelle que soit l'app.
+                    if Self.estNomApple(nom) { continue }
                     guard var confiance = confiance(nom: nom, groupe: groupe, app: app,
                                                     identifiant: identifiant, autres: autres)
                     else { continue }
                     if autreCopie { confiance = .aVerifier(Self.raisonAutreCopie) }
                     let valeurs = try? entree.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                    let estLien = valeurs?.isSymbolicLink == true
+                    let estLien = valeurs.map { $0.isSymbolicLink == true }
+                        ?? CheminsEspaceDisque.estLienSymbolique(entree)
                     traces.append(Trace(
                         id: parentNormalise + "/" + nom,
                         url: dossier.appendingPathComponent(nom),
                         emplacement: emplacement,
                         portee: zone.portee,
                         confiance: confiance,
-                        estService: Self.emplacementsServices.contains(emplacement) && entree.pathExtension == "plist",
+                        estService: Self.emplacementsServices.contains(emplacement) && entree.pathExtension.lowercased() == "plist",
                         estLien: estLien,
                         estDossier: valeurs?.isDirectory == true && !estLien))
                 }
@@ -174,6 +178,23 @@ public struct RechercheTraces: Sendable {
         return false
     }
 
+    /// Au moins 3 composants non vides separes par des points, chacun en [A-Za-z0-9-].
+    static func estIdentifiantBienForme(_ identifiant: String) -> Bool {
+        let composants = identifiant.split(separator: ".", omittingEmptySubsequences: false)
+        guard composants.count >= 3 else { return false }
+        return composants.allSatisfy { composant in
+            !composant.isEmpty && composant.unicodeScalars.allSatisfy { c in
+                ("a"..."z").contains(c) || ("A"..."Z").contains(c) || ("0"..."9").contains(c) || c == "-"
+            }
+        }
+    }
+
+    /// `com.apple`, `com.apple.*`, `group.com.apple.*`, sans egard a la casse.
+    static func estNomApple(_ nom: String) -> Bool {
+        let n = nom.lowercased()
+        return n == "com.apple" || n.hasPrefix("com.apple.") || n.hasPrefix("group.com.apple.")
+    }
+
     private func confiance(nom: String, groupe: Bool, app: ApplicationInstallee,
                            identifiant: String?, autres: [ApplicationInstallee]) -> Confiance? {
         if let identifiant, Self.correspondSure(nom, identifiant: identifiant, groupe: groupe) {
@@ -184,6 +205,10 @@ public struct RechercheTraces: Sendable {
                     return Self.correspondSure(nom, identifiant: id, groupe: groupe)
                 }
                 .max { ($0.identifiant?.count ?? 0) < ($1.identifiant?.count ?? 0) }
+            // Identifiant mal forme (ex. "com", "com.google") : prefixe trop large.
+            guard Self.estIdentifiantBienForme(identifiant) else {
+                return .aVerifier(Self.raisonIdentifiantInhabituel)
+            }
             if let proprietaire { return .aVerifier(Self.raisonImbrique(proprietaire.nom)) }
             return .sure
         }
@@ -203,6 +228,9 @@ public struct RechercheTraces: Sendable {
     /// L'element lui-meme n'est jamais resolu (il peut etre un lien) ; en revanche
     /// aucun composant entre la racine et le parent ne doit etre un lien.
     public func estDansUnEmplacement(_ url: URL) -> (portee: Portee, emplacement: String)? {
+        // Aucun "." ni ".." : un repli lexical pourrait traverser un lien
+        // que le noyau, lui, suivrait.
+        guard !url.pathComponents.contains(where: { $0 == "." || $0 == ".." }) else { return nil }
         let chemin = url.standardizedFileURL
         let nom = chemin.lastPathComponent
         guard !nom.isEmpty, nom != "/", nom != ".", nom != ".." else { return nil }

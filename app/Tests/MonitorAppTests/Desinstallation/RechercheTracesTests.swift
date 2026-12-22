@@ -181,7 +181,7 @@ final class RechercheTracesTests: XCTestCase {
         XCTAssertTrue(r.autreCopieInstallee)
         XCTAssertEqual(r.traces.count, 2)
         XCTAssertTrue(r.traces.allSatisfy {
-            $0.confiance == .aVerifier("une autre copie de cette app reste installée") && !$0.cocheeParDefaut
+            $0.confiance == .aVerifier("une autre copie de cette app reste installée ; ses réglages sont partagés") && !$0.cocheeParDefaut
         })
     }
 
@@ -330,5 +330,64 @@ final class RechercheTracesTests: XCTestCase {
         let lien = compte.appendingPathComponent("Library/Caches/com.x.app")
         try FileManager.default.createSymbolicLink(atPath: lien.path, withDestinationPath: "/etc")
         XCTAssertNotNil(recherche().estDansUnEmplacement(lien))
+    }
+
+    // MARK: - Identifiants inhabituels et Apple
+
+    func testIdentifiantUnComposantJamaisSur() throws {
+        try fichier("Library/Preferences/com.foo.plist")
+        try dossier("Library/Caches/com")
+        let r = rechercher(app("com", nom: "Bizarre"))
+        XCTAssertEqual(r.traces.count, 2)
+        XCTAssertTrue(r.traces.allSatisfy { $0.confiance == .aVerifier("identifiant inhabituel") })
+    }
+
+    func testIdentifiantDeuxComposantsAVerifier() throws {
+        try fichier("Library/Preferences/com.google.Chrome.plist")
+        try dossier("Library/Group Containers/group.com.google")
+        let r = rechercher(app("com.google", nom: "G"))
+        XCTAssertEqual(r.traces.count, 2)
+        XCTAssertTrue(r.traces.allSatisfy { $0.confiance == .aVerifier("identifiant inhabituel") })
+    }
+
+    func testIdentifiantCaracteresInhabituelsAVerifier() throws {
+        try fichier("Library/Preferences/com.x.a_b.plist")
+        try fichier("Library/Preferences/com..x.plist")
+        XCTAssertEqual(trace(rechercher(app("com.x.a_b")), "com.x.a_b.plist")?.confiance,
+                       .aVerifier("identifiant inhabituel"))
+        XCTAssertEqual(trace(rechercher(app("com..x")), "com..x.plist")?.confiance,
+                       .aVerifier("identifiant inhabituel"))
+    }
+
+    func testIdentifiantAvecTiretEtChiffresSur() throws {
+        try fichier("Library/Preferences/com.x-1.App2.plist")
+        XCTAssertEqual(trace(rechercher(app("com.x-1.App2")), "com.x-1.App2.plist")?.confiance, .sure)
+    }
+
+    func testEntreesAppleJamaisListees() throws {
+        try fichier("Library/Preferences/com.apple.x.plist")
+        try fichier("Library/Preferences/COM.Apple.y.plist")
+        try dossier("Library/Group Containers/group.com.apple.z")
+        try dossier("Library/Caches/com.apple")
+        for a in [app("com.apple.x"), app("com.apple"), app("COM.Apple.y"), app(nil, nom: "com.apple"),
+                  app("com.x.app", team: "com")] {
+            XCTAssertTrue(rechercher(a).traces.isEmpty, "\(a.identifiant ?? a.nom)")
+        }
+    }
+
+    func testEstDansUnEmplacementRefusePointPoint() throws {
+        try dossier("Library/Caches")
+        let x = compte.appendingPathComponent("Library/Caches/x")
+        try FileManager.default.createSymbolicLink(at: x, withDestinationURL: base)
+        let r = recherche()
+        XCTAssertNil(r.estDansUnEmplacement(compte.appendingPathComponent("Library/Caches/x/../y")))
+        XCTAssertNil(r.estDansUnEmplacement(compte.appendingPathComponent("Library/Caches/a/../b")))
+        XCTAssertNil(r.estDansUnEmplacement(compte.appendingPathComponent("Library/Caches/./b")))
+        XCTAssertNotNil(r.estDansUnEmplacement(compte.appendingPathComponent("Library/Caches/b")))
+    }
+
+    func testServicePlistInsensibleALaCasse() throws {
+        try fichier("Library/LaunchAgents/com.x.app.agent.PLIST")
+        XCTAssertEqual(trace(rechercher(app("com.x.app")), "com.x.app.agent.PLIST")?.estService, true)
     }
 }

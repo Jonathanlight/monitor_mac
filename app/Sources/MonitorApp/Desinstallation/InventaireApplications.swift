@@ -41,7 +41,7 @@ public struct InventaireApplications: Sendable {
     }
 
     /// Apps directement sous chaque racine et un niveau de sous-dossier non-.app ;
-    /// exclut com.apple.* et identifiantPropre ; tri par nom.
+    /// exclut com.apple et com.apple.* (sans egard a la casse) et identifiantPropre ; tri par nom.
     /// Les .app qui sont des liens symboliques sont ignores. Parcours disque
     /// et lecture de signatures : a appeler hors du thread principal.
     public func lister() -> [ApplicationInstallee] {
@@ -93,7 +93,10 @@ public struct InventaireApplications: Sendable {
         let brut = info["CFBundleIdentifier"] as? String
         let identifiant = (brut?.isEmpty == false) ? brut : nil
         if let identifiant {
-            if identifiant.hasPrefix("com.apple.") || identifiant == identifiantPropre { return nil }
+            let minuscule = identifiant.lowercased()
+            if minuscule == "com.apple" || minuscule.hasPrefix("com.apple.") || identifiant == identifiantPropre {
+                return nil
+            }
         }
         let nom = (info["CFBundleDisplayName"] as? String)
             ?? (info["CFBundleName"] as? String)
