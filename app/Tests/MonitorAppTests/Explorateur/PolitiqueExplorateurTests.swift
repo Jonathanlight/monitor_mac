@@ -29,6 +29,13 @@ final class PolitiqueExplorateurTests: XCTestCase {
                        .afficherSeulement(.bibliotheque))
     }
 
+    func testBibliothequeProtegeeQuelQueSoitLeGenre() {
+        XCTAssertEqual(p.action(pour: noeud("Pictures/X.photoslibrary", .dossier)),
+                       .afficherSeulement(.bibliotheque))
+        XCTAssertEqual(p.action(pour: noeud("Music/Y.musiclibrary", .dossier)),
+                       .afficherSeulement(.bibliotheque))
+    }
+
     func testCatalogueAvantDossierStandard() {
         XCTAssertEqual(p.action(pour: noeud("Downloads", .dossier)), .gereParCatalogue)
         XCTAssertEqual(p.action(pour: noeud("Downloads/film.mkv", .fichier)), .corbeille)

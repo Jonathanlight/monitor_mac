@@ -77,8 +77,7 @@ public struct PolitiqueExplorateur: Sendable {
             // Library et un niveau dessous : proteges ; plus profond, jetable.
             if premier == "Library", relatif.count <= 2 { return .afficherSeulement(.library) }
         }
-        if noeud.genre == .paquet,
-           Self.bibliotheques.contains(noeud.url.pathExtension.lowercased()) {
+        if Self.bibliotheques.contains(noeud.url.pathExtension.lowercased()) {
             return .afficherSeulement(.bibliotheque)
         }
         return .corbeille
