@@ -256,6 +256,27 @@ final class ExplorateurModeleTests: XCTestCase {
         try XCTUnwrap(m.nodeModules.first { $0.id == id(relatif) }, "\(relatif) non releve")
     }
 
+    func testJeterDansUnNodeModulesReduitSonEntreeEtResteTrie() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p1/node_modules/b.bin", 60_000)
+        try ecrire("p2/node_modules/a.bin", 80_000)
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let p1 = try entree(m, "p1/node_modules")
+        let p2 = try entree(m, "p2/node_modules")
+        XCTAssertEqual(m.nodeModules.map(\.id), [p1.id, p2.id])
+        m.ouvrir(id("p1")); m.ouvrir(id("p1/node_modules"))
+        let fichier = try XCTUnwrap(m.courant?.enfants.first { $0.nom == "b.bin" })
+        let total = m.totalNodeModulesJetables
+
+        await m.jeter(fichier.id)
+
+        XCTAssertEqual(corbeille.recues, [fichier.url])
+        XCTAssertEqual(try entree(m, "p1/node_modules").taille, p1.taille - fichier.taille)
+        XCTAssertEqual(m.nodeModules.map(\.id), [p2.id, p1.id])
+        XCTAssertEqual(m.totalNodeModulesJetables, total - fichier.taille)
+    }
+
     func testNodeModulesRelevesTriesEtReinitialises() async throws {
         try ecrire("p1/node_modules/a.bin", 20_000)
         try ecrire("p2/node_modules/a.bin", 60_000)

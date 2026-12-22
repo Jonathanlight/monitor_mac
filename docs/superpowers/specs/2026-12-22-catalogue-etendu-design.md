@@ -64,11 +64,11 @@ Choix de l'utilisateur : **a**.
 |---|---|---|---|---|
 | `gradle` | `.gradle/caches`, `.gradle/wrapper/dists` | supprimer le contenu | sûr | — |
 | `cargo` | `.cargo/registry`, `.cargo/git` | supprimer le contenu | sûr | — |
-| `pubCache` | `.pub-cache` | supprimer le contenu | sûr | — |
+| `pubCache` | `.pub-cache/hosted`, `.pub-cache/git` | supprimer le contenu | sûr | — |
 | `cocoapods` | `.cocoapods/repos` | supprimer le contenu | à vérifier | — |
 | `bun` | `.bun/install/cache` | supprimer le contenu | sûr | — |
 | `goModules` | `go/pkg/mod` | outil : `go clean -modcache` | sûr | `go` |
-| `huggingface` | `.cache/huggingface` | supprimer le contenu | à vérifier | — |
+| `huggingface` | `.cache/huggingface/hub`, `.cache/huggingface/datasets`, `.cache/huggingface/xet` | supprimer le contenu | à vérifier | — |
 | `deviceSupport` | `Library/Developer/Xcode/iOS DeviceSupport` | supprimer le contenu | sûr | — |
 
 - `cachesOutils` (`~/.cache`) exclut désormais aussi `.cache/huggingface`.
@@ -178,6 +178,14 @@ terminé (analyse arrêtée) est listé avec « ≥ X », jetable un par un, mai
 (`~/go/pkg/mod`) dans son environnement, pour que la commande vide exactement
 ce qui est mesuré. Si l'utilisateur a déplacé son cache ailleurs, la racine
 `~/go/pkg/mod` est absente et l'entrée n'est pas proposée.
+
+### 8.5 Racines de `pubCache` et `huggingface` (Ruling 6)
+
+Décision du 22 décembre, revue finale : `pubCache` ne vide que `hosted` et `git`
+(jamais `bin`, `global_packages`, `credentials.json`) et `huggingface` que `hub`,
+`datasets` et `xet` (jamais `token`, `stored_tokens`, `accelerate`) : seul ce que
+l'outil retélécharge est supprimé définitivement. `cachesOutils` continue
+d'exclure tout `.cache/huggingface`.
 
 ## 9. Laissé à l'implémenteur
 

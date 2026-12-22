@@ -38,10 +38,9 @@ final class CatalogueTests: XCTestCase {
 
     func testHuggingfaceSortDesCachesOutils() {
         let c = parId()
-        XCTAssertTrue(c["cachesOutils"]!.exclusions.contains(c["huggingface"]!.racines[0]))
+        XCTAssertTrue(c["cachesOutils"]!.exclusions.contains(URL(fileURLWithPath: "/Users/test/.cache/huggingface")))
         XCTAssertTrue(c["cachesOutils"]!.exclusions.contains(c["uv"]!.racines[0]))
-        XCTAssertEqual(c["huggingface"]!.racines.map(\.path), ["/Users/test/.cache/huggingface"])
-        XCTAssertEqual(c["huggingface"]!.risque, .aVerifier)
+                XCTAssertEqual(c["huggingface"]!.risque, .aVerifier)
     }
 
     func testRacinesEtRisquesDesNouvellesEntrees() {
@@ -49,11 +48,11 @@ final class CatalogueTests: XCTestCase {
         let attendu: [String: ([String], Risque)] = [
             "gradle": ([".gradle/caches", ".gradle/wrapper/dists"], .sur),
             "cargo": ([".cargo/registry", ".cargo/git"], .sur),
-            "pubCache": ([".pub-cache"], .sur),
+            "pubCache": ([".pub-cache/hosted", ".pub-cache/git"], .sur),
             "cocoapods": ([".cocoapods/repos"], .aVerifier),
             "bun": ([".bun/install/cache"], .sur),
             "goModules": (["go/pkg/mod"], .sur),
-            "huggingface": ([".cache/huggingface"], .aVerifier),
+            "huggingface": ([".cache/huggingface/hub", ".cache/huggingface/datasets", ".cache/huggingface/xet"], .aVerifier),
             "deviceSupport": (["Library/Developer/Xcode/iOS DeviceSupport"], .sur),
         ]
         for (id, (racines, risque)) in attendu {
@@ -82,7 +81,7 @@ final class CatalogueTests: XCTestCase {
 
     func testExclusionsCroisees() {
         let c = Dictionary(uniqueKeysWithValues: catalogue().map { ($0.id, $0) })
-        XCTAssertEqual(c["cachesOutils"]!.exclusions, c["uv"]!.racines + c["huggingface"]!.racines)
+        XCTAssertEqual(c["cachesOutils"]!.exclusions, c["uv"]!.racines + [URL(fileURLWithPath: "/Users/test/.cache/huggingface")])
         XCTAssertEqual(c["cachesApplications"]!.exclusions, c["homebrew"]!.racines)
     }
 
@@ -132,5 +131,11 @@ final class CatalogueTests: XCTestCase {
             XCTAssertFalse(e.libelle.isEmpty, e.id)
             XCTAssertFalse(e.explication.isEmpty, e.id)
         }
+    }
+
+    func testGoModcacheDeLOutilEstLaRacineDuCatalogue() {
+        let h = URL(fileURLWithPath: "/Users/test")
+        let racine = Catalogue.standard(home: h).first { $0.id == "goModules" }!.racines[0].path
+        XCTAssertEqual(OutilCommande.goNettoieModules.environnementSupplementaire(home: h)["GOMODCACHE"], racine)
     }
 }

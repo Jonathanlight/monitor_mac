@@ -54,7 +54,7 @@ final class AffichageTailleTests: XCTestCase {
 
     func testCheminProjetRelatifSansNodeModules() {
         XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/a/b/node_modules", racineId: "/r"), "a/b")
-        XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/node_modules", racineId: "/r"), ".")
+        XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/node_modules", racineId: "/r"), "~")
     }
 
     func testTitreToutAccordEnNombre() {
@@ -68,5 +68,15 @@ final class AffichageTailleTests: XCTestCase {
     func testLibelleSansTailleSiTotalNul() {
         XCTAssertEqual(AffichageTaille.libelleNodeModules(nombre: 2, octets: 0), "node_modules (2)")
         XCTAssertTrue(AffichageTaille.libelleNodeModules(nombre: 2, octets: 5_000_000).contains(" — "))
+    }
+
+    func testLibelleAvecDossiersPartiels() {
+        let x = AffichageTaille.texte(octets: 5_000_000)
+        XCTAssertEqual(AffichageTaille.libelleNodeModules(nombre: 3, octets: 5_000_000, complets: 2),
+                       "node_modules (3, dont 2 complets) — \(x)")
+        XCTAssertEqual(AffichageTaille.libelleNodeModules(nombre: 3, octets: 0, complets: 1),
+                       "node_modules (3, dont 1 complet)")
+        XCTAssertEqual(AffichageTaille.libelleNodeModules(nombre: 3, octets: 5_000_000, complets: 3),
+                       "node_modules (3) — \(x)")
     }
 }

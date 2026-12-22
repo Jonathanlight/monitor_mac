@@ -92,7 +92,7 @@ affiché (sûr / à vérifier / lecture seule).
 | Cache uv | `~/.cache/uv` | outil : `uv cache prune` | sûr |
 | Cache npm | `~/.npm` | outil : `npm cache clean --force` | sûr |
 | Cache Homebrew | `~/Library/Caches/Homebrew` | supprimer le contenu (pas `brew cleanup -s`, qui touche `/opt/homebrew/Cellar`, hors du dossier personnel) | sûr |
-| Autres caches d'outils | `~/.cache/*` hors `uv` | supprimer le contenu, par sous-dossier | sûr |
+| Autres caches d'outils | `~/.cache/*` hors `uv` et Hugging Face | supprimer le contenu, par sous-dossier | sûr |
 | Caches d'applications | `~/Library/Caches` hors Homebrew | supprimer le contenu (§8.3) | sûr |
 | Journaux | `~/Library/Logs` | supprimer le contenu | sûr |
 | Corbeille | `~/.Trash` | vider | à vérifier |

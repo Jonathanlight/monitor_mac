@@ -47,8 +47,8 @@ public enum AffichageTaille {
             if chemin.hasPrefix(prefixe) { chemin = String(chemin.dropFirst(prefixe.count)) }
         }
         if chemin.hasSuffix("/node_modules") { chemin = String(chemin.dropLast("/node_modules".count)) }
-        else if chemin == "node_modules" { chemin = "." }
-        return chemin.isEmpty ? "." : chemin
+        else if chemin == "node_modules" { chemin = "" }
+        return chemin.isEmpty ? "~" : chemin
     }
 
     /// Titre de confirmation de « Tout mettre a la Corbeille » : accord en nombre.
@@ -57,8 +57,15 @@ public enum AffichageTaille {
         return "Mettre \(dossiers) node_modules (\(texte(octets: octets))) à la Corbeille ?"
     }
 
-    /// Libelle du bouton d'en-tete ; sans taille si le total jetable est nul.
-    public static func libelleNodeModules(nombre: Int, octets: Int64) -> String {
-        octets == 0 ? "node_modules (\(nombre))" : "node_modules (\(nombre)) — " + texte(octets: octets)
+    /// Libelle du bouton d'en-tete ; sans taille si le total jetable est nul, et avec le
+    /// nombre de dossiers complets quand certains sont partiels.
+    public static func libelleNodeModules(nombre: Int, octets: Int64, complets: Int? = nil) -> String {
+        let compte: String
+        if let complets, complets < nombre {
+            compte = "\(nombre), dont \(complets) complet" + (complets > 1 ? "s" : "")
+        } else {
+            compte = "\(nombre)"
+        }
+        return octets == 0 ? "node_modules (\(compte))" : "node_modules (\(compte)) — " + texte(octets: octets)
     }
 }

@@ -198,6 +198,14 @@ public final class ExplorateurModele: ObservableObject {
                 self.racine?.retirer(id: id)
                 // Les node_modules releves sous l'element jete partent avec lui.
                 nodeModules.removeAll { $0.id == id || $0.id.hasPrefix(id + "/") }
+                // Un element jete a l'interieur d'un node_modules en reduit la taille.
+                if let i = nodeModules.firstIndex(where: { id.hasPrefix($0.id + "/") }) {
+                    let e = nodeModules[i]
+                    nodeModules[i] = DossierNodeModules(id: e.id, url: e.url,
+                                                        taille: max(0, e.taille - noeud.taille),
+                                                        complet: e.complet)
+                    nodeModules.sort { $0.taille != $1.taille ? $0.taille > $1.taille : $0.id < $1.id }
+                }
                 tronquerChemin()
             }
             if let parentId {

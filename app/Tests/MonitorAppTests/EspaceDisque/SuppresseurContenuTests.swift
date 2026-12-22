@@ -150,4 +150,31 @@ final class SuppresseurContenuTests: XCTestCase {
         XCTAssertFalse(texte.contains("MonitorApp"), texte)
         XCTAssertTrue(SuppresseurContenu.Echec.racineLienSymbolique("/x").localizedDescription.contains("lien symbolique"))
     }
+
+    func testPubEtHuggingFaceGardentOutilsGlobauxEtJetons() throws {
+        let e = Catalogue.standard(home: racine)
+        try ecrire(".pub-cache/hosted/p/x.bin", octets: 3000)
+        try ecrire(".pub-cache/git/g/x.bin", octets: 3000)
+        try ecrire(".pub-cache/bin/x", octets: 100)
+        try ecrire(".pub-cache/global_packages/y/z", octets: 100)
+        try ecrire(".cache/huggingface/hub/m/w.bin", octets: 3000)
+        try ecrire(".cache/huggingface/datasets/d/w.bin", octets: 3000)
+        try ecrire(".cache/huggingface/xet/c/w.bin", octets: 3000)
+        try ecrire(".cache/huggingface/token", octets: 50)
+        for id in ["pubCache", "huggingface"] {
+            let em = try XCTUnwrap(e.first { $0.id == id })
+            _ = try SuppresseurContenu().vider(racines: em.racines, exclusions: em.exclusions)
+        }
+        func existe(_ c: String) -> Bool {
+            FileManager.default.fileExists(atPath: racine.appendingPathComponent(c).path)
+        }
+        XCTAssertTrue(existe(".pub-cache/bin/x"))
+        XCTAssertTrue(existe(".pub-cache/global_packages/y/z"))
+        XCTAssertTrue(existe(".cache/huggingface/token"))
+        for c in [".pub-cache/hosted/p/x.bin", ".pub-cache/git/g/x.bin",
+                  ".cache/huggingface/hub/m/w.bin", ".cache/huggingface/datasets/d/w.bin",
+                  ".cache/huggingface/xet/c/w.bin"] {
+            XCTAssertFalse(existe(c), c)
+        }
+    }
 }

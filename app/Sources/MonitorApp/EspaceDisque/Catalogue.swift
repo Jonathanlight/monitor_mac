@@ -153,7 +153,7 @@ public enum Catalogue {
             Emplacement(
                 id: "gradle",
                 libelle: "Cache Gradle",
-                explication: "Dépendances et distributions Gradle. Elles sont retéléchargées à la prochaine compilation.",
+                explication: "Dépendances et distributions Gradle. Elles sont retéléchargées à la prochaine compilation. Fermez Android Studio ou arrêtez le démon Gradle avant de nettoyer.",
                 racines: [sous(".gradle/caches"), sous(".gradle/wrapper/dists")],
                 exclusions: [],
                 action: .supprimerContenu,
@@ -175,8 +175,8 @@ public enum Catalogue {
             Emplacement(
                 id: "pubCache",
                 libelle: "Cache Pub (Dart et Flutter)",
-                explication: "Paquets Dart et Flutter téléchargés. Ils sont retéléchargés au prochain « pub get ».",
-                racines: [sous(".pub-cache")],
+                explication: "Paquets Dart et Flutter téléchargés par pub. Ils sont retéléchargés au prochain « pub get » ; les outils activés globalement sont conservés.",
+                racines: [sous(".pub-cache/hosted"), sous(".pub-cache/git")],
                 exclusions: [],
                 action: .supprimerContenu,
                 risque: .sur,
@@ -186,7 +186,7 @@ public enum Catalogue {
             Emplacement(
                 id: "cocoapods",
                 libelle: "Dépôt CocoaPods",
-                explication: "Copie locale des spécifications de pods. Le prochain « pod install » la recrée, plus lentement.",
+                explication: "Copie locale des spécifications de pods. Le prochain « pod install » la recrée, plus lentement ; les dépôts privés ne reviennent que si le Podfile en déclare la « source ».",
                 racines: [sous(".cocoapods/repos")],
                 exclusions: [],
                 action: .supprimerContenu,
@@ -219,8 +219,8 @@ public enum Catalogue {
             Emplacement(
                 id: "huggingface",
                 libelle: "Hugging Face : modèles et jeux de données",
-                explication: "Modèles et jeux de données téléchargés par les bibliothèques Hugging Face, souvent plusieurs Go. Ils sont retéléchargés au prochain usage.",
-                racines: [cacheHuggingface],
+                explication: "Modèles et jeux de données téléchargés par les bibliothèques Hugging Face, souvent plusieurs Go. Ils sont retéléchargés au prochain usage ; votre jeton de connexion et vos réglages sont conservés.",
+                racines: [sous(".cache/huggingface/hub"), sous(".cache/huggingface/datasets"), sous(".cache/huggingface/xet")],
                 exclusions: [],
                 action: .supprimerContenu,
                 risque: .aVerifier,
@@ -230,7 +230,7 @@ public enum Catalogue {
             Emplacement(
                 id: "deviceSupport",
                 libelle: "Symboles d'appareils iOS",
-                explication: "Symboles copiés depuis vos iPhone et iPad. Xcode les recopie à la prochaine connexion de l'appareil.",
+                explication: "Symboles copiés depuis vos iPhone et iPad. Xcode les recopie à la prochaine connexion de l'appareil, sauf ceux des versions d'iOS que l'appareil n'a plus : les anciens rapports de plantage deviennent plus difficiles à lire.",
                 racines: [sous("Library/Developer/Xcode/iOS DeviceSupport")],
                 exclusions: [],
                 action: .supprimerContenu,

@@ -88,7 +88,8 @@ struct ExplorateurView: View {
                 }
                 if boutonNodeModulesActif {
                     Button(AffichageTaille.libelleNodeModules(nombre: modele.nodeModules.count,
-                                                              octets: modele.totalNodeModulesJetables)) {
+                                                              octets: modele.totalNodeModulesJetables,
+                                                              complets: modele.nodeModules.filter(\.complet).count)) {
                         feuilleNodeModules = true
                     }
                 }
