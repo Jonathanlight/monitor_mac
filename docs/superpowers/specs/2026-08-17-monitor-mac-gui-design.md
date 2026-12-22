@@ -188,8 +188,8 @@ Chaque composant est testable seul : `Sampler` accepte n'importe quel
 > Le tri de la liste et l'âge des mesures sont précisés par l'amendement §16.2
 > et §16.3.
 
-Fenêtre à deux onglets : **Surveillance** et **Espace disque**. L'onglet
-Surveillance compte quatre zones, de haut en bas :
+Fenêtre à trois onglets : **Surveillance**, **Espace disque** et **Explorateur**.
+L'onglet Surveillance compte quatre zones, de haut en bas :
 
 1. **Jauges** — CPU (segments utilisateur/noyau distincts), LOAD, RAM, SWAP,
    THRM. Chacune avec sa sparkline des dernières minutes.
@@ -216,6 +216,17 @@ rendu est mesuré après coup, jamais estimé.
 > §4 à §8). Le bouton « Vider les caches » n'existe plus dans la barre
 > d'actions (même document, §8.3) : elle ne garde que « Libérer la mémoire »
 > et les autres actions du point 4.
+
+L'onglet **Explorateur** analyse le dossier personnel à la demande. Il affiche
+les éléments triés par taille décroissante, qu'on parcourt en descendant d'un
+niveau. Pour chaque élément, on peut l'afficher dans le Finder ou le mettre à la
+Corbeille, après confirmation. Les éléments protégés (dossiers standard de
+premier niveau, fichiers cachés comme `~/.ssh`, données d'apps sous
+`~/Library`) ne proposent que l'affichage dans le Finder.
+
+> Le parcours, les actions et les règles de cet onglet sont décrits dans la
+> conception du 22 décembre 2026
+> (`docs/superpowers/specs/2026-12-22-explorateur-disque-design.md`).
 
 ## 7. Privilèges
 
