@@ -56,7 +56,8 @@ struct ExplorateurView: View {
         VStack(spacing: 12) {
             Text("Explorateur de disque").font(.title2)
             Text("Le parcours de votre dossier personnel peut durer plusieurs minutes. "
-                 + "macOS peut vous demander l'accès au Bureau, aux Documents et aux Téléchargements.")
+                 + "macOS peut vous demander l'accès au Bureau, aux Documents et aux Téléchargements, "
+                 + "ou aux données d'autres apps.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 480)
@@ -168,7 +169,8 @@ struct ExplorateurView: View {
                 switch action {
                 case .corbeille:
                     Button("Mettre à la Corbeille") {
-                        titreDialogue = "Mettre « \(noeud.nom) » (\(formaterTaille(noeud))) à la Corbeille ?"
+                        let detail = AffichageTaille.estNonMesure(noeud) ? "taille inconnue" : AffichageTaille.texte(pour: noeud)
+                        titreDialogue = "Mettre « \(noeud.nom) » (\(detail)) à la Corbeille ?"
                         aJeter = noeud
                     }
                 case .gereParCatalogue:
@@ -244,22 +246,11 @@ private struct LigneNoeud: View {
             Text("Taille inconnue").font(.caption).foregroundStyle(.secondary)
         } else {
             HStack(spacing: 4) {
-                Text(formaterTaille(noeud)).monospacedDigit()
-                if noeud.etat == .incomplet {
+                Text(AffichageTaille.texte(pour: noeud)).monospacedDigit()
+                if noeud.etat == .incomplet, !AffichageTaille.estNonMesure(noeud) {
                     Text("incomplet").font(.caption).foregroundStyle(.orange)
                 }
             }
         }
     }
-}
-
-/// Unites decimales, jamais « Zero » ; « ≥ » si la taille n'est qu'un minimum.
-private func formaterTaille(_ noeud: Noeud) -> String {
-    // Une mesure en cours n'a pas de taille : jamais un nombre.
-    if noeud.etat == .enCours { return "mesure en cours" }
-    let f = ByteCountFormatter()
-    f.countStyle = .file
-    f.allowsNonnumericFormatting = false
-    let texte = f.string(fromByteCount: noeud.taille)
-    return noeud.minimum ? "≥ " + texte : texte
 }

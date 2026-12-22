@@ -1,0 +1,45 @@
+import XCTest
+@testable import MonitorApp
+
+final class AffichageTailleTests: XCTestCase {
+    private func noeud(genre: GenreNoeud = .dossier, taille: Int64 = 0, etat: EtatNoeud = .complet,
+                       minimum: Bool = false, enfants: [Noeud] = []) -> Noeud {
+        Noeud(id: "/x", url: URL(fileURLWithPath: "/x"), nom: "x", genre: genre,
+              taille: taille, etat: etat, minimum: minimum, enfants: enfants)
+    }
+
+    func testEnCours() {
+        XCTAssertEqual(AffichageTaille.texte(pour: noeud(etat: .enCours)), "Mesure en cours…")
+    }
+
+    func testJamaisMesureNeMontreAucunNombre() {
+        let n = noeud(etat: .incomplet, minimum: true)
+        XCTAssertTrue(AffichageTaille.estNonMesure(n))
+        XCTAssertEqual(AffichageTaille.texte(pour: n), "Non mesuré")
+    }
+
+    func testIncompletMesureResteUnMinimum() {
+        let texte = AffichageTaille.texte(pour: noeud(taille: 5_000_000, etat: .incomplet, minimum: true))
+        XCTAssertTrue(texte.hasPrefix("≥ "), texte)
+        XCTAssertFalse(AffichageTaille.estNonMesure(noeud(taille: 5_000_000, etat: .incomplet, minimum: true)))
+    }
+
+    func testIncompletAvecEnfantsNEstPasNonMesure() {
+        let enfant = noeud(genre: .fichier, taille: 0)
+        XCTAssertFalse(AffichageTaille.estNonMesure(noeud(etat: .incomplet, minimum: true, enfants: [enfant])))
+    }
+
+    func testEtatsSansTaille() {
+        XCTAssertEqual(AffichageTaille.texte(pour: noeud(etat: .accesRefuse, minimum: true)), "Accès refusé par macOS")
+        XCTAssertEqual(AffichageTaille.texte(pour: noeud(etat: .illisible, minimum: true)), "Taille inconnue")
+        XCTAssertEqual(AffichageTaille.texte(pour: noeud(genre: .nuage)), "Stockage en ligne — non analysé")
+    }
+
+    func testNormalEtMinimum() {
+        let normal = AffichageTaille.texte(pour: noeud(taille: 2_000_000))
+        XCTAssertFalse(normal.hasPrefix("≥"))
+        XCTAssertTrue(normal.contains("2"), normal)
+        let mini = AffichageTaille.texte(pour: noeud(taille: 2_000_000, minimum: true))
+        XCTAssertEqual(mini, "≥ " + normal)
+    }
+}
