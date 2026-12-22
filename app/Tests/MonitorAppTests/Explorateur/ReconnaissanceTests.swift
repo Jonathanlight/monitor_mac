@@ -61,6 +61,15 @@ final class ReconnaissanceTests: XCTestCase {
         XCTAssertNil(r.reconnaitre(noeud("Desktop/mes_node_modules")))
     }
 
+    func testNodeModulesDOutilsNonReconnus() {
+        XCTAssertNil(r.reconnaitre(noeud(".nvm/versions/node/v20/lib/node_modules")))
+        XCTAssertNil(r.reconnaitre(noeud(".vscode/extensions/x/node_modules")))
+        XCTAssertNil(r.reconnaitre(noeud("Library/x/node_modules")))
+        XCTAssertNil(r.reconnaitre(noeud("Desktop/App.app/Contents/node_modules")))
+        XCTAssertNil(r.reconnaitre(noeud("x/node_modules", racine: URL(fileURLWithPath: "/tmp"))))
+        XCTAssertNotNil(r.reconnaitre(noeud("Desktop/p/node_modules")))
+    }
+
     func testRacineLieeSymboliquement() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("reco-\(UUID().uuidString)")

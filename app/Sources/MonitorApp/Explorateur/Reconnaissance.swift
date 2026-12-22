@@ -65,9 +65,22 @@ public struct ReconnaisseurExplorateur: Sendable {
             }
         }
         if noeud.genre == .dossier, noeud.url.standardizedFileURL.lastPathComponent == "node_modules" {
-            return Self.nodeModules
+            // Toute base ou le noeud est sous la racine doit l'accepter ; au moins une doit le placer sous la racine.
+            let relatifs = candidats.compactMap { Self.composantsRelatifs($0.0, a: $0.1) }
+            if !relatifs.isEmpty, !relatifs.contains(where: { Self.estZoneOutil(composants: $0) }) {
+                return Self.nodeModules
+            }
         }
         return nil
+    }
+
+    /// Vrai si le chemin (composants relatifs a la racine) n'est pas une dependance de projet :
+    /// racine elle-meme, element cache de premier niveau, `Library`, ou interieur d'un paquet `.app`.
+    /// Reutilise par le parcours des `node_modules` (spec 8.1).
+    static func estZoneOutil(composants: [String]) -> Bool {
+        guard let premier = composants.first else { return true }
+        if premier.hasPrefix(".") || premier == "Library" { return true }
+        return composants.contains { $0.hasSuffix(".app") }
     }
 
     private static func composantsRelatifs(_ chemin: String, a racine: String) -> [String]? {
