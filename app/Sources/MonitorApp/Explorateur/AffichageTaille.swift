@@ -50,4 +50,15 @@ public enum AffichageTaille {
         else if chemin == "node_modules" { chemin = "." }
         return chemin.isEmpty ? "." : chemin
     }
+
+    /// Titre de confirmation de « Tout mettre a la Corbeille » : accord en nombre.
+    public static func titreTout(nombre: Int, octets: Int64) -> String {
+        let dossiers = nombre == 1 ? "1 dossier" : "\(nombre) dossiers"
+        return "Mettre \(dossiers) node_modules (\(texte(octets: octets))) à la Corbeille ?"
+    }
+
+    /// Libelle du bouton d'en-tete ; sans taille si le total jetable est nul.
+    public static func libelleNodeModules(nombre: Int, octets: Int64) -> String {
+        octets == 0 ? "node_modules (\(nombre))" : "node_modules (\(nombre)) — " + texte(octets: octets)
+    }
 }

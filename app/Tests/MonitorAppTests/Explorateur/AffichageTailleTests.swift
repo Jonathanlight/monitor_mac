@@ -56,4 +56,17 @@ final class AffichageTailleTests: XCTestCase {
         XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/a/b/node_modules", racineId: "/r"), "a/b")
         XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/node_modules", racineId: "/r"), ".")
     }
+
+    func testTitreToutAccordEnNombre() {
+        let x = AffichageTaille.texte(octets: 5_000_000)
+        XCTAssertEqual(AffichageTaille.titreTout(nombre: 1, octets: 5_000_000),
+                       "Mettre 1 dossier node_modules (\(x)) à la Corbeille ?")
+        XCTAssertEqual(AffichageTaille.titreTout(nombre: 3, octets: 5_000_000),
+                       "Mettre 3 dossiers node_modules (\(x)) à la Corbeille ?")
+    }
+
+    func testLibelleSansTailleSiTotalNul() {
+        XCTAssertEqual(AffichageTaille.libelleNodeModules(nombre: 2, octets: 0), "node_modules (2)")
+        XCTAssertTrue(AffichageTaille.libelleNodeModules(nombre: 2, octets: 5_000_000).contains(" — "))
+    }
 }

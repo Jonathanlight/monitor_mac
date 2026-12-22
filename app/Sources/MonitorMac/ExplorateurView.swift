@@ -87,8 +87,8 @@ struct ExplorateurView: View {
                     Button("Analyser à nouveau") { modele.analyser() }
                 }
                 if boutonNodeModulesActif {
-                    Button("node_modules (\(modele.nodeModules.count)) — "
-                           + AffichageTaille.texte(octets: modele.totalNodeModulesJetables)) {
+                    Button(AffichageTaille.libelleNodeModules(nombre: modele.nodeModules.count,
+                                                              octets: modele.totalNodeModulesJetables)) {
                         feuilleNodeModules = true
                     }
                 }
@@ -317,17 +317,19 @@ private struct NodeModulesSheet: View {
             HStack(spacing: 8) {
                 if enCours { ProgressView().controlSize(.small) }
                 Button("Tout mettre à la Corbeille") {
-                    titreDialogue = "Mettre \(nbCompletes) dossiers node_modules "
-                        + "(\(AffichageTaille.texte(octets: modele.totalNodeModulesJetables))) à la Corbeille ?"
+                    titreDialogue = AffichageTaille.titreTout(nombre: nbCompletes,
+                                                              octets: modele.totalNodeModulesJetables)
                     demande = .tout
                 }
                     .disabled(enCours || nbCompletes == 0)
                 Spacer()
                 Button("Fermer", action: fermer).keyboardShortcut(.cancelAction)
+                    .disabled(enCours)
             }
         }
         .padding()
         .frame(minWidth: 560, minHeight: 380)
+        .interactiveDismissDisabled(enCours)
         .confirmationDialog(
             titreDialogue,
             isPresented: Binding(get: { demande != nil }, set: { if !$0 { demande = nil } }),
