@@ -38,6 +38,8 @@ public struct Parcoureur: Sendable {
                                          .isRegularFileKey, .totalFileAllocatedSizeKey,
                                          .volumeIdentifierKey]
 
+    static let clesEnsemble = Set(cles)
+
     public let racine: URL
     let seuil: Int64
     let horloge: @Sendable () -> ContinuousClock.Instant
@@ -58,6 +60,17 @@ public struct Parcoureur: Sendable {
         withoutActuallyEscaping(evenement) { emettre in
             Session(parcoureur: self, jeton: jeton, emettre: emettre).parcourirRacine()
         }
+    }
+}
+
+/// Petits fichiers d'un dossier, cumules sans creer de noeud.
+private struct Petits {
+    var cumul: Int64 = 0
+    var nombre = 0
+    mutating func ajouter(_ taille: Int64) { cumul += taille; nombre += 1 }
+    func noeud(url: URL, id: String) -> Noeud {
+        Noeud(id: id + "#autres", url: url, nom: Parcoureur.nomAutres, genre: .autres(nombre: nombre),
+              taille: cumul, etat: .complet, minimum: false, enfants: [])
     }
 }
 
@@ -148,12 +161,15 @@ private final class Session {
         }
 
         var enfants: [Noeud] = []
+        var petits = Petits()
         var annule = false
         for u in urls {
             if jeton.estAnnule { annule = true; break }
             switch classer(u, parentId: id) {
             case nil: continue
-            case .feuille(let n)?: enfants.append(n)
+            case .feuille(let n)?:
+                // Petit fichier : fondu tout de suite, sans creer de noeud.
+                if n.genre == .fichier, n.taille < p.seuil { petits.ajouter(n.taille) } else { enfants.append(n) }
             case let .dossier(du, did, dnom, dpaquet)?:
                 guard let n = parcourirDossier(du, id: did, nom: dnom, paquet: dpaquet) else { continue }
                 enfants.append(n)
@@ -164,11 +180,12 @@ private final class Session {
         let etat: EtatNoeud = annule ? .incomplet : .complet
         if paquet {
             // Mesure comme un dossier, presente comme un seul element.
+            if petits.nombre > 0 { enfants.append(petits.noeud(url: url, id: id)) }
             let n = Noeud.assembler(id: id, url: url, nom: nom, genre: .paquet, etat: etat, enfants: enfants)
             return Noeud(id: id, url: url, nom: nom, genre: .paquet, taille: n.taille,
                          etat: etat, minimum: n.minimum, enfants: [])
         }
-        return assembler(url: url, id: id, nom: nom, etat: etat, enfants: enfants)
+        return assembler(url: url, id: id, nom: nom, etat: etat, enfants: enfants, petits: petits)
     }
 
     func lister(_ url: URL) -> Listing {
@@ -183,7 +200,7 @@ private final class Session {
 
     /// Classe une entree ; nil = ignoree (lien, autre volume, ni dossier ni fichier regulier, disparue).
     func classer(_ url: URL, parentId: String) -> Entree? {
-        guard let v = try? url.resourceValues(forKeys: Set(Parcoureur.cles)) else { return nil }
+        guard let v = try? url.resourceValues(forKeys: Parcoureur.clesEnsemble) else { return nil }
         if v.isSymbolicLink == true { return nil }
         let nom = url.lastPathComponent
         let id = parentId == "/" ? "/" + nom : parentId + "/" + nom
@@ -205,10 +222,11 @@ private final class Session {
     /// Dossier termine (ou interrompu) : enfants sous le seuil fondus dans « Autres elements ».
     /// Toujours gardes : au-dessus du seuil, `minimum` (refus, illisible, incomplet ou
     /// descendant tel, sinon le « >= » perdrait sa cause) et `.nuage`.
-    func assembler(url: URL, id: String, nom: String, etat: EtatNoeud, enfants: [Noeud]) -> Noeud {
+    func assembler(url: URL, id: String, nom: String, etat: EtatNoeud, enfants: [Noeud],
+                   petits: Petits = Petits()) -> Noeud {
         var gardes: [Noeud] = []
-        var cumul: Int64 = 0
-        var nombre = 0
+        var cumul: Int64 = petits.cumul
+        var nombre = petits.nombre
         for e in enfants {
             if e.taille >= p.seuil || e.minimum || e.genre == .nuage {
                 gardes.append(e)

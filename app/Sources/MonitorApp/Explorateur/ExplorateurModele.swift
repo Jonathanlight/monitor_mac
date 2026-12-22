@@ -112,7 +112,7 @@ public final class ExplorateurModele: ObservableObject {
     private func terminer(_ resultat: Noeud, generation gen: Int, jeton: JetonAnnulation) {
         guard gen == generation, parcoursEnCours else { return }
         racine = resultat
-        phase = jeton.estAnnule ? .arrete : .termine
+        phase = resultat.etat == .incomplet ? .arrete : .termine
         self.jeton = nil
         tronquerChemin()
     }
