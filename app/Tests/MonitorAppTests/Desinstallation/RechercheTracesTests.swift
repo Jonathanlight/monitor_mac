@@ -25,11 +25,13 @@ final class RechercheTracesTests: XCTestCase {
 
     // MARK: - Aides
 
+    /// Signature verifiee par defaut : les tests de correspondance portent
+    /// sur autre chose (Ruling 8 a ses propres tests).
     private func app(_ identifiant: String?, nom: String = "X", team: String? = nil,
-                     chemin: String = "/Applications/X.app") -> ApplicationInstallee {
+                     chemin: String = "/Applications/X.app", signee: Bool = true) -> ApplicationInstallee {
         ApplicationInstallee(id: chemin, url: URL(fileURLWithPath: chemin), nom: nom,
                              identifiant: identifiant, version: nil, teamID: team,
-                             appartientAUtilisateur: true)
+                             appartientAUtilisateur: true, signatureVerifiee: signee)
     }
 
     @discardableResult
@@ -183,6 +185,52 @@ final class RechercheTracesTests: XCTestCase {
         XCTAssertTrue(r.traces.allSatisfy {
             $0.confiance == .aVerifier("une autre copie de cette app reste installée ; ses réglages sont partagés") && !$0.cocheeParDefaut
         })
+    }
+
+    // MARK: - Ruling 8 : signature et portee
+
+    func testSignatureNonVerifieeAucuneTraceSure() throws {
+        try fichier("Library/Preferences/com.x.app.plist")
+        try dossier("Library/Caches/com.x.app")
+        try dossier("Library/Group Containers/group.com.x.app")
+        try dossier("Library/Caches/com.x.app", sous: systeme)
+        let r = rechercher(app("com.x.app", signee: false))
+        XCTAssertEqual(r.traces.count, 4)
+        XCTAssertTrue(r.traces.allSatisfy {
+            $0.confiance == .aVerifier("signature de l'app non vérifiée") && !$0.cocheeParDefaut
+        })
+    }
+
+    func testPrecedenceDesRaisons() throws {
+        try fichier("Library/Preferences/com.x.app.plist")
+        // Autre copie avant signature.
+        let a = app("com.x.app", chemin: "/Applications/X.app", signee: false)
+        let b = app("com.x.app", chemin: "/Users/u/Applications/X.app")
+        XCTAssertEqual(trace(rechercher(a, toutes: [a, b]), "com.x.app.plist")?.confiance,
+                       .aVerifier("une autre copie de cette app reste installée ; ses réglages sont partagés"))
+        // Signature avant identifiant inhabituel.
+        try fichier("Library/Preferences/com.x.plist")
+        XCTAssertEqual(trace(rechercher(app("com.x", signee: false)), "com.x.plist")?.confiance,
+                       .aVerifier("signature de l'app non vérifiée"))
+        XCTAssertEqual(trace(rechercher(app("com.x")), "com.x.plist")?.confiance,
+                       .aVerifier("identifiant inhabituel"))
+        // Signature avant « appartient peut-etre a ».
+        try fichier("Library/Preferences/com.x.app.pro.plist")
+        let base = app("com.x.app", signee: false)
+        let pro = app("com.x.app.pro", nom: "Pro", chemin: "/Applications/Pro.app")
+        XCTAssertEqual(trace(rechercher(base, toutes: [base, pro]), "com.x.app.pro.plist")?.confiance,
+                       .aVerifier("signature de l'app non vérifiée"))
+    }
+
+    func testTraceSystemeSureJamaisCocheeParDefaut() throws {
+        try dossier("Library/Caches/com.x.app", sous: systeme)
+        try dossier("Library/Caches/com.x.app")
+        let r = rechercher(app("com.x.app"))
+        let sys = try XCTUnwrap(r.traces.first { $0.portee == .systeme })
+        let cpt = try XCTUnwrap(r.traces.first { $0.portee == .compte })
+        XCTAssertEqual(sys.confiance, .sure)
+        XCTAssertFalse(sys.cocheeParDefaut)
+        XCTAssertTrue(cpt.cocheeParDefaut)
     }
 
     func testAppSansIdentifiantAucuneTraceSure() throws {

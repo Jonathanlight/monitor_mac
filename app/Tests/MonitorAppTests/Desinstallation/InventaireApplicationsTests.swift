@@ -119,9 +119,34 @@ final class InventaireApplicationsTests: XCTestCase {
         XCTAssertFalse(autre.lister()[0].appartientAUtilisateur)
     }
 
+    func testSignatureVerifieeInjectee() throws {
+        try creerApp("S.app", plist: ["CFBundleIdentifier": "x.s.app"])
+        try creerApp("N.app", plist: ["CFBundleName": "N"])
+        final class Appels: @unchecked Sendable {
+            let verrou = NSLock(); var recus: [String?] = []
+        }
+        let appels = Appels()
+        let vrai = InventaireApplications(racines: [racine], identifiantPropre: nil, lireTeamID: { _ in nil },
+                                          proprietaire: { _ in nil },
+                                          verifierSignature: { _, id in
+                                              appels.verrou.lock(); appels.recus.append(id); appels.verrou.unlock()
+                                              return true })
+        let faux = InventaireApplications(racines: [racine], identifiantPropre: nil, lireTeamID: { _ in nil },
+                                          proprietaire: { _ in nil }, verifierSignature: { _, _ in false })
+        let listeVraie = vrai.lister()
+        XCTAssertEqual(listeVraie.first { $0.nom == "S" }?.signatureVerifiee, true)
+        // Sans identifiant : jamais verifiee, le verificateur n'est pas consulte.
+        XCTAssertEqual(listeVraie.first { $0.nom == "N" }?.signatureVerifiee, false)
+        XCTAssertEqual(appels.recus, ["x.s.app"])
+        XCTAssertTrue(faux.lister().allSatisfy { !$0.signatureVerifiee })
+    }
+
     func testImplementationsReellesSurFauxAppNeCrashentPas() throws {
         let app = try creerApp("R.app", plist: ["CFBundleIdentifier": "x.r"])
         XCTAssertNil(InventaireApplications.teamIDReel(app))
+        // Paquet non signe : signature non verifiee.
+        XCTAssertFalse(InventaireApplications.signatureVerifieeReelle(app, "x.r"))
+        XCTAssertFalse(InventaireApplications.signatureVerifieeReelle(app, nil))
         XCTAssertEqual(InventaireApplications.proprietaireReel(app), getuid())
     }
 

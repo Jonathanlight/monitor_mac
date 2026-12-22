@@ -39,6 +39,10 @@ public final class DesinstallationModele: ObservableObject {
     /// Generation et app de la recherche publiee.
     private var rechercheGeneration: Int?
     private var rechercheApp: ApplicationInstallee.ID?
+    /// Ids retires apres une desinstallation, dans l'ordre ; `retraits` en est
+    /// le nombre (un `charger` ne retient que ceux retires depuis son debut).
+    private var retirees: [(id: ApplicationInstallee.ID, chemin: String)] = []
+    private var retraits: Int { retirees.count }
 
     public init(inventaire: InventaireApplications = .init(),
                 rechercheTraces: RechercheTraces = .init(
@@ -60,9 +64,16 @@ public final class DesinstallationModele: ObservableObject {
         let gen = generationChargement
         chargementEnCours = true
         let inventaire = self.inventaire
-        let apps = await Task.detached { inventaire.lister() }.value
+        let retraitsAvant = retraits
+        let liste = await Task.detached { inventaire.lister() }.value
         guard gen == generationChargement else { return }
-        // Une app en cours de desinstallation reste listee jusqu'au bilan.
+        // Une app retiree par une desinstallation finie pendant la lecture ne
+        // ressuscite pas : la lecture a pu la voir avant son depart.
+        // Compare par id et par chemin : l'id d'un paquet parti pendant la
+        // lecture peut etre normalise autrement (lien du parent non resolu).
+        let depuis = retirees.suffix(retraits - retraitsAvant)
+        let ids = Set(depuis.map(\.id)), chemins = Set(depuis.map(\.chemin))
+        let apps = liste.filter { !ids.contains($0.id) && !chemins.contains($0.url.standardizedFileURL.path) }
         applications = apps
         tailles = tailles.filter { id, _ in apps.contains { $0.id == id } }
         let mesureur = self.mesureur
@@ -77,17 +88,25 @@ public final class DesinstallationModele: ObservableObject {
 
     /// Filtree par nom (sans egard a la casse), triee par taille decroissante ;
     /// les apps non mesurees en fin, dans l'ordre de l'inventaire (par nom).
+    /// Les copies d'un meme identifiant restent cote a cote (spec 9.2) : les
+    /// groupes sont tries par leur plus grosse copie, puis chaque groupe par taille.
     public func applicationsAffichees(filtre: String) -> [ApplicationInstallee] {
         let texte = filtre.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtrees = texte.isEmpty
             ? applications
             : applications.filter { $0.nom.localizedCaseInsensitiveContains(texte) }
         let rang = Dictionary(filtrees.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return filtrees.sorted { a, b in
-            let ta = octets(tailles[a.id]), tb = octets(tailles[b.id])
+        let cle: (ApplicationInstallee) -> String = { $0.identifiant.map { "i:" + $0 } ?? "a:" + $0.id }
+        var groupes: [String: [ApplicationInstallee]] = [:]
+        for app in filtrees { groupes[cle(app), default: []].append(app) }
+        let parTaille: (ApplicationInstallee, ApplicationInstallee) -> Bool = { a, b in
+            let ta = self.octets(self.tailles[a.id]), tb = self.octets(self.tailles[b.id])
             if ta != tb { return (ta ?? -1) > (tb ?? -1) }
             return rang[a.id, default: 0] < rang[b.id, default: 0]
         }
+        // Chaque groupe trie : son premier element est sa plus grosse copie.
+        let tries = groupes.values.map { $0.sorted(by: parTaille) }
+        return tries.sorted { parTaille($0[0], $1[0]) }.flatMap { $0 }
     }
 
     /// Une autre app listee porte le meme identifiant (spec 9.2).
@@ -175,6 +194,20 @@ public final class DesinstallationModele: ObservableObject {
         return tracesCochees.allSatisfy { octets(taillesTraces[$0.id]) != nil }
     }
 
+    /// Chemins systeme qui iront a la Corbeille, relatifs a / : l'app si elle
+    /// n'appartient pas a l'utilisateur, puis les traces systeme cochees.
+    public var cheminsSystemeCoches: [String] {
+        var chemins: [String] = []
+        if let id = selection, let app = applications.first(where: { $0.id == id }),
+           !app.appartientAUtilisateur {
+            chemins.append(app.url.path)
+        }
+        for trace in tracesCochees where trace.portee == .systeme {
+            chemins.append("/" + trace.emplacement + "/" + trace.url.lastPathComponent)
+        }
+        return chemins
+    }
+
     /// La recherche publiee est celle de la selection courante.
     public var pretPourDesinstaller: Bool {
         guard !enCours, let id = selection, peutDesinstaller(id), recherche != nil else { return false }
@@ -204,6 +237,7 @@ public final class DesinstallationModele: ObservableObject {
         if bilan.deplaces > 0 && !existe {
             applications.removeAll { $0.id == id }
             tailles[id] = nil
+            retirees.append((id, app.url.standardizedFileURL.path))
             if selection == id {
                 // Invalide aussi toute recherche ou mesure encore en vol.
                 generationSelection += 1
@@ -233,11 +267,15 @@ public final class DesinstallationModele: ObservableObject {
         "Désinstaller « \(nom) » ?"
     }
 
-    public static func texteConfirmation(nombre: Int, taille: String, complete: Bool) -> String {
+    /// Les chemins systeme suivent le texte, un par ligne (Ruling 8).
+    public static func texteConfirmation(nombre: Int, taille: String, complete: Bool,
+                                         cheminsSysteme: [String] = []) -> String {
         let montant = complete ? taille : "au moins \(taille)"
         let sujet = nombre > 1 ? "\(nombre) éléments (\(montant)) iront" : "\(nombre) élément (\(montant)) ira"
-        return "\(sujet) à la Corbeille. Les éléments système demandent votre mot de passe ; "
+        let texte = "\(sujet) à la Corbeille. Les éléments système demandent votre mot de passe ; "
             + "les services restent actifs jusqu'au redémarrage."
+        guard !cheminsSysteme.isEmpty else { return texte }
+        return texte + "\n\n" + cheminsSysteme.joined(separator: "\n")
     }
 
     /// « desinstallee » seulement si le bilan est complet.

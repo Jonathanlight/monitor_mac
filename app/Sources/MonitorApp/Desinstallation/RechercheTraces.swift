@@ -16,7 +16,9 @@ public struct Trace: Identifiable, Equatable, Sendable {
     public let estService: Bool    // .plist sous LaunchAgents/LaunchDaemons
     public let estLien: Bool
     public let estDossier: Bool
-    public var cocheeParDefaut: Bool { confiance == .sure }
+    /// Sure et dans le compte : un element systeme n'est jamais coche
+    /// d'office (Ruling 8), quelle que soit la confiance.
+    public var cocheeParDefaut: Bool { confiance == .sure && portee == .compte }
 
     public init(id: String, url: URL, emplacement: String, portee: Portee, confiance: Confiance,
                 estService: Bool, estLien: Bool, estDossier: Bool) {
@@ -95,6 +97,7 @@ public struct RechercheTraces: Sendable {
     static let raisonEditeur = "conteneur partagé par l'éditeur"
     static let raisonAutreCopie = "une autre copie de cette app reste installée ; ses réglages sont partagés"
     static let raisonIdentifiantInhabituel = "identifiant inhabituel"
+    static let raisonSignature = "signature de l'app non vérifiée"
     static func raisonImbrique(_ nom: String) -> String { "appartient peut-être à \(nom)" }
 
     private let racineCompte: URL
@@ -205,6 +208,10 @@ public struct RechercheTraces: Sendable {
                     return Self.correspondSure(nom, identifiant: id, groupe: groupe)
                 }
                 .max { ($0.identifiant?.count ?? 0) < ($1.identifiant?.count ?? 0) }
+            // Identifiant seulement declare : n'importe quelle app peut se
+            // dire com.autre.editeur (Ruling 8). Passe avant les autres raisons,
+            // apres « autre copie » (appliquee par l'appelant).
+            guard app.signatureVerifiee else { return .aVerifier(Self.raisonSignature) }
             // Identifiant mal forme (ex. "com", "com.google") : prefixe trop large.
             guard Self.estIdentifiantBienForme(identifiant) else {
                 return .aVerifier(Self.raisonIdentifiantInhabituel)

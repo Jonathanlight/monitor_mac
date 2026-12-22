@@ -83,7 +83,8 @@ final class DesinstalleurTests: XCTestCase {
                                                       format: .xml, options: 0)
         try info.write(to: contents.appendingPathComponent("Info.plist"))
         return ApplicationInstallee(id: url.path, url: url, nom: "Exemple", identifiant: self.identifiant,
-                                    version: "1.0", teamID: nil, appartientAUtilisateur: possede)
+                                    version: "1.0", teamID: nil, appartientAUtilisateur: possede,
+                                    signatureVerifiee: true)
     }
 
     @discardableResult

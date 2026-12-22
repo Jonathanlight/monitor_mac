@@ -10,9 +10,13 @@ public struct ApplicationInstallee: Identifiable, Equatable, Sendable {
     public let version: String?      // CFBundleShortVersionString
     public let teamID: String?
     public let appartientAUtilisateur: Bool   // proprietaire du .app == utilisateur courant
+    /// Signature valide et identifiant de signature egal a l'identifiant du
+    /// bundle. Faux : l'identifiant est seulement declare, aucune trace n'est
+    /// sure (Ruling 8).
+    public let signatureVerifiee: Bool
 
     public init(id: String, url: URL, nom: String, identifiant: String?, version: String?,
-                teamID: String?, appartientAUtilisateur: Bool) {
+                teamID: String?, appartientAUtilisateur: Bool, signatureVerifiee: Bool = false) {
         self.id = id
         self.url = url
         self.nom = nom
@@ -20,6 +24,7 @@ public struct ApplicationInstallee: Identifiable, Equatable, Sendable {
         self.version = version
         self.teamID = teamID
         self.appartientAUtilisateur = appartientAUtilisateur
+        self.signatureVerifiee = signatureVerifiee
     }
 }
 
@@ -28,16 +33,19 @@ public struct InventaireApplications: Sendable {
     private let identifiantPropre: String?
     private let lireTeamID: @Sendable (URL) -> String?
     private let proprietaire: @Sendable (URL) -> uid_t?
+    private let verifierSignature: @Sendable (URL, String?) -> Bool
 
     public init(racines: [URL] = [URL(fileURLWithPath: "/Applications"),
                                   FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")],
                 identifiantPropre: String? = Bundle.main.bundleIdentifier,
                 lireTeamID: @escaping @Sendable (URL) -> String? = InventaireApplications.teamIDReel,
-                proprietaire: @escaping @Sendable (URL) -> uid_t? = InventaireApplications.proprietaireReel) {
+                proprietaire: @escaping @Sendable (URL) -> uid_t? = InventaireApplications.proprietaireReel,
+                verifierSignature: @escaping @Sendable (URL, String?) -> Bool = InventaireApplications.signatureVerifieeReelle) {
         self.racines = racines
         self.identifiantPropre = identifiantPropre
         self.lireTeamID = lireTeamID
         self.proprietaire = proprietaire
+        self.verifierSignature = verifierSignature
     }
 
     /// Apps directement sous chaque racine et un niveau de sous-dossier non-.app ;
@@ -105,7 +113,8 @@ public struct InventaireApplications: Sendable {
             id: id, url: url, nom: nom, identifiant: identifiant,
             version: info["CFBundleShortVersionString"] as? String,
             teamID: lireTeamID(url),
-            appartientAUtilisateur: proprietaire(url) == getuid())
+            appartientAUtilisateur: proprietaire(url) == getuid(),
+            signatureVerifiee: identifiant != nil && verifierSignature(url, identifiant))
     }
 
     public static func teamIDReel(_ url: URL) -> String? {
@@ -117,6 +126,28 @@ public struct InventaireApplications: Sendable {
                 == errSecSuccess,
               let dict = infos as? [String: Any] else { return nil }
         return dict[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    /// Signature valide (`SecStaticCodeCheckValidity`) et identifiant de
+    /// signature egal a l'identifiant du bundle. Sans identifiant, non signee
+    /// ou signature invalide : faux. Ad hoc : l'identifiant de signature est
+    /// choisi librement par qui signe, il ne prouve rien ; faux aussi.
+    public static func signatureVerifieeReelle(_ url: URL, _ identifiant: String?) -> Bool {
+        guard let identifiant, !identifiant.isEmpty else { return false }
+        var statique: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &statique) == errSecSuccess,
+              let code = statique,
+              SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess
+        else { return false }
+        var infos: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &infos)
+                == errSecSuccess,
+              let dict = infos as? [String: Any] else { return false }
+        if let drapeaux = (dict[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value,
+           drapeaux & SecCodeSignatureFlags.adhoc.rawValue != 0 {
+            return false
+        }
+        return dict[kSecCodeInfoIdentifier as String] as? String == identifiant
     }
 
     public static func proprietaireReel(_ url: URL) -> uid_t? {

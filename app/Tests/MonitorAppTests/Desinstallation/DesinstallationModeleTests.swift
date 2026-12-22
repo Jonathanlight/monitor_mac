@@ -97,9 +97,34 @@ final class DesinstallationModeleTests: XCTestCase {
         return url
     }
 
-    private func inventaire() -> InventaireApplications {
+    /// Signature reputee verifiee : ces tests portent sur le modele (Ruling 8
+    /// a ses propres tests). `porte` permet de bloquer la lecture.
+    private func inventaire(porte: Porte? = nil) -> InventaireApplications {
         InventaireApplications(racines: [applications], identifiantPropre: nil,
-                               lireTeamID: { _ in nil }, proprietaire: { _ in getuid() })
+                               lireTeamID: { _ in nil },
+                               proprietaire: { _ in porte?.passer(); return getuid() },
+                               verifierSignature: { _, _ in true })
+    }
+
+    /// Bloque la lecture de l'inventaire (fil detache) tant qu'elle est fermee.
+    final class Porte: @unchecked Sendable {
+        private let verrou = NSLock()
+        private let ouverture = DispatchSemaphore(value: 0)
+        private var _fermee = false
+        private var _atteinte = false
+        var atteinte: Bool { verrou.lock(); defer { verrou.unlock() }; return _atteinte }
+        func fermer() { verrou.lock(); _fermee = true; _atteinte = false; verrou.unlock() }
+        func ouvrir() {
+            verrou.lock(); let etait = _fermee; _fermee = false; verrou.unlock()
+            if etait { ouverture.signal() }
+        }
+        func passer() {
+            verrou.lock()
+            guard _fermee else { verrou.unlock(); return }
+            _atteinte = true
+            verrou.unlock()
+            ouverture.wait()
+        }
     }
 
     private func recherche() -> RechercheTraces {
@@ -110,10 +135,11 @@ final class DesinstallationModeleTests: XCTestCase {
 
     private func modele(corbeille: CorbeilleFactice = CorbeilleFactice(),
                         lot: LotInterdit = LotInterdit(),
-                        arret: ArretApplication? = nil) -> DesinstallationModele {
+                        arret: ArretApplication? = nil,
+                        porte: Porte? = nil) -> DesinstallationModele {
         let r = recherche()
         let d = Desinstalleur(recherche: r, arret: arret ?? sansProcessus, corbeille: corbeille, lot: lot)
-        return DesinstallationModele(inventaire: inventaire(), rechercheTraces: r, desinstalleur: d)
+        return DesinstallationModele(inventaire: inventaire(porte: porte), rechercheTraces: r, desinstalleur: d)
     }
 
     /// Chemin normalise par realpath du parent (qui existe encore apres un
@@ -157,6 +183,41 @@ final class DesinstallationModeleTests: XCTestCase {
         XCTAssertEqual(m.applicationsAffichees(filtre: "o").map(\.nom), ["Grosse", "Moyenne"])
     }
 
+    func testCopiesDuMemeIdentifiantCoteACote() async throws {
+        try paquet("Alpha", identifiant: "com.exemple.a", octets: 2_000_000)
+        try paquet("Beta", identifiant: "com.exemple.b", octets: 1_000_000)
+        // Copie d'Alpha, petite, dans un sous-dossier.
+        let sous = applications.appendingPathComponent("Ancien")
+        let copie = sous.appendingPathComponent("Zeta.app/Contents")
+        try FileManager.default.createDirectory(at: copie, withIntermediateDirectories: true)
+        let info = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleName": "Zeta", "CFBundleIdentifier": "com.exemple.a"], format: .xml, options: 0)
+        try info.write(to: copie.appendingPathComponent("Info.plist"))
+        let m = modele()
+        await m.charger()
+        XCTAssertEqual(m.applicationsAffichees(filtre: "").map(\.nom), ["Alpha", "Zeta", "Beta"])
+    }
+
+    func testChargerNeRessuscitePasUneAppDesinstalleePendantLaLecture() async throws {
+        try paquet("Exemple", identifiant: "com.exemple.app")
+        try paquet("Autre", identifiant: "com.exemple.autre")
+        let porte = Porte()
+        let m = modele(porte: porte)
+        await m.charger()
+        let idApp = try id("Exemple", dans: m)
+        await m.choisir(idApp)
+        // Relecture bloquee apres avoir vu les deux paquets sur le disque.
+        porte.fermer()
+        let relecture = Task { await m.charger() }
+        while !porte.atteinte { try await Task.sleep(nanoseconds: 1_000_000) }
+        await m.desinstaller()
+        XCTAssertFalse(m.applications.contains { $0.id == idApp })
+        porte.ouvrir()
+        await relecture.value
+        XCTAssertEqual(m.applications.map(\.nom), ["Autre"])
+        XCTAssertNil(m.tailles[idApp])
+    }
+
     // MARK: - Choix
 
     func testChoisirCocheLesSuresSeulement() async throws {
@@ -184,6 +245,23 @@ final class DesinstallationModeleTests: XCTestCase {
         XCTAssertEqual(m.tailleCochee, tailleApp + tSure)
         m.cochees = []
         XCTAssertEqual(m.tailleCochee, tailleApp)
+    }
+
+    func testTraceSystemeSureNonCocheeEtListeeALaConfirmation() async throws {
+        try paquet("Exemple", identifiant: "com.exemple.app")
+        try trace("Library/Caches/com.exemple.app", sous: compte)
+        try trace("Library/LaunchDaemons/com.exemple.app.plist", sous: systeme)
+        let m = modele()
+        await m.charger()
+        await m.choisir(try id("Exemple", dans: m))
+        let r = try XCTUnwrap(m.recherche)
+        let sys = try XCTUnwrap(r.traces.first { $0.portee == .systeme })
+        XCTAssertEqual(sys.confiance, .sure)
+        XCTAssertFalse(m.cochees.contains(sys.id))
+        XCTAssertEqual(m.cochees.count, 1)
+        XCTAssertTrue(m.cheminsSystemeCoches.isEmpty)
+        m.cochees.insert(sys.id)
+        XCTAssertEqual(m.cheminsSystemeCoches, ["/Library/LaunchDaemons/com.exemple.app.plist"])
     }
 
     func testChoisirUneAutreAppEffaceLaRechercheDeLaPrecedente() async throws {
@@ -384,6 +462,12 @@ final class DesinstallationModeleTests: XCTestCase {
                        "3 éléments (au moins 10 Mo) iront à la Corbeille. Les éléments système demandent votre mot de passe ; "
                        + "les services restent actifs jusqu'au redémarrage.")
         XCTAssertEqual(DesinstallationModele.titreConfirmation(nom: "Exemple"), "Désinstaller « Exemple » ?")
+        XCTAssertEqual(DesinstallationModele.texteConfirmation(
+                           nombre: 3, taille: "10 Mo", complete: true,
+                           cheminsSysteme: ["/Applications/X.app", "/Library/LaunchDaemons/com.x.plist"]),
+                       "3 éléments (10 Mo) iront à la Corbeille. Les éléments système demandent votre mot de passe ; "
+                       + "les services restent actifs jusqu'au redémarrage.\n\n"
+                       + "/Applications/X.app\n/Library/LaunchDaemons/com.x.plist")
     }
 
     func testTitreIssue() {

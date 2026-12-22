@@ -151,7 +151,8 @@ struct ApplicationsView: View {
             Text(DesinstallationModele.texteConfirmation(
                 nombre: modele.tracesCochees.count + 1,
                 taille: formaterTaille(modele.tailleCochee),
-                complete: modele.tailleCocheeComplete))
+                complete: modele.tailleCocheeComplete,
+                cheminsSysteme: modele.cheminsSystemeCoches))
         }
     }
 
@@ -214,6 +215,7 @@ struct ApplicationsView: View {
         var body: some View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Toggle("", isOn: $cochee).labelsHidden()
+                    .accessibilityLabel("Mettre à la Corbeille \(cheminRelatif)")
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(cheminRelatif)
