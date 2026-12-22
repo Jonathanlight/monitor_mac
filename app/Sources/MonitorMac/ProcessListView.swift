@@ -100,11 +100,17 @@ struct ProcessListView: View {
                 Divider()
                 ForEach(classement) { p in
                     GridRow {
+                        // Largeurs minimales : sans elles, les colonnes
+                        // bougeaient des que le nombre de chiffres changeait.
                         Text("\(p.pid)").monospacedDigit().foregroundStyle(.secondary)
+                            .frame(minWidth: 60, alignment: .trailing)
                         nom(p).frame(maxWidth: .infinity, alignment: .leading)
                         Text(String(format: "%.1f %%", p.cpu)).monospacedDigit()
+                            .frame(minWidth: 60, alignment: .trailing)
                         Text("\(p.memMB) Mo").monospacedDigit()
+                            .frame(minWidth: 80, alignment: .trailing)
                         Text(String(format: "%.1f", p.score)).monospacedDigit()
+                            .frame(minWidth: 50, alignment: .trailing)
                         // Ni bouton ni texte pour un processus protege ou non
                         // possede : le cadenas dans la colonne "Processus" dit
                         // deja pourquoi il n'y a rien a cliquer ici.
@@ -116,6 +122,8 @@ struct ProcessListView: View {
                                 .disabled(pidsEnCours.contains(p.pid))
                         }
                     }
+                    // VoiceOver lit la ligne d'un bloc, comme dans le `Table`.
+                    .accessibilityElement(children: .combine)
                 }
             }
             .frame(minHeight: 240, alignment: .top)

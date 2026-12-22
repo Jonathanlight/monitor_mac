@@ -59,6 +59,8 @@ pas.
 3. **Une grille au lieu du `Table`** pour les dix processus.
 4. **Une notification par tour** : le `Sampler` n'a plus de `@Published` et
    envoie une seule fois `objectWillChange` par tour de jauge (sept avant).
+   La scène est une `Window` unique : la pause est un seul état, une seconde
+   fenêtre ne doit pas pouvoir exister.
 5. **Pause de l'affichage, jamais de la mesure** : quand la fenêtre n'est pas
    visible (`NSWindow.occlusionState` : réduite, masquée, recouverte) ou qu'un
    autre onglet est affiché, le `Sampler` continue de mesurer et de remplir
@@ -86,7 +88,11 @@ Même machine, fenêtre visible, 5 minutes après une minute de chauffe :
 La pause d'affichage (fenêtre cachée, autre onglet) est couverte par des tests
 du `Sampler`, pas par une mesure de l'app.
 
-## 6. Risque accepté
+## 6. Risques acceptés
 
-La cause du bridage peut afficher une alerte thermique jusqu'à 30 s après
+- Les onglets autres que la Surveillance, une fois ouverts puis masqués,
+  continuent de se redessiner pendant leurs propres travaux (mesure du disque,
+  parcours, calcul des tailles), là où le `TabView` les détachait. Leur coût
+  n'existe que pendant ces travaux, jamais en continu.
+- La cause du bridage peut afficher une alerte thermique jusqu'à 30 s après
 qu'elle a été effacée, ou l'ignorer 30 s après son enregistrement.

@@ -43,7 +43,12 @@ struct MonitorMacApp: App {
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("Monitor Mac") {
+        // `Window`, pas `WindowGroup` : une seule fenetre, garantie par la
+        // scene elle-meme (ni Cmd+N, ni onglets de fenetre, ni fusion). La
+        // pause d'affichage du `Sampler` est un seul etat ; une seconde
+        // fenetre visible aurait pu rester figee pendant que la premiere
+        // etait cachee.
+        Window("Monitor Mac", id: "principale") {
             ContentView(sampler: sampler, espaceDisque: espaceDisque, explorateur: explorateur,
                         desinstallation: desinstallation)
                 .frame(minWidth: 900, minHeight: 640)
@@ -148,24 +153,20 @@ struct ContentView: View {
             // retombait dans la meme fuite que le `TabView` (registres de
             // suivi jamais liberes a chaque rafraichissement de la fenetre ;
             // mesure du 22 decembre).
-            BarreOnglets(selection: $onglet)
+            BarreOnglets(selection: Binding(get: { onglet }, set: { choisir($0) }))
             .padding(.vertical, 8)
             Divider()
             ZStack {
                 onglet(.surveillance) { SurveillanceView(sampler: sampler) }
                 onglet(.espaceDisque) { EspaceDisqueView(modele: espaceDisque) }
                 onglet(.explorateur) {
-                    ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { onglet = .espaceDisque })
+                    ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { choisir(.espaceDisque) })
                 }
                 onglet(.applications) { ApplicationsView(modele: desinstallation) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background(ObservateurVisibilite { fenetreVisible = $0 })
-        .onChange(of: onglet) { nouveau in
-            ouverts.insert(nouveau)
-            ajusterSuspension()
-        }
         .onChange(of: fenetreVisible) { _ in ajusterSuspension() }
     }
 
@@ -182,6 +183,16 @@ struct ContentView: View {
                 .accessibilityHidden(!actif)
                 .disabled(!actif)
         }
+    }
+
+    /// Changer d'onglet, le creer s'il est nouveau et reprendre ou suspendre
+    /// l'affichage dans la meme transaction : fait apres coup (`onChange`),
+    /// un rendu montrait une zone vide, ou la Surveillance avec l'instantane
+    /// du moment ou on l'avait quittee.
+    private func choisir(_ nouveau: Onglet) {
+        ouverts.insert(nouveau)
+        onglet = nouveau
+        ajusterSuspension()
     }
 
     /// La collecte continue toujours ; seule la mise a jour de l'ecran
