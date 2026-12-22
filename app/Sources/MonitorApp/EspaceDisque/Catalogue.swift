@@ -1,0 +1,214 @@
+import Foundation
+
+/// Niveau de risque affiche pour une entree : sur, a verifier, ou lecture seule.
+public enum Risque: Sendable {
+    case sur
+    case aVerifier
+    case lectureSeule
+}
+
+/// Ce que fait le bouton d'une entree.
+public enum ActionNettoyage: Sendable, Equatable {
+    /// Supprime le contenu des racines, en epargnant les exclusions.
+    case supprimerContenu
+    /// Lance une commande d'outil (constante, jamais de shell).
+    case outil(OutilCommande)
+    /// Ouvre le dossier dans le Finder, sans rien supprimer.
+    case afficherDansFinder
+}
+
+/// Source de la mesure a blanc d'une entree, quand elle en a une.
+public enum MesureABlanc: Sendable, Equatable {
+    case simulateurs
+    case docker
+    case brew
+}
+
+/// Une ligne du diagnostic d'espace disque. Deux entrees sont egales si elles
+/// ont le meme identifiant.
+public struct Emplacement: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let libelle: String
+    /// Ce que c'est, et ce que coute la suppression.
+    public let explication: String
+    public let racines: [URL]
+    public let exclusions: [URL]
+    public let action: ActionNettoyage
+    public let risque: Risque
+    public let aBlanc: MesureABlanc?
+    /// L'action ne rend qu'une partie, et rien ne le mesure a blanc (uv).
+    public let partiel: Bool
+    /// Executable a trouver pour proposer l'entree.
+    public let outilRequis: String?
+
+    public init(id: String, libelle: String, explication: String, racines: [URL],
+                exclusions: [URL], action: ActionNettoyage, risque: Risque,
+                aBlanc: MesureABlanc?, partiel: Bool, outilRequis: String?) {
+        self.id = id
+        self.libelle = libelle
+        self.explication = explication
+        self.racines = racines
+        self.exclusions = exclusions
+        self.action = action
+        self.risque = risque
+        self.aBlanc = aBlanc
+        self.partiel = partiel
+        self.outilRequis = outilRequis
+    }
+
+    public static func == (gauche: Emplacement, droite: Emplacement) -> Bool {
+        gauche.id == droite.id
+    }
+}
+
+/// Le catalogue des emplacements proposes par defaut. Tous les chemins sont
+/// relatifs au dossier personnel passe en argument.
+public enum Catalogue {
+
+    public static func standard(home: URL) -> [Emplacement] {
+        func sous(_ chemin: String) -> URL {
+            home.appendingPathComponent(chemin)
+        }
+        let cacheUv = sous(".cache/uv")
+        let cacheBrew = sous("Library/Caches/Homebrew")
+
+        return [
+            Emplacement(
+                id: "simulateurs",
+                libelle: "Simulateurs iOS indisponibles",
+                explication: "Simulateurs dont le runtime n'est plus installé. Les supprimer "
+                    + "libère leur espace ; les simulateurs utilisés restent.",
+                racines: [sous("Library/Developer/CoreSimulator")],
+                exclusions: [],
+                action: .outil(.simctlSupprimeIndisponibles),
+                risque: .sur,
+                aBlanc: .simulateurs,
+                partiel: false,
+                outilRequis: "xcrun"),
+            Emplacement(
+                id: "deriveesXcode",
+                libelle: "Données dérivées Xcode",
+                explication: "Compilations intermédiaires et index de Xcode. Xcode les "
+                    + "reconstruit au prochain build, ce qui peut être plus lent.",
+                racines: [sous("Library/Developer/Xcode/DerivedData")],
+                exclusions: [],
+                action: .supprimerContenu,
+                risque: .sur,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: nil),
+            Emplacement(
+                id: "docker",
+                libelle: "Docker : images et conteneurs inutilisés",
+                explication: "Supprime les images et conteneurs inutilisés, sans les volumes : "
+                    + "leurs données sont conservées. Docker.raw ne rétrécit pas tout de suite ; "
+                    + "il faut ensuite réduire sa taille dans les réglages de Docker Desktop.",
+                racines: [sous("Library/Containers/com.docker.docker")],
+                exclusions: [],
+                action: .outil(.dockerPrune),
+                risque: .aVerifier,
+                aBlanc: .docker,
+                partiel: false,
+                outilRequis: "docker"),
+            Emplacement(
+                id: "uv",
+                libelle: "Cache uv",
+                explication: "Paquets Python téléchargés par uv. Les environnements existants "
+                    + "restent ; uv retéléchargera ce qui manque. Une partie seulement de "
+                    + "l'espace est récupérée, uv ne sait pas la mesurer à blanc.",
+                racines: [cacheUv],
+                exclusions: [],
+                action: .outil(.uvPrune),
+                risque: .sur,
+                aBlanc: nil,
+                partiel: true,
+                outilRequis: "uv"),
+            Emplacement(
+                id: "npm",
+                libelle: "Cache npm",
+                explication: "Archives des paquets npm déjà téléchargées. Les projets existants "
+                    + "ne sont pas touchés ; npm retéléchargera au besoin.",
+                racines: [sous(".npm")],
+                exclusions: [],
+                action: .outil(.npmNettoie),
+                risque: .sur,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: "npm"),
+            Emplacement(
+                id: "homebrew",
+                libelle: "Cache Homebrew",
+                explication: "Anciennes versions et téléchargements gardés par Homebrew. "
+                    + "Les paquets installés ne sont pas touchés.",
+                racines: [cacheBrew],
+                exclusions: [],
+                action: .outil(.brewNettoie),
+                risque: .sur,
+                aBlanc: .brew,
+                partiel: false,
+                outilRequis: "brew"),
+            Emplacement(
+                id: "cachesOutils",
+                libelle: "Autres caches d'outils",
+                explication: "Caches des outils sous ~/.cache, hors uv. Chaque sous-dossier est "
+                    + "un cache : les outils le reconstruisent au besoin.",
+                racines: [sous(".cache")],
+                exclusions: [cacheUv],
+                action: .supprimerContenu,
+                risque: .sur,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: nil),
+            Emplacement(
+                id: "cachesApplications",
+                libelle: "Caches d'applications",
+                explication: "Caches des applications sous ~/Library/Caches, hors Homebrew. "
+                    + "Les applications les reconstruisent ; un premier lancement peut être "
+                    + "plus lent.",
+                racines: [sous("Library/Caches")],
+                exclusions: [cacheBrew],
+                action: .supprimerContenu,
+                risque: .sur,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: nil),
+            Emplacement(
+                id: "journaux",
+                libelle: "Journaux",
+                explication: "Journaux des applications, dans ~/Library/Logs. Utiles pour "
+                    + "diagnostiquer un problème récent ; leur suppression est définitive.",
+                racines: [sous("Library/Logs")],
+                exclusions: [],
+                action: .supprimerContenu,
+                risque: .sur,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: nil),
+            Emplacement(
+                id: "corbeille",
+                libelle: "Corbeille",
+                explication: "Vide la Corbeille : les fichiers qu'elle contient sont supprimés "
+                    + "définitivement. Vérifiez qu'elle ne contient rien d'utile.",
+                racines: [sous(".Trash")],
+                exclusions: [],
+                action: .supprimerContenu,
+                risque: .aVerifier,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: nil),
+            Emplacement(
+                id: "telechargements",
+                libelle: "Téléchargements",
+                explication: "Dossier ~/Downloads. Rien n'est supprimé depuis cette fenêtre : "
+                    + "le bouton ouvre le dossier dans le Finder pour que vous choisissiez quoi "
+                    + "garder.",
+                racines: [sous("Downloads")],
+                exclusions: [],
+                action: .afficherDansFinder,
+                risque: .lectureSeule,
+                aBlanc: nil,
+                partiel: false,
+                outilRequis: nil),
+        ]
+    }
+}
