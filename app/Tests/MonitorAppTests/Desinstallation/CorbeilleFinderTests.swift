@@ -77,33 +77,73 @@ final class CorbeilleFinderTests: XCTestCase {
         let espion = Espion()
         let r = CorbeilleFinder(executeur: espion.executeur())
             .jeterLot([URL(fileURLWithPath: "/Library/ok"), URL(string: "relatif/x")!])
-        XCTAssertEqual(issue(r), .echec("chemin non absolu"))
+        XCTAssertEqual(issue(r), .echec("chemin refus\u{E9}"))
         XCTAssertTrue(espion.appels.isEmpty)
+    }
+
+    func testRefuseRacineEtDossierDeTeteEtNonFichier() {
+        let espion = Espion()
+        let f = CorbeilleFinder(executeur: espion.executeur())
+        for u in [URL(fileURLWithPath: "/"), URL(fileURLWithPath: "/Library"),
+                  URL(string: "https://exemple.org/a/b/c")!] {
+            XCTAssertEqual(issue(f.jeterLot([URL(fileURLWithPath: "/Library/ok/x"), u])), .echec("chemin refus\u{E9}"))
+        }
+        XCTAssertTrue(espion.appels.isEmpty)
+    }
+
+    func testLienSymboliqueRefuse() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("corbeille-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cible = dir.appendingPathComponent("cible")
+        let lien = dir.appendingPathComponent("lien")
+        try Data().write(to: cible)
+        try FileManager.default.createSymbolicLink(at: lien, withDestinationURL: cible)
+        let espion = Espion()
+        let f = CorbeilleFinder(executeur: espion.executeur())
+        XCTAssertEqual(issue(f.jeterLot([cible, lien])), .echec("lien symbolique"))
+        XCTAssertTrue(espion.appels.isEmpty)
+        XCTAssertNil(issue(f.jeterLot([cible])))
+    }
+
+    func testScriptAvecDelaiConstant() {
+        XCTAssertTrue(CorbeilleFinder.script.contains("with timeout of 600 seconds"))
+        XCTAssertTrue(CorbeilleFinder.script.contains("end timeout"))
+    }
+
+    func testCodeSeulementEnQueue() {
+        let e = Espion(sortieEchec("execution error: foo-128.plist introuvable. (-1728)"))
+        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")])),
+                       .echec("execution error: foo-128.plist introuvable. (-1728)"))
+        let f = Espion(sortieEchec("erreur -1743 au milieu (-1728)"))
+        guard case .echec? = issue(CorbeilleFinder(executeur: f.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")]))
+        else { return XCTFail("attendu echec") }
     }
 
     func testClassement1743() {
         let e = Espion(sortieEchec("execution error: Not authorized to send Apple events to Finder. (-1743)"))
-        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/x")])), .autorisationRefusee)
+        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")])), .autorisationRefusee)
     }
 
     func testClassement128() {
         let e = Espion(sortieEchec("execution error: User canceled. (-128)"))
-        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/x")])), .annule)
+        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")])), .annule)
     }
 
     func testAutreEchecPremiereLigne() {
         let e = Espion(sortieEchec("boum"))
-        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/x")])), .echec("boum"))
+        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")])), .echec("boum"))
     }
 
     func testIntrouvable() {
         let e = Espion(nil)
-        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/x")])), .echec("osascript introuvable"))
+        XCTAssertEqual(issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")])), .echec("osascript introuvable"))
     }
 
     func testDelaiDepasseEstUnEchec() {
         let e = Espion(SortieOutil(sortie: "", statut: 0, delaiDepasse: true))
-        guard case .echec? = issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/x")]))
+        guard case .echec? = issue(CorbeilleFinder(executeur: e.executeur()).jeterLot([URL(fileURLWithPath: "/Library/x")]))
         else { return XCTFail("attendu echec") }
     }
 }

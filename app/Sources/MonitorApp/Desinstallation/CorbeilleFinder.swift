@@ -8,6 +8,8 @@ public enum EchecLot: Error, Equatable, Sendable {
 }
 
 public protocol CorbeilleLot: Sendable {
+    /// Un echec peut etre PARTIEL : le Finder a pu deplacer certains elements
+    /// avant l'erreur. L'appelant doit verifier l'existence de chaque chemin ensuite.
     func jeterLot(_ urls: [URL]) -> Result<Void, EchecLot>
 }
 
@@ -23,7 +25,9 @@ public struct CorbeilleFinder: CorbeilleLot {
         "repeat with p in argv",
         "set end of lesFichiers to (POSIX file (p as text))",
         "end repeat",
+        "with timeout of 600 seconds",
         "tell application \"Finder\" to delete lesFichiers",
+        "end timeout",
         "end run",
     ]
 
@@ -38,7 +42,7 @@ public struct CorbeilleFinder: CorbeilleLot {
     public static func osascriptReel(_ arguments: [String]) -> SortieOutil? {
         guard let r = GuardedProcess.runDetaille(executable: "/usr/bin/osascript",
                                                  arguments: arguments,
-                                                 softTimeout: 120, hardTimeout: 150) else { return nil }
+                                                 softTimeout: 660, hardTimeout: 690) else { return nil }
         return SortieOutil(sortie: String(decoding: r.donnees, as: UTF8.self),
                            statut: r.statut,
                            delaiDepasse: r.delaiDepasse,
@@ -47,17 +51,27 @@ public struct CorbeilleFinder: CorbeilleLot {
 
     public func jeterLot(_ urls: [URL]) -> Result<Void, EchecLot> {
         if urls.isEmpty { return .success(()) }
+        // Fichiers locaux d'au moins 3 composantes ("/", "Library", "x") : refuse "/" et "/Library".
+        guard urls.allSatisfy({ $0.isFileURL && $0.pathComponents.count >= 3 }) else {
+            return .failure(.echec("chemin refus\u{E9}"))
+        }
         let chemins = urls.map(\.path)
         // Un chemin absolu commence par "/" : il ne peut pas passer pour une option.
         guard chemins.allSatisfy({ $0.hasPrefix("/") }) else { return .failure(.echec("chemin non absolu")) }
+        // Jamais de lien symbolique au Finder (semantique lstat : l'URL telle que donnee).
+        for url in urls where (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+            return .failure(.echec("lien symbolique"))
+        }
         var arguments: [String] = []
         for ligne in Self.script { arguments += ["-e", ligne] }
         arguments += chemins
         guard let sortie = executeur(arguments) else { return .failure(.echec("osascript introuvable")) }
         if sortie.delaiDepasse { return .failure(.echec("delai depasse")) }
         if sortie.statut == 0 { return .success(()) }
-        if sortie.erreur.contains("-1743") { return .failure(.autorisationRefusee) }
-        if sortie.erreur.contains("-128") { return .failure(.annule) }
+        // Code final seulement : "... (-128)" ; un nom de fichier contenant -128 ne compte pas.
+        let erreur = sortie.erreur.trimmingCharacters(in: .whitespacesAndNewlines)
+        if erreur.hasSuffix("(-1743)") { return .failure(.autorisationRefusee) }
+        if erreur.hasSuffix("(-128)") { return .failure(.annule) }
         return .failure(.echec(sortie.erreur))
     }
 }
