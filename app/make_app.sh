@@ -38,6 +38,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>LSApplicationCategoryType</key> <string>public.app-category.utilities</string>
     <key>LSUIElement</key>               <false/>
     <key>NSHighResolutionCapable</key>   <true/>
+    <key>NSAppleEventsUsageDescription</key><string>Monitor Mac demande au Finder de mettre à la Corbeille les fichiers système d'une application que vous désinstallez.</string>
 </dict>
 </plist>
 PLIST
