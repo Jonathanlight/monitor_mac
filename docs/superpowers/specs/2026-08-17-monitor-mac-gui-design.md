@@ -188,7 +188,8 @@ Chaque composant est testable seul : `Sampler` accepte n'importe quel
 > Le tri de la liste et l'âge des mesures sont précisés par l'amendement §16.2
 > et §16.3.
 
-Fenêtre unique, quatre zones de haut en bas :
+Fenêtre à deux onglets : **Surveillance** et **Espace disque**. L'onglet
+Surveillance compte quatre zones, de haut en bas :
 
 1. **Jauges** — CPU (segments utilisateur/noyau distincts), LOAD, RAM, SWAP,
    THRM. Chacune avec sa sparkline des dernières minutes.
@@ -202,6 +203,19 @@ Fenêtre unique, quatre zones de haut en bas :
 La sémantique visuelle du terminal est conservée : un processus en surcharge est
 marqué, un processus protégé est identifiable, et les deux états se cumulent — un
 processus protégé peut parfaitement être celui qui pèse.
+
+L'onglet **Espace disque** affiche l'espace libre du volume en tête, puis les
+emplacements connus de l'utilisateur (caches, simulateurs, Docker, journaux…),
+triés par taille décroissante. Chaque ligne donne la place occupée, une
+explication, un niveau de risque et une action de nettoyage confirmée ; l'espace
+rendu est mesuré après coup, jamais estimé.
+
+> Le catalogue, les actions, la mise en page et les autorisations macOS de cet
+> onglet sont décrits dans la conception du 22 décembre 2026
+> (`docs/superpowers/specs/2026-12-22-diagnostic-espace-disque-design.md`,
+> §4 à §8). Le bouton « Vider les caches » n'existe plus dans la barre
+> d'actions (même document, §8.3) : elle ne garde que « Libérer la mémoire »
+> et les autres actions du point 4.
 
 ## 7. Privilèges
 
@@ -340,6 +354,18 @@ bridage) peuvent se rafraîchir bien plus vite que la liste des processus, et il
 serait dommage de les faire attendre — les deux cadences doivent être découplées.
 Et sur une machine non bridée, ces mesures sont environ cinq fois plus basses ;
 elles décrivent le pire cas, pas le cas courant.
+
+**Autorisation « Accès complet au disque » perdue à chaque reconstruction.**
+
+L'app est signée ad hoc par `make_app.sh`, et macOS lie l'autorisation « Accès
+complet au disque » à l'empreinte du binaire. **Chaque reconstruction la fait
+perdre** : il faut la réaccorder dans Réglages › Confidentialité › Accès complet
+au disque après chaque `make_app.sh`. Tant qu'elle manque, certaines entrées de
+l'onglet Espace disque (Docker, Corbeille, Téléchargements selon les cas)
+affichent « Accès refusé par macOS » au lieu d'une taille, avec un bouton qui
+ouvre le réglage. L'app ne demande pas cet accès au démarrage. Voir la
+conception du 22 décembre 2026
+(`docs/superpowers/specs/2026-12-22-diagnostic-espace-disque-design.md`, §8.4).
 
 ## 13. Découpage de l'implémentation
 
