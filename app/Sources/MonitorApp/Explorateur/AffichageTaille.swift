@@ -27,4 +27,27 @@ public enum AffichageTaille {
         let texte = formateur.string(fromByteCount: noeud.taille)
         return noeud.minimum ? "≥ " + texte : texte
     }
+
+    /// Taille d'un `node_modules` releve : « ≥ X » tant qu'il n'est pas complet.
+    public static func texte(pour dossier: DossierNodeModules) -> String {
+        let texte = formateur.string(fromByteCount: dossier.taille)
+        return dossier.complet ? texte : "≥ " + texte
+    }
+
+    /// Taille brute formatee (sans « ≥ »), pour les totaux de jetables.
+    public static func texte(octets: Int64) -> String {
+        formateur.string(fromByteCount: octets)
+    }
+
+    /// Chemin du projet relatif a la racine d'analyse, sans le `/node_modules` final.
+    public static func cheminProjet(id: String, racineId: String?) -> String {
+        var chemin = id
+        if let racineId {
+            let prefixe = racineId.hasSuffix("/") ? racineId : racineId + "/"
+            if chemin.hasPrefix(prefixe) { chemin = String(chemin.dropFirst(prefixe.count)) }
+        }
+        if chemin.hasSuffix("/node_modules") { chemin = String(chemin.dropLast("/node_modules".count)) }
+        else if chemin == "node_modules" { chemin = "." }
+        return chemin.isEmpty ? "." : chemin
+    }
 }

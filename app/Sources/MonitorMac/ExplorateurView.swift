@@ -14,6 +14,7 @@ struct ExplorateurView: View {
     @State private var aJeter: Noeud?
     /// Titre garde a part : `aJeter` repasse a nil au rejet, le titre ne doit pas clignoter.
     @State private var titreDialogue = ""
+    @State private var feuilleNodeModules = false
 
     var body: some View {
         Group {
@@ -48,6 +49,9 @@ struct ExplorateurView: View {
             Text("L'espace ne sera libéré qu'en vidant la Corbeille.")
         }
         .onChange(of: modele.courant?.id) { _ in selection = nil }
+        .sheet(isPresented: $feuilleNodeModules) {
+            NodeModulesSheet(modele: modele) { feuilleNodeModules = false }
+        }
     }
 
     // MARK: - Accueil
@@ -82,6 +86,12 @@ struct ExplorateurView: View {
                 } else {
                     Button("Analyser à nouveau") { modele.analyser() }
                 }
+                if boutonNodeModulesActif {
+                    Button("node_modules (\(modele.nodeModules.count)) — "
+                           + AffichageTaille.texte(octets: modele.totalNodeModulesJetables)) {
+                        feuilleNodeModules = true
+                    }
+                }
             }
             switch modele.phase {
             case let .enCours(termines, total, dossier):
@@ -99,6 +109,11 @@ struct ExplorateurView: View {
             }
         }
         .padding(.horizontal)
+    }
+
+    private var boutonNodeModulesActif: Bool {
+        guard !modele.nodeModules.isEmpty else { return false }
+        return modele.phase == .termine || modele.phase == .arrete
     }
 
     private var filAriane: some View {
@@ -137,6 +152,10 @@ struct ExplorateurView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         LigneNoeud(noeud: noeud, plusGros: plusGros,
                                    ouvrir: { modele.ouvrir(noeud.id) })
+                        if let reco = modele.reconnaissance(pour: noeud) {
+                            (Text(reco.etiquette).bold() + Text(" — " + reco.explication))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let message = modele.messages[noeud.id] {
                             Text(message).font(.caption).foregroundStyle(.secondary)
                         }
@@ -251,6 +270,83 @@ private struct LigneNoeud: View {
                     Text("incomplet").font(.caption).foregroundStyle(.orange)
                 }
             }
+        }
+    }
+}
+
+/// Feuille des `node_modules` releves : dependances de projets, jetables a la Corbeille.
+private struct NodeModulesSheet: View {
+    @ObservedObject var modele: ExplorateurModele
+    let fermer: () -> Void
+    @State private var enCours = false
+    @State private var demande: Demande?
+    /// Titre garde a part : `demande` repasse a nil au rejet, le titre ne doit pas clignoter.
+    @State private var titreDialogue = ""
+
+    private enum Demande: Equatable {
+        case un(DossierNodeModules)
+        case tout
+    }
+
+    private var nbCompletes: Int { modele.nodeModules.filter(\.complet).count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("node_modules").font(.title2)
+            Text("Dépendances de vos projets, retéléchargées par npm install (ou yarn, pnpm, bun). "
+                 + "Les node_modules des outils installés ne sont pas listés.")
+                .font(.callout).foregroundStyle(.secondary)
+            List(modele.nodeModules) { dossier in
+                HStack(spacing: 8) {
+                    Text(AffichageTaille.cheminProjet(id: dossier.id, racineId: modele.racine?.id))
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text(AffichageTaille.texte(pour: dossier)).monospacedDigit()
+                    Button("Afficher") { NSWorkspace.shared.activateFileViewerSelecting([dossier.url]) }
+                    Button("Mettre à la Corbeille") {
+                        titreDialogue = "Mettre ce node_modules (\(AffichageTaille.texte(pour: dossier))) à la Corbeille ?"
+                        demande = .un(dossier)
+                    }
+                    .disabled(enCours)
+                }
+            }
+            .frame(minHeight: 200)
+            if let message = modele.messageNodeModules {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                if enCours { ProgressView().controlSize(.small) }
+                Button("Tout mettre à la Corbeille") {
+                    titreDialogue = "Mettre \(nbCompletes) dossiers node_modules "
+                        + "(\(AffichageTaille.texte(octets: modele.totalNodeModulesJetables))) à la Corbeille ?"
+                    demande = .tout
+                }
+                    .disabled(enCours || nbCompletes == 0)
+                Spacer()
+                Button("Fermer", action: fermer).keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 560, minHeight: 380)
+        .confirmationDialog(
+            titreDialogue,
+            isPresented: Binding(get: { demande != nil }, set: { if !$0 { demande = nil } }),
+            titleVisibility: .visible,
+            presenting: demande
+        ) { demande in
+            Button(demande == .tout ? "Tout mettre à la Corbeille" : "Mettre à la Corbeille", role: .destructive) {
+                enCours = true
+                Task {
+                    switch demande {
+                    case .un(let dossier): await modele.jeterNodeModules(dossier.id)
+                    case .tout: await modele.jeterTousNodeModules()
+                    }
+                    enCours = false
+                }
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: { _ in
+            Text("L'espace ne sera libéré qu'en vidant la Corbeille.")
         }
     }
 }

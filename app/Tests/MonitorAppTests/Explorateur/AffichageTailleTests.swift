@@ -42,4 +42,18 @@ final class AffichageTailleTests: XCTestCase {
         let mini = AffichageTaille.texte(pour: noeud(taille: 2_000_000, minimum: true))
         XCTAssertEqual(mini, "≥ " + normal)
     }
+
+    func testNodeModulesIncompletAffichePlusGrandQue() {
+        let complet = DossierNodeModules(id: "/r/p/node_modules", url: URL(fileURLWithPath: "/r/p/node_modules"),
+                                         taille: 5_000_000, complet: true)
+        let partiel = DossierNodeModules(id: "/r/p/node_modules", url: URL(fileURLWithPath: "/r/p/node_modules"),
+                                         taille: 5_000_000, complet: false)
+        XCTAssertFalse(AffichageTaille.texte(pour: complet).hasPrefix("≥"))
+        XCTAssertEqual(AffichageTaille.texte(pour: partiel), "≥ " + AffichageTaille.texte(pour: complet))
+    }
+
+    func testCheminProjetRelatifSansNodeModules() {
+        XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/a/b/node_modules", racineId: "/r"), "a/b")
+        XCTAssertEqual(AffichageTaille.cheminProjet(id: "/r/node_modules", racineId: "/r"), ".")
+    }
 }
