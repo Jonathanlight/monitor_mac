@@ -5,6 +5,15 @@ public enum EvenementParcours: Sendable {
     case debut(enfants: [Noeud])                 // enfants directs de la racine, etat .enCours, taille 0
     case enfantTermine(Noeud, termines: Int, total: Int)
     case dossierCourant(String)                  // chemin relatif, au plus 4 par seconde
+    case nodeModules(DossierNodeModules)         // `node_modules` de projet termine ou interrompu
+}
+
+/// Un `node_modules` de projet releve pendant le parcours (spec 6, 8.1, 8.4).
+public struct DossierNodeModules: Identifiable, Equatable, Sendable {
+    public let id: String       // meme forme d'id que les noeuds (chemin normalise)
+    public let url: URL
+    public let taille: Int64
+    public let complet: Bool    // false si non termine (annulation)
 }
 
 /// Jeton d'annulation partage entre le demandeur et le fil du parcours.
@@ -132,7 +141,7 @@ private final class Session {
                 enfants.append(vide(url: d.url, id: d.id, nom: d.nom, genre: genre, etat: .incomplet))
                 continue
             }
-            guard let n = parcourirDossier(d.url, id: d.id, nom: d.nom, paquet: d.paquet) else {
+            guard let n = parcourirDossier(d.url, id: d.id, nom: d.nom, paquet: d.paquet, releve: true) else {
                 // Disparu en cours de route : compte pour la progression, absent de l'arbre.
                 emettre(.enfantTermine(vide(url: d.url, id: d.id, nom: d.nom, genre: genre, etat: .complet),
                                        termines: i + 1, total: total))
@@ -148,7 +157,26 @@ private final class Session {
     // MARK: - Dossiers
 
     /// Rend nil si le dossier a disparu pendant le parcours.
-    func parcourirDossier(_ url: URL, id: String, nom: String, paquet: Bool) -> Noeud? {
+    /// `releve` : faux sous un paquet ou sous un `node_modules` (seul le premier rang est releve).
+    func parcourirDossier(_ url: URL, id: String, nom: String, paquet: Bool, releve: Bool) -> Noeud? {
+        let estNodeModules = releve && !paquet && nom == "node_modules"
+        let n = mesurerDossier(url, id: id, nom: nom, paquet: paquet,
+                               releveEnfants: releve && !paquet && !estNodeModules)
+        if estNodeModules, let n { relever(n) }
+        return n
+    }
+
+    /// Emet `.nodeModules` sauf zone d'outil (cache de premier niveau, `Library`, `.app`)
+    /// ou dossier refuse ou illisible. Interrompu : `complet` faux.
+    func relever(_ n: Noeud) {
+        guard n.etat == .complet || n.etat == .incomplet else { return }
+        let composants = relatif(n.id).split(separator: "/").map(String.init)
+        if ReconnaisseurExplorateur.estZoneOutil(composants: composants) { return }
+        emettre(.nodeModules(DossierNodeModules(id: n.id, url: n.url, taille: n.taille,
+                                                complet: n.etat == .complet)))
+    }
+
+    func mesurerDossier(_ url: URL, id: String, nom: String, paquet: Bool, releveEnfants: Bool) -> Noeud? {
         let genre: GenreNoeud = paquet ? .paquet : .dossier
         signaler(relatif(id))
         if jeton.estAnnule { return vide(url: url, id: id, nom: nom, genre: genre, etat: .incomplet) }
@@ -171,7 +199,8 @@ private final class Session {
                 // Petit fichier : fondu tout de suite, sans creer de noeud.
                 if n.genre == .fichier, n.taille < p.seuil { petits.ajouter(n.taille) } else { enfants.append(n) }
             case let .dossier(du, did, dnom, dpaquet)?:
-                guard let n = parcourirDossier(du, id: did, nom: dnom, paquet: dpaquet) else { continue }
+                guard let n = parcourirDossier(du, id: did, nom: dnom, paquet: dpaquet,
+                                               releve: releveEnfants) else { continue }
                 enfants.append(n)
                 if n.etat == .incomplet { annule = true; break }
             }

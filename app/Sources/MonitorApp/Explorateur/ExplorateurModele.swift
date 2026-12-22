@@ -105,6 +105,8 @@ public final class ExplorateurModele: ObservableObject {
             phase = .enCours(termines: max(termines, nouveauxTermines), total: nouveauTotal, dossier: dossier)
         case .dossierCourant(let courant):
             phase = .enCours(termines: termines, total: total, dossier: courant)
+        case .nodeModules:
+            break  // rempli par la vue node_modules (tache 4)
         }
         tronquerChemin()
     }

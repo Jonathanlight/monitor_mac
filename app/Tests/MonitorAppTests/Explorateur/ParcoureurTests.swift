@@ -273,4 +273,88 @@ final class ParcoureurTests: XCTestCase {
         XCTAssertEqual(r.enfants.map(\.genre), [.autres(nombre: 2)])  // d1 et d3
         XCTAssertEqual(termines(c.evenements).map(\.1), [1, 2, 3])
     }
+
+    // MARK: - Releve des node_modules
+
+    private func nodeModules(_ evts: [EvenementParcours]) -> [DossierNodeModules] {
+        evts.compactMap { if case let .nodeModules(d) = $0 { return d }; return nil }
+    }
+
+    private func idDe(_ relatif: String) -> String {
+        CheminsEspaceDisque.normalise(racine) + "/" + relatif
+    }
+
+    func testNodeModulesDeProjetReleveMemePetit() throws {
+        try ecrire("Desktop/p/node_modules/f", 100)
+        let c = Collecteur()
+        let r = parcourir { c.ajouter($0) }
+        let releves = nodeModules(c.evenements)
+        XCTAssertEqual(releves.count, 1)
+        let d = try XCTUnwrap(releves.first)
+        XCTAssertEqual(d.id, idDe("Desktop/p/node_modules"))
+        XCTAssertEqual(d.url.lastPathComponent, "node_modules")
+        XCTAssertGreaterThan(d.taille, 0)
+        XCTAssertTrue(d.complet)
+        // Mesure normale : la taille compte pour le parent (fondue sous le seuil).
+        XCTAssertGreaterThanOrEqual(r.taille, d.taille)
+    }
+
+    func testNodeModulesImbriqueUneSeuleFois() throws {
+        try ecrire("p/node_modules/a/node_modules/b/f", 20_000)
+        try ecrire("p/node_modules/a/f", 100)
+        let c = Collecteur()
+        let r = parcourir { c.ajouter($0) }
+        let releves = nodeModules(c.evenements)
+        XCTAssertEqual(releves.map(\.id), [idDe("p/node_modules")])
+        // Sa taille inclut l'imbrique, mesure normalement.
+        XCTAssertGreaterThan(releves[0].taille, 20_000)
+        let nm = try XCTUnwrap(enfant(enfant(r, "p"), "node_modules"))
+        XCTAssertEqual(nm.taille, releves[0].taille)
+    }
+
+    func testNodeModulesDOutilIgnores() throws {
+        try ecrire(".nvm/versions/node/v20/lib/node_modules/npm/f", 100)
+        try ecrire(".vscode/extensions/x/node_modules/f", 100)
+        try ecrire("Library/x/node_modules/f", 100)
+        try ecrire("App.app/Contents/Info.plist", 100)
+        try ecrire("App.app/Contents/node_modules/f", 100)
+        try ecrire("Projets/Outil.bundle/Contents/Info.plist", 100)
+        try ecrire("Projets/Outil.bundle/Contents/Resources/node_modules/f", 100)
+        try ecrire("Projets/vrai/node_modules/f", 100)
+        let c = Collecteur()
+        _ = parcourir { c.ajouter($0) }
+        // Les deux paquets sont bien vus comme tels (sinon le test ne prouverait rien).
+        for chemin in ["App.app", "Projets/Outil.bundle"] {
+            let v = try racine.appendingPathComponent(chemin).resourceValues(forKeys: [.isPackageKey])
+            XCTAssertEqual(v.isPackage, true, chemin)
+        }
+        // Le seul releve est le temoin : rien sous un element cache, Library ou un paquet.
+        XCTAssertEqual(nodeModules(c.evenements).map(\.id), [idDe("Projets/vrai/node_modules")])
+    }
+
+    func testNodeModulesRefuseNonReleve() throws {
+        try ecrire("p/node_modules/f", 100)
+        let nm = racine.appendingPathComponent("p/node_modules")
+        aRestaurer.append(nm)
+        XCTAssertEqual(chmod(nm.path, 0o000), 0)
+        let c = Collecteur()
+        let r = parcourir { c.ajouter($0) }
+        XCTAssertEqual(enfant(enfant(r, "p"), "node_modules")?.etat, .accesRefuse)
+        XCTAssertTrue(nodeModules(c.evenements).isEmpty)
+    }
+
+    func testNodeModulesInterrompu() throws {
+        try ecrire("Desktop/p/node_modules/a/f", 100)
+        try ecrire("Desktop/p/node_modules/b/f", 100)
+        let jeton = JetonAnnulation()
+        let c = Collecteur()
+        let r = parcourir(jeton: jeton, horloge: HorlogeFactice(pas: .seconds(1))) { e in
+            c.ajouter(e)
+            if case .dossierCourant("Desktop/p/node_modules/a") = e { jeton.annuler() }
+        }
+        XCTAssertEqual(r.etat, .incomplet)
+        let releves = nodeModules(c.evenements)
+        XCTAssertEqual(releves.map(\.id), [idDe("Desktop/p/node_modules")])
+        XCTAssertEqual(releves.first?.complet, false)
+    }
 }
