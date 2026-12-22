@@ -10,7 +10,11 @@ final class PolitiqueExplorateurTests: XCTestCase {
 
     func noeud(_ chemin: String, _ genre: GenreNoeud, racine: URL? = nil) -> Noeud {
         let url = chemin.isEmpty ? (racine ?? home) : (racine ?? home).appendingPathComponent(chemin)
-        return Noeud(id: url.path, url: url, nom: url.lastPathComponent, genre: genre,
+        return noeud(url: url, genre)
+    }
+
+    func noeud(url: URL, _ genre: GenreNoeud) -> Noeud {
+        Noeud(id: url.path, url: url, nom: url.lastPathComponent, genre: genre,
                      taille: 1, etat: .complet, minimum: false, enfants: [])
     }
 
@@ -51,35 +55,64 @@ final class PolitiqueExplorateurTests: XCTestCase {
         XCTAssertEqual(p.action(pour: noeud("Documents/x.pdf", .nuage)), .afficherSeulement(.nuage))
     }
 
-    func testRacineTemporaireAvecLiensSymboliques() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("politique-\(UUID().uuidString)")
+    func testRacineTemporaire() throws {
+        let tmp = try dossierTemporaire()
+        defer { try? FileManager.default.removeItem(at: tmp) }
         try FileManager.default.createDirectory(at: tmp.appendingPathComponent("Library/X/Y"),
                                                 withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmp) }
         let pol = PolitiqueExplorateur(racine: tmp, racinesCatalogue: [])
         XCTAssertEqual(pol.action(pour: noeud("", .dossier, racine: tmp)), .afficherSeulement(.racine))
-        XCTAssertEqual(pol.action(pour: noeud("Library/X", .dossier, racine: nil).withURL(tmp.appendingPathComponent("Library/X"))),
-                       .afficherSeulement(.library))
-        XCTAssertEqual(pol.action(pour: noeud("Library/X/Y", .dossier).withURL(tmp.appendingPathComponent("Library/X/Y"))),
+        XCTAssertEqual(pol.action(pour: noeud("Library/X", .dossier, racine: tmp)), .afficherSeulement(.library))
+        XCTAssertEqual(pol.action(pour: noeud("Library/X/Y", .dossier, racine: tmp)), .corbeille)
+    }
+
+    func testHorsRacine() {
+        XCTAssertEqual(p.action(pour: noeud(url: URL(fileURLWithPath: "/etc/hosts"), .fichier)),
+                       .afficherSeulement(.horsRacine))
+        XCTAssertEqual(p.action(pour: noeud(url: URL(fileURLWithPath: "/Users/testX/fichier"), .fichier)),
+                       .afficherSeulement(.horsRacine))
+    }
+
+    func testLibraryXFrereEstUnDossierNormal() {
+        XCTAssertEqual(p.action(pour: noeud("LibraryX", .dossier)), .corbeille)
+        XCTAssertEqual(p.action(pour: noeud("Library/X", .dossier)), .afficherSeulement(.library))
+    }
+
+    func testSlashFinalIgnore() {
+        XCTAssertEqual(p.action(pour: noeud(url: URL(fileURLWithPath: "/Users/test/.ssh/"), .dossier)),
+                       .afficherSeulement(.elementCache))
+        XCTAssertEqual(p.action(pour: noeud(url: URL(fileURLWithPath: "/Users/test/Desktop/projet/"), .dossier)),
                        .corbeille)
+    }
+
+    func testLienSymboliqueGardeLaProtection() throws {
+        let tmp = try dossierTemporaire()
+        let ailleurs = try dossierTemporaire()
+        defer { try? FileManager.default.removeItem(at: tmp); try? FileManager.default.removeItem(at: ailleurs) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: tmp.appendingPathComponent("autre"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: tmp.appendingPathComponent(".ssh"),
+                                  withDestinationURL: tmp.appendingPathComponent("autre"))
+        try fm.createSymbolicLink(at: tmp.appendingPathComponent("Documents"), withDestinationURL: ailleurs)
+        let pol = PolitiqueExplorateur(racine: tmp, racinesCatalogue: [])
+        XCTAssertEqual(pol.action(pour: noeud(".ssh", .dossier, racine: tmp)), .afficherSeulement(.elementCache))
+        XCTAssertEqual(pol.action(pour: noeud("Documents", .dossier, racine: tmp)), .afficherSeulement(.dossierStandard))
+    }
+
+    func dossierTemporaire() throws -> URL {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("politique-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
     }
 
     func testExplicationsNonVides() {
         let toutes: [RaisonProtection] = [.racine, .dossierStandard, .library, .elementCache,
-                                          .bibliotheque, .regroupement, .nuage, .parcoursEnCours]
+                                          .bibliotheque, .regroupement, .nuage, .parcoursEnCours, .horsRacine]
         for r in toutes { XCTAssertFalse(r.explication.isEmpty) }
     }
 
     func testCorbeilleSystemeSeConstruit() {
         let c: Corbeille = CorbeilleSysteme()
         XCTAssertNotNil(c)
-    }
-}
-
-private extension Noeud {
-    func withURL(_ u: URL) -> Noeud {
-        Noeud(id: u.path, url: u, nom: u.lastPathComponent, genre: genre, taille: taille,
-              etat: etat, minimum: minimum, enfants: enfants)
     }
 }
