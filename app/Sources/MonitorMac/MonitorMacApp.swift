@@ -38,11 +38,12 @@ struct MonitorMacApp: App {
     @StateObject private var sampler = Sampler(source: NativeSource())
     @StateObject private var espaceDisque = EspaceDisqueModele(
         catalogue: Catalogue.standard(home: URL(fileURLWithPath: NSHomeDirectory())))
+    @StateObject private var explorateur = ExplorateurModele()
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup("Monitor Mac") {
-            ContentView(sampler: sampler, espaceDisque: espaceDisque)
+            ContentView(sampler: sampler, espaceDisque: espaceDisque, explorateur: explorateur)
                 .frame(minWidth: 900, minHeight: 640)
                 .onAppear {
                     sampler.start()
@@ -64,16 +65,25 @@ struct MonitorMacApp: App {
     }
 }
 
+enum Onglet: Hashable { case surveillance, espaceDisque, explorateur }
+
 struct ContentView: View {
     @ObservedObject var sampler: Sampler
     @ObservedObject var espaceDisque: EspaceDisqueModele
+    @ObservedObject var explorateur: ExplorateurModele
+    @State private var onglet: Onglet = .surveillance
 
     var body: some View {
-        TabView {
+        TabView(selection: $onglet) {
             surveillance
                 .tabItem { Label("Surveillance", systemImage: "gauge") }
+                .tag(Onglet.surveillance)
             EspaceDisqueView(modele: espaceDisque)
                 .tabItem { Label("Espace disque", systemImage: "internaldrive") }
+                .tag(Onglet.espaceDisque)
+            ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { onglet = .espaceDisque })
+                .tabItem { Label("Explorateur", systemImage: "folder") }
+                .tag(Onglet.explorateur)
         }
     }
 

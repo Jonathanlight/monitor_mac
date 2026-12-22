@@ -14,7 +14,7 @@ struct EspaceDisqueView: View {
     @State private var aMesure = false
     @State private var aNettoyer: EspaceDisqueModele.Ligne?
 
-    private static let reglagesAccesComplet =
+    static let reglagesAccesComplet =
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
 
     private static let nomVolume: String = {
