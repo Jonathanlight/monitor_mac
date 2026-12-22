@@ -12,7 +12,8 @@ public struct ApplicationInstallee: Identifiable, Equatable, Sendable {
     public let appartientAUtilisateur: Bool   // proprietaire du .app == utilisateur courant
     /// Signature valide et identifiant de signature egal a l'identifiant du
     /// bundle. Faux : l'identifiant est seulement declare, aucune trace n'est
-    /// sure (Ruling 8).
+    /// sure (Ruling 8). Jamais lue par l'inventaire (trop lente pour toutes
+    /// les apps) : posee par le modele au choix de l'app.
     public let signatureVerifiee: Bool
 
     public init(id: String, url: URL, nom: String, identifiant: String?, version: String?,
@@ -26,6 +27,13 @@ public struct ApplicationInstallee: Identifiable, Equatable, Sendable {
         self.appartientAUtilisateur = appartientAUtilisateur
         self.signatureVerifiee = signatureVerifiee
     }
+
+    /// Copie avec le resultat de la verification de signature.
+    public func avecSignature(_ verifiee: Bool) -> ApplicationInstallee {
+        ApplicationInstallee(id: id, url: url, nom: nom, identifiant: identifiant, version: version,
+                             teamID: teamID, appartientAUtilisateur: appartientAUtilisateur,
+                             signatureVerifiee: verifiee)
+    }
 }
 
 public struct InventaireApplications: Sendable {
@@ -33,19 +41,16 @@ public struct InventaireApplications: Sendable {
     private let identifiantPropre: String?
     private let lireTeamID: @Sendable (URL) -> String?
     private let proprietaire: @Sendable (URL) -> uid_t?
-    private let verifierSignature: @Sendable (URL, String?) -> Bool
 
     public init(racines: [URL] = [URL(fileURLWithPath: "/Applications"),
                                   FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")],
                 identifiantPropre: String? = Bundle.main.bundleIdentifier,
                 lireTeamID: @escaping @Sendable (URL) -> String? = InventaireApplications.teamIDReel,
-                proprietaire: @escaping @Sendable (URL) -> uid_t? = InventaireApplications.proprietaireReel,
-                verifierSignature: @escaping @Sendable (URL, String?) -> Bool = InventaireApplications.signatureVerifieeReelle) {
+                proprietaire: @escaping @Sendable (URL) -> uid_t? = InventaireApplications.proprietaireReel) {
         self.racines = racines
         self.identifiantPropre = identifiantPropre
         self.lireTeamID = lireTeamID
         self.proprietaire = proprietaire
-        self.verifierSignature = verifierSignature
     }
 
     /// Apps directement sous chaque racine et un niveau de sous-dossier non-.app ;
@@ -113,8 +118,7 @@ public struct InventaireApplications: Sendable {
             id: id, url: url, nom: nom, identifiant: identifiant,
             version: info["CFBundleShortVersionString"] as? String,
             teamID: lireTeamID(url),
-            appartientAUtilisateur: proprietaire(url) == getuid(),
-            signatureVerifiee: identifiant != nil && verifierSignature(url, identifiant))
+            appartientAUtilisateur: proprietaire(url) == getuid())
     }
 
     public static func teamIDReel(_ url: URL) -> String? {
@@ -128,29 +132,38 @@ public struct InventaireApplications: Sendable {
         return dict[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
-    /// Signature valide (`SecStaticCodeCheckValidity`) et identifiant de
-    /// signature egal a l'identifiant du bundle. Sans identifiant, non signee
-    /// ou signature invalide : faux. Ad hoc : l'identifiant de signature est
-    /// choisi librement par qui signe, il ne prouve rien ; faux aussi.
+    /// Identite prouvee (Ruling 8, 9) : signature valide ancree chez Apple
+    /// (`anchor apple generic` : Developer ID ou App Store, jamais un
+    /// certificat fabrique), non ad hoc, Team ID non vide, et identifiant de
+    /// signature egal a l'identifiant du bundle. Toute lecture impossible :
+    /// faux. Les ressources scellees ne sont pas re-hachees
+    /// (`kSecCSDoNotValidateResources`) : l'identite vit dans le CodeDirectory.
+    /// Lecture de signature : a appeler hors du fil principal, une app a la fois.
     public static func signatureVerifieeReelle(_ url: URL, _ identifiant: String?) -> Bool {
         guard let identifiant, !identifiant.isEmpty else { return false }
         var statique: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &statique) == errSecSuccess,
-              let code = statique,
-              SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess
-        else { return false }
+              let code = statique else { return false }
+        var exigence: SecRequirement?
+        guard SecRequirementCreateWithString("anchor apple generic" as CFString, [], &exigence) == errSecSuccess,
+              let exigence else { return false }
+        let drapeauxVerification = SecCSFlags(rawValue: kSecCSDoNotValidateResources)
+        guard SecStaticCodeCheckValidity(code, drapeauxVerification, exigence) == errSecSuccess else { return false }
+        // Une seule lecture des informations, pour le Team ID, l'identifiant et les drapeaux.
         var infos: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &infos)
                 == errSecSuccess,
-              let dict = infos as? [String: Any] else { return false }
-        if let drapeaux = (dict[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value,
-           drapeaux & SecCodeSignatureFlags.adhoc.rawValue != 0 {
-            return false
-        }
+              let dict = infos as? [String: Any],
+              let drapeaux = (dict[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value
+        else { return false }
+        guard drapeaux & SecCodeSignatureFlags.adhoc.rawValue == 0 else { return false }
+        guard let equipe = dict[kSecCodeInfoTeamIdentifier as String] as? String, !equipe.isEmpty
+        else { return false }
         return dict[kSecCodeInfoIdentifier as String] as? String == identifiant
     }
 
-    public static func proprietaireReel(_ url: URL) -> uid_t? {
+    /// Copie de l'app avec le resultat de la verification de signature.
+        public static func proprietaireReel(_ url: URL) -> uid_t? {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
         return (attrs?[.ownerAccountID] as? NSNumber).map { uid_t($0.uint32Value) }
     }

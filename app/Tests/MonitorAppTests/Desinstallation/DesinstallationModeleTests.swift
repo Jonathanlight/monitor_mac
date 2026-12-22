@@ -97,13 +97,11 @@ final class DesinstallationModeleTests: XCTestCase {
         return url
     }
 
-    /// Signature reputee verifiee : ces tests portent sur le modele (Ruling 8
-    /// a ses propres tests). `porte` permet de bloquer la lecture.
+    /// `porte` permet de bloquer la lecture.
     private func inventaire(porte: Porte? = nil) -> InventaireApplications {
         InventaireApplications(racines: [applications], identifiantPropre: nil,
                                lireTeamID: { _ in nil },
-                               proprietaire: { _ in porte?.passer(); return getuid() },
-                               verifierSignature: { _, _ in true })
+                               proprietaire: { _ in porte?.passer(); return getuid() })
     }
 
     /// Bloque la lecture de l'inventaire (fil detache) tant qu'elle est fermee.
@@ -136,10 +134,15 @@ final class DesinstallationModeleTests: XCTestCase {
     private func modele(corbeille: CorbeilleFactice = CorbeilleFactice(),
                         lot: LotInterdit = LotInterdit(),
                         arret: ArretApplication? = nil,
-                        porte: Porte? = nil) -> DesinstallationModele {
+                        porte: Porte? = nil,
+                        verifier: @escaping @Sendable (URL, String?) -> Bool = { _, _ in true })
+        -> DesinstallationModele {
+        // Signature reputee verifiee par defaut : ces tests portent sur le
+        // modele ; la verification a ses propres tests.
         let r = recherche()
         let d = Desinstalleur(recherche: r, arret: arret ?? sansProcessus, corbeille: corbeille, lot: lot)
-        return DesinstallationModele(inventaire: inventaire(porte: porte), rechercheTraces: r, desinstalleur: d)
+        return DesinstallationModele(inventaire: inventaire(porte: porte), rechercheTraces: r,
+                                     desinstalleur: d, verifierSignature: verifier)
     }
 
     /// Chemin normalise par realpath du parent (qui existe encore apres un
@@ -262,6 +265,50 @@ final class DesinstallationModeleTests: XCTestCase {
         XCTAssertTrue(m.cheminsSystemeCoches.isEmpty)
         m.cochees.insert(sys.id)
         XCTAssertEqual(m.cheminsSystemeCoches, ["/Library/LaunchDaemons/com.exemple.app.plist"])
+    }
+
+    func testChoisirVerifieLaSignatureDeLAppChoisieSeulement() async throws {
+        try paquet("Exemple", identifiant: "com.exemple.app")
+        try paquet("Autre", identifiant: "com.exemple.autre")
+        try paquet("Anonyme", identifiant: nil)
+        try trace("Library/Caches/com.exemple.app", sous: compte)
+        let appels = Appels()
+        let m = modele(verifier: { url, id in appels.noter(url.lastPathComponent, id); return false })
+        await m.charger()
+        // Le chargement ne verifie rien.
+        XCTAssertTrue(appels.recus.isEmpty)
+        XCTAssertTrue(m.applications.allSatisfy { !$0.signatureVerifiee })
+        let idApp = try id("Exemple", dans: m)
+        await m.choisir(idApp)
+        XCTAssertEqual(appels.recus.map(\.0), ["Exemple.app"])
+        XCTAssertEqual(appels.recus.map(\.1), ["com.exemple.app"])
+        // Non verifiee : la trace sure devient a verifier, rien n'est coche.
+        let t = try XCTUnwrap(m.recherche?.traces.first)
+        XCTAssertEqual(t.confiance, .aVerifier("signature de l'app non vérifiée"))
+        XCTAssertTrue(m.cochees.isEmpty)
+        XCTAssertEqual(m.applications.first { $0.id == idApp }?.signatureVerifiee, false)
+        // Sans identifiant : le verificateur n'est pas consulte.
+        await m.choisir(try id("Anonyme", dans: m))
+        XCTAssertEqual(appels.recus.count, 1)
+    }
+
+    func testChoisirPoseLaSignatureVerifieeSurLApp() async throws {
+        try paquet("Exemple", identifiant: "com.exemple.app")
+        try trace("Library/Caches/com.exemple.app", sous: compte)
+        let m = modele(verifier: { _, _ in true })
+        await m.charger()
+        let idApp = try id("Exemple", dans: m)
+        await m.choisir(idApp)
+        XCTAssertEqual(m.applications.first { $0.id == idApp }?.signatureVerifiee, true)
+        XCTAssertEqual(m.recherche?.traces.first?.confiance, .sure)
+        XCTAssertEqual(m.cochees.count, 1)
+    }
+
+    final class Appels: @unchecked Sendable {
+        private let verrou = NSLock()
+        private var _recus: [(String, String?)] = []
+        var recus: [(String, String?)] { verrou.lock(); defer { verrou.unlock() }; return _recus }
+        func noter(_ nom: String, _ id: String?) { verrou.lock(); _recus.append((nom, id)); verrou.unlock() }
     }
 
     func testChoisirUneAutreAppEffaceLaRechercheDeLaPrecedente() async throws {

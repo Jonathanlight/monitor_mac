@@ -119,26 +119,46 @@ final class InventaireApplicationsTests: XCTestCase {
         XCTAssertFalse(autre.lister()[0].appartientAUtilisateur)
     }
 
-    func testSignatureVerifieeInjectee() throws {
+    /// L'inventaire ne lit jamais la signature (trop lente pour toutes les
+    /// apps) : c'est le modele qui la verifie au choix d'une app.
+    func testInventaireNePosePasLaSignature() throws {
         try creerApp("S.app", plist: ["CFBundleIdentifier": "x.s.app"])
-        try creerApp("N.app", plist: ["CFBundleName": "N"])
-        final class Appels: @unchecked Sendable {
-            let verrou = NSLock(); var recus: [String?] = []
+        let liste = inventaire().lister()
+        XCTAssertEqual(liste.count, 1)
+        XCTAssertFalse(liste[0].signatureVerifiee)
+        XCTAssertTrue(liste[0].avecSignature(true).signatureVerifiee)
+        XCTAssertEqual(liste[0].avecSignature(true).id, liste[0].id)
+    }
+
+    /// Signature ad hoc (`codesign -s -`, sans trousseau) : jamais verifiee,
+    /// meme quand l'identifiant de signature egale celui du bundle.
+    func testSignatureAdHocNonVerifiee() throws {
+        let app = try creerApp("AdHoc.app", plist: [
+            "CFBundleIdentifier": "com.exemple.adhoc", "CFBundleExecutable": "AdHoc",
+            "CFBundlePackageType": "APPL"])
+        let macos = app.appendingPathComponent("Contents/MacOS")
+        try FileManager.default.createDirectory(at: macos, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"),
+                                         to: macos.appendingPathComponent("AdHoc"))
+        let codesign = Process()
+        codesign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        codesign.arguments = ["--force", "--sign", "-", "--identifier", "com.exemple.adhoc", app.path]
+        codesign.standardOutput = FileHandle.nullDevice
+        codesign.standardError = FileHandle.nullDevice
+        do { try codesign.run() } catch { throw XCTSkip("codesign indisponible : \(error)") }
+        codesign.waitUntilExit()
+        guard codesign.terminationStatus == 0 else {
+            throw XCTSkip("codesign -s - a echoue (\(codesign.terminationStatus))")
         }
-        let appels = Appels()
-        let vrai = InventaireApplications(racines: [racine], identifiantPropre: nil, lireTeamID: { _ in nil },
-                                          proprietaire: { _ in nil },
-                                          verifierSignature: { _, id in
-                                              appels.verrou.lock(); appels.recus.append(id); appels.verrou.unlock()
-                                              return true })
-        let faux = InventaireApplications(racines: [racine], identifiantPropre: nil, lireTeamID: { _ in nil },
-                                          proprietaire: { _ in nil }, verifierSignature: { _, _ in false })
-        let listeVraie = vrai.lister()
-        XCTAssertEqual(listeVraie.first { $0.nom == "S" }?.signatureVerifiee, true)
-        // Sans identifiant : jamais verifiee, le verificateur n'est pas consulte.
-        XCTAssertEqual(listeVraie.first { $0.nom == "N" }?.signatureVerifiee, false)
-        XCTAssertEqual(appels.recus, ["x.s.app"])
-        XCTAssertTrue(faux.lister().allSatisfy { !$0.signatureVerifiee })
+        // Le paquet est bien signe (ad hoc) avec cet identifiant...
+        var statique: SecStaticCode?
+        XCTAssertEqual(SecStaticCodeCreateWithPath(app as CFURL, [], &statique), errSecSuccess)
+        var infos: CFDictionary?
+        XCTAssertEqual(SecCodeCopySigningInformation(statique!, SecCSFlags(rawValue: kSecCSSigningInformation),
+                                                     &infos), errSecSuccess)
+        XCTAssertEqual((infos as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String, "com.exemple.adhoc")
+        // ...et pourtant refuse.
+        XCTAssertFalse(InventaireApplications.signatureVerifieeReelle(app, "com.exemple.adhoc"))
     }
 
     func testImplementationsReellesSurFauxAppNeCrashentPas() throws {

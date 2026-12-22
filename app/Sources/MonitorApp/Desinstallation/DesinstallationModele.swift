@@ -29,6 +29,7 @@ public final class DesinstallationModele: ObservableObject {
     private let inventaire: InventaireApplications
     private let rechercheTraces: RechercheTraces
     private let desinstalleur: Desinstalleur
+    private let verifierSignature: @Sendable (URL, String?) -> Bool
     private let mesureur = MesureurOccupe()
 
     /// Incremente a chaque `charger` : une mesure perimee ne publie pas.
@@ -47,7 +48,10 @@ public final class DesinstallationModele: ObservableObject {
     public init(inventaire: InventaireApplications = .init(),
                 rechercheTraces: RechercheTraces = .init(
                     racineCompte: FileManager.default.homeDirectoryForCurrentUser),
-                desinstalleur: Desinstalleur? = nil) {
+                desinstalleur: Desinstalleur? = nil,
+                verifierSignature: @escaping @Sendable (URL, String?) -> Bool
+                    = InventaireApplications.signatureVerifieeReelle) {
+        self.verifierSignature = verifierSignature
         self.inventaire = inventaire
         self.rechercheTraces = rechercheTraces
         self.desinstalleur = desinstalleur
@@ -139,9 +143,16 @@ public final class DesinstallationModele: ObservableObject {
         }
         rechercheEnCours = true
         let rechercheTraces = self.rechercheTraces
+        let verifier = self.verifierSignature
         let toutes = applications
-        let resultat = await Task.detached { rechercheTraces.rechercher(pour: app, toutes: toutes) }.value
+        // Signature verifiee ici, pour l'app choisie seulement (Ruling 8),
+        // puis la recherche sur l'app qui porte le resultat.
+        let (verifiee, resultat) = await Task.detached {
+            let verifiee = app.avecSignature(app.identifiant != nil && verifier(app.url, app.identifiant))
+            return (verifiee, rechercheTraces.rechercher(pour: verifiee, toutes: toutes))
+        }.value
         guard gen == generationSelection, selection == id else { return }
+        if let i = applications.firstIndex(where: { $0.id == id }) { applications[i] = verifiee }
         recherche = resultat
         rechercheGeneration = gen
         rechercheApp = id
