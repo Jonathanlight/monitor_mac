@@ -84,4 +84,25 @@ final class NoeudTests: XCTestCase {
         XCTAssertFalse(r.minimum)
         XCTAssertEqual(r.taille, 3)
     }
+
+    func testRetirerRetrieLesAncetres() {
+        var r = arbre(["a": ["a/b": ["a/b/gros": 300]], "c": 200])
+        _ = r.retirer(id: id("a/b/gros"))
+        XCTAssertEqual(r.enfants.map(\.nom), ["c", "a"])
+    }
+
+    func testTieBreakParNom() {
+        var r = arbre(["z": 10, "b": 10])
+        r.remplacerEnfant(noeud("m", 10))
+        XCTAssertEqual(r.enfants.map(\.nom), ["b", "m", "z"])
+        _ = r.retirer(id: id("b"))
+        XCTAssertEqual(r.enfants.map(\.nom), ["m", "z"])
+    }
+
+    func testRemplacerEnfantInconnuAjoute() {
+        var r = arbre(["a": 100])
+        r.remplacerEnfant(noeud("n", 40))
+        XCTAssertEqual(r.enfants.map(\.nom), ["a", "n"])
+        XCTAssertEqual(r.taille, 140)
+    }
 }

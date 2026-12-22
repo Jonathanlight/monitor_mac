@@ -38,12 +38,14 @@ public struct Noeud: Identifiable, Equatable, Sendable {
             let retiree = enfants[i].taille
             enfants.remove(at: i)
             taille -= retiree
+            trierEnfants()
             recalculerMinimum()
             return retiree
         }
         for i in enfants.indices {
             if let retiree = enfants[i].retirer(id: cible) {
                 taille -= retiree
+                trierEnfants()
                 recalculerMinimum()
                 return retiree
             }
@@ -52,15 +54,21 @@ public struct Noeud: Identifiable, Equatable, Sendable {
     }
 
     /// Remplace l'enfant direct de meme id (publication au fil de l'eau), re-trie, recalcule taille et minimum.
+    /// Attention : un id inconnu est AJOUTE ; l'appelant doit ecarter les publications perimees.
     public mutating func remplacerEnfant(_ enfant: Noeud) {
         if let i = enfants.firstIndex(where: { $0.id == enfant.id }) {
             enfants[i] = enfant
         } else {
             enfants.append(enfant)
         }
-        enfants.sort { $0.taille > $1.taille }
+        trierEnfants()
         taille = enfants.reduce(0) { $0 + $1.taille }
         recalculerMinimum()
+    }
+
+    /// Tri deterministe : taille decroissante, puis nom croissant.
+    private mutating func trierEnfants() {
+        enfants.sort { $0.taille != $1.taille ? $0.taille > $1.taille : $0.nom < $1.nom }
     }
 
     private mutating func recalculerMinimum() {
