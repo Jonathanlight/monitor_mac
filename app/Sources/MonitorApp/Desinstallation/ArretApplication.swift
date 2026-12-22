@@ -31,6 +31,7 @@ public struct ArretApplication: Sendable {
     static let intervalleSondage: TimeInterval = 0.25
 
     private let processus: @Sendable () -> [(pid: Int32, chemin: String)]
+    private let chemin: @Sendable (Int32) -> String?
     private let demanderFermeture: @Sendable (Int32) -> Void
     private let echantillon: @Sendable (Int32) -> ProcessSample?
     private let arret: KillAction
@@ -39,6 +40,7 @@ public struct ArretApplication: Sendable {
     private let pause: @Sendable (TimeInterval) -> Void
 
     public init(processus: @escaping @Sendable () -> [(pid: Int32, chemin: String)] = ArretApplication.processusReels,
+                chemin: @escaping @Sendable (Int32) -> String? = ArretApplication.cheminReel,
                 demanderFermeture: @escaping @Sendable (Int32) -> Void = ArretApplication.fermetureReelle,
                 echantillon: @escaping @Sendable (Int32) -> ProcessSample? = ArretApplication.echantillonReel,
                 arret: KillAction = .reelle(),
@@ -46,6 +48,7 @@ public struct ArretApplication: Sendable {
                 horloge: @escaping @Sendable () -> Date = Date.init,
                 pause: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.processus = processus
+        self.chemin = chemin
         self.demanderFermeture = demanderFermeture
         self.echantillon = echantillon
         self.arret = arret
@@ -83,13 +86,29 @@ public struct ArretApplication: Sendable {
             // Pas d'echantillon : le processus est parti entre la liste et
             // la lecture. La relecture finale le confirmera ou non.
             guard let cible = echantillon(p.pid) else { continue }
+            // L'echantillon doit encore designer un processus du paquet :
+            // entre la liste et `ps`, le PID a pu etre reattribue, ou le
+            // helper a pu faire `exec` d'un binaire hors du paquet. KillAction
+            // confirmerait alors une identite qui n'est plus la notre et
+            // frapperait un tiers. Chemin relu juste avant l'arret, et nom de
+            // l'echantillon compare a celui que le chemin donne avec la
+            // normalisation de l'echantillonneur. A defaut, on ne touche a
+            // rien : la relecture finale tranche.
+            guard let relu = chemin(p.pid).map(Self.normalise),
+                  relu.hasPrefix(paquet + "/"),
+                  cible.pid == p.pid,
+                  cible.name == ProcessSampler.normalizedName(from: relu)
+            else { continue }
             switch arret.arreter(cible) {
             case .arrete, .refuse(.disparu):
                 // `.disparu` dit que la cible n'existe plus : c'est le but.
                 // La relecture finale tranche de toute facon.
                 continue
             case .refuse(let refus):
-                return .refus(refus.message(pid: p.pid))
+                // Le nom et le PID disent lequel des processus du paquet a
+                // refuse ; la liste des processus n'a pas besoin de ce
+                // prefixe, la ligne cliquee le porte deja.
+                return .refus("\(cible.name) (PID \(p.pid)) : \(refus.message(pid: p.pid))")
             }
         }
 
@@ -125,21 +144,35 @@ public struct ArretApplication: Sendable {
     public static func processusReels() -> [(pid: Int32, chemin: String)] {
         let nombre = proc_listallpids(nil, 0)
         guard nombre > 0 else { return [] }
-        // Marge : des processus peuvent naitre entre les deux appels.
-        var pids = [Int32](repeating: 0, count: Int(nombre) + 64)
-        let lus = pids.withUnsafeMutableBytes { tampon in
-            proc_listallpids(tampon.baseAddress, Int32(tampon.count))
+        // Marge : des processus peuvent naitre entre les deux appels. Un
+        // tampon rempli jusqu'au bout peut avoir ete tronque : on recommence
+        // avec le double, quelques fois au plus.
+        var capacite = Int(nombre) + 64
+        var pids: [Int32] = []
+        var lus: Int32 = 0
+        for _ in 1...4 {
+            pids = [Int32](repeating: 0, count: capacite)
+            lus = pids.withUnsafeMutableBytes { tampon in
+                proc_listallpids(tampon.baseAddress, Int32(tampon.count))
+            }
+            guard lus > 0 else { return [] }
+            if Int(lus) < capacite { break }
+            capacite *= 2
         }
-        guard lus > 0 else { return [] }
-        var resultat: [(pid: Int32, chemin: String)] = []
+        return pids.prefix(min(Int(lus), pids.count)).compactMap { pid in
+            guard pid > 0, let c = cheminReel(pid) else { return nil }
+            return (pid: pid, chemin: c)
+        }
+    }
+
+    /// Chemin de l'executable d'un PID (`proc_pidpath`), `nil` s'il est
+    /// illisible ou si le processus est parti.
+    public static func cheminReel(_ pid: Int32) -> String? {
         var tampon = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        for pid in pids.prefix(Int(lus)) where pid > 0 {
-            let longueur = proc_pidpath(pid, &tampon, UInt32(tampon.count))
-            guard longueur > 0 else { continue }
-            let octets = tampon.prefix(Int(longueur)).map { UInt8(bitPattern: $0) }
-            resultat.append((pid: pid, chemin: String(decoding: octets, as: UTF8.self)))
-        }
-        return resultat
+        let longueur = proc_pidpath(pid, &tampon, UInt32(tampon.count))
+        guard longueur > 0 else { return nil }
+        let octets = tampon.prefix(Int(longueur)).map { UInt8(bitPattern: $0) }
+        return String(decoding: octets, as: UTF8.self)
     }
 
     /// Demande polie : l'app peut sauvegarder, demander confirmation, ou

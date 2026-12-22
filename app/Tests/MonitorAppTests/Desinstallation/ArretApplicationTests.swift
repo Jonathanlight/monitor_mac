@@ -47,6 +47,16 @@ final class ArretApplicationTests: XCTestCase {
                 if partentALaFermeture.contains(pid) { _procs.removeAll { $0.pid == pid } }
             }
         }
+        /// Chemin relu juste avant l'arret ; un remplacement simule un `exec`
+        /// hors du paquet ou un PID reattribue.
+        private var _cheminsRelus: [Int32: String] = [:]
+        /// Nom rendu par `ps` a la place du vrai, pour simuler un PID recycle.
+        private var _nomsEchantillon: [Int32: String] = [:]
+        func relirePlutot(_ pid: Int32, _ chemin: String) { avecVerrou { _cheminsRelus[pid] = chemin } }
+        func echantillonNomme(_ pid: Int32, _ nom: String) { avecVerrou { _nomsEchantillon[pid] = nom } }
+        func chemin(_ pid: Int32) -> String? {
+            avecVerrou { _cheminsRelus[pid] ?? _procs.first { $0.pid == pid }?.chemin }
+        }
         func retirer(_ pid: Int32) { avecVerrou { _procs.removeAll { $0.pid == pid } } }
         func nom(_ pid: Int32) -> String? {
             avecVerrou {
@@ -67,7 +77,8 @@ final class ArretApplicationTests: XCTestCase {
             avecVerrou {
                 _echantillons.append(pid)
                 return _procs.first { $0.pid == pid }.map {
-                    ProcessSample(pid: $0.pid, name: ProcessSampler.normalizedName(from: $0.chemin),
+                    ProcessSample(pid: $0.pid,
+                                  name: _nomsEchantillon[$0.pid] ?? ProcessSampler.normalizedName(from: $0.chemin),
                                   cpu: 0, memMB: 10, score: 0, guilty: false,
                                   isProtected: false, isOwned: $0.possede)
                 }
@@ -99,7 +110,7 @@ final class ArretApplicationTests: XCTestCase {
         let kill = KillAction(nomDuProcessus: s.nom, dateDeLancement: { _ in nil },
                               envoyerSignal: s.envoyer, estVivant: s.vivant,
                               pidCourant: 999, delaiAvantKill: 0)
-        return ArretApplication(processus: s.lister, demanderFermeture: s.fermer,
+        return ArretApplication(processus: s.lister, chemin: s.chemin, demanderFermeture: s.fermer,
                                 echantillon: s.echantillon, arret: kill, attente: 10,
                                 horloge: t.lire, pause: t.pause)
     }
@@ -154,7 +165,7 @@ final class ArretApplicationTests: XCTestCase {
                         obeissentASigterm: [10, 11])
         let t = Temps()
         XCTAssertEqual(arret(s, t).arreter(slack),
-                       .refus(KillAction.Refus.nonPossede.message(pid: 10)))
+                       .refus("Slack (PID 10) : " + KillAction.Refus.nonPossede.message(pid: 10)))
         XCTAssertTrue(s.signaux.isEmpty, "un signal est parti malgre le refus")
         XCTAssertEqual(s.echantillons, [10], "le second processus a ete vise apres un refus")
     }
@@ -166,6 +177,7 @@ final class ArretApplicationTests: XCTestCase {
         let t = Temps()
         let a = ArretApplication(
             processus: s.lister,
+            chemin: s.chemin,
             demanderFermeture: s.fermer,
             echantillon: { [s] pid in
                 // Le helper part juste avant d'etre echantillonne.
@@ -177,6 +189,64 @@ final class ArretApplicationTests: XCTestCase {
                               pidCourant: 999, delaiAvantKill: 0),
             attente: 10, horloge: t.lire, pause: t.pause)
         XCTAssertEqual(a.arreter(slack), .arretee)
+        XCTAssertTrue(s.signaux.isEmpty)
+    }
+
+    // KillAction rend `.disparu` : la cible n'existe plus, c'est le but,
+    // pas un refus. La relecture finale confirme.
+    func testDisparuVautProcessusParti() {
+        let s = Systeme([.init(pid: 11, chemin: helper)])
+        let t = Temps()
+        let kill = KillAction(
+            nomDuProcessus: { [s] pid in s.retirer(pid); return nil },
+            dateDeLancement: { _ in nil },
+            envoyerSignal: s.envoyer, estVivant: s.vivant,
+            pidCourant: 999, delaiAvantKill: 0)
+        let a = ArretApplication(processus: s.lister, chemin: s.chemin,
+                                 demanderFermeture: s.fermer, echantillon: s.echantillon,
+                                 arret: kill, attente: 10, horloge: t.lire, pause: t.pause)
+        XCTAssertEqual(kill.arreter(ProcessSample(pid: 99, name: "x", cpu: 0, memMB: 0, score: 0,
+                                                  guilty: false, isProtected: false, isOwned: true)),
+                       .refuse(.disparu), "le faux KillAction doit bien rendre .disparu")
+        XCTAssertEqual(a.arreter(slack), .arretee)
+        XCTAssertTrue(s.signaux.isEmpty)
+        XCTAssertEqual(s.echantillons, [11])
+    }
+
+    // Le PID a ete reattribue entre la liste et l'echantillon : `ps` rend un
+    // autre nom. KillAction n'est pas appele (il confirmerait l'intrus) ; le
+    // survivant de la liste fait refuser la desinstallation.
+    func testEchantillonDUnAutreNomNEstPasArrete() {
+        let s = Systeme([.init(pid: 11, chemin: helper)], obeissentASigterm: [11])
+        s.echantillonNomme(11, "intrus")
+        let t = Temps()
+        XCTAssertEqual(arret(s, t).arreter(slack),
+                       .refus("Slack est toujours en cours d'exécution."))
+        XCTAssertTrue(s.signaux.isEmpty, "KillAction a ete appele sur un intrus")
+    }
+
+    // Le chemin relu juste avant l'arret est hors du paquet (exec, ou PID
+    // reattribue a un homonyme) : on ne touche a rien.
+    func testCheminReluHorsDuPaquetNEstPasArrete() {
+        let s = Systeme([.init(pid: 11, chemin: helper)], obeissentASigterm: [11])
+        s.relirePlutot(11, "/usr/local/bin/Slack Helper")
+        let t = Temps()
+        XCTAssertEqual(arret(s, t).arreter(slack),
+                       .refus("Slack est toujours en cours d'exécution."))
+        XCTAssertTrue(s.signaux.isEmpty, "KillAction a ete appele hors du paquet")
+    }
+
+    // Chemin illisible juste avant l'arret : meme prudence.
+    func testCheminIllisibleNEstPasArrete() {
+        let s = Systeme([.init(pid: 11, chemin: helper)], obeissentASigterm: [11])
+        let t = Temps()
+        let a = ArretApplication(processus: s.lister, chemin: { _ in nil },
+                                 demanderFermeture: s.fermer, echantillon: s.echantillon,
+                                 arret: KillAction(nomDuProcessus: s.nom, dateDeLancement: { _ in nil },
+                                                   envoyerSignal: s.envoyer, estVivant: s.vivant,
+                                                   pidCourant: 999, delaiAvantKill: 0),
+                                 attente: 10, horloge: t.lire, pause: t.pause)
+        XCTAssertEqual(a.arreter(slack), .refus("Slack est toujours en cours d'exécution."))
         XCTAssertTrue(s.signaux.isEmpty)
     }
 
