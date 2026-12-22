@@ -108,7 +108,9 @@ pas (la Corbeille reste permise ou non selon les règles de B).
 | une racine du catalogue | Géré dans Espace disque | (inchangé, B §8.1) |
 
 Les cinq premières règles sont des chemins exacts relatifs à la racine ; la
-dernière porte sur le nom du dossier.
+dernière porte sur le nom du dossier, sous les mêmes réserves que le relevé (§8.1) :
+pas d'étiquette sous un élément caché de premier niveau, sous `~/Library`, dans un
+paquet ni hors de la racine.
 
 ## 6. Vue « node_modules »
 
