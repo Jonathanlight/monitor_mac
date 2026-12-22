@@ -78,10 +78,19 @@ public struct ReglagesApparence: Equatable, Sendable {
         self.couleur = couleur
     }
 
+    /// Depuis les valeurs brutes enregistrees (celles que lit `@AppStorage`) :
+    /// seul endroit ou s'appliquent les regles de repli.
+    public init(theme: String?, accent: String?, apparence: String?, couleur: String?) {
+        self.theme = theme.flatMap(Theme.init(rawValue:)) ?? .parDefaut
+        self.accent = accent.flatMap(AccentCartes.init(rawValue:)) ?? .parDefaut
+        self.apparence = apparence.flatMap(ApparenceClair.init(rawValue:)) ?? .parDefaut
+        self.couleur = couleur.flatMap(CouleurConsole.init(rawValue:)) ?? .parDefaut
+    }
+
     public init(lire defaults: UserDefaults) {
-        theme = defaults.string(forKey: Self.cleTheme).flatMap(Theme.init(rawValue:)) ?? .parDefaut
-        accent = defaults.string(forKey: Self.cleAccent).flatMap(AccentCartes.init(rawValue:)) ?? .parDefaut
-        apparence = defaults.string(forKey: Self.cleApparence).flatMap(ApparenceClair.init(rawValue:)) ?? .parDefaut
-        couleur = defaults.string(forKey: Self.cleCouleur).flatMap(CouleurConsole.init(rawValue:)) ?? .parDefaut
+        self.init(theme: defaults.string(forKey: Self.cleTheme),
+                  accent: defaults.string(forKey: Self.cleAccent),
+                  apparence: defaults.string(forKey: Self.cleApparence),
+                  couleur: defaults.string(forKey: Self.cleCouleur))
     }
 }

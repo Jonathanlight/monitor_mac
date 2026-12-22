@@ -5,6 +5,12 @@ import SwiftUI
 /// dans le Dock, ni masquee (Cmd+H), ni entierement recouverte, selon
 /// `NSWindow.occlusionState`. SwiftUI ne le dit pas sur macOS 13 : `scenePhase`
 /// reste `.active` derriere une autre fenetre.
+///
+/// Termine aussi l'application quand cette fenetre se ferme, meme si les
+/// Reglages restent ouverts : `applicationShouldTerminateAfterLastWindowClosed`
+/// ne joue qu'a la fermeture de la derniere fenetre, et une application sans
+/// fenetre de surveillance qui continue de lancer `ps` est le mode de
+/// defaillance fondateur du projet (revue finale, C2).
 struct ObservateurVisibilite: NSViewRepresentable {
     let changement: (Bool) -> Void
 
@@ -27,6 +33,8 @@ struct ObservateurVisibilite: NSViewRepresentable {
             super.viewWillMove(toWindow: nouvelle)
             NotificationCenter.default.removeObserver(
                 self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+            NotificationCenter.default.removeObserver(
+                self, name: NSWindow.willCloseNotification, object: nil)
         }
 
         override func viewDidMoveToWindow() {
@@ -35,6 +43,10 @@ struct ObservateurVisibilite: NSViewRepresentable {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(occlusionChangee),
                 name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            // Cette fenetre seulement : fermer les Reglages ne termine rien.
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(fenetreFermee),
+                name: NSWindow.willCloseNotification, object: window)
             // Hors de la mise a jour de vue en cours : modifier un `@State`
             // pendant celle-ci est refuse par SwiftUI.
             DispatchQueue.main.async { [weak self] in self?.signaler() }
@@ -42,6 +54,10 @@ struct ObservateurVisibilite: NSViewRepresentable {
 
         @objc private func occlusionChangee(_ notification: Notification) {
             signaler()
+        }
+
+        @objc private func fenetreFermee(_ notification: Notification) {
+            NSApp.terminate(nil)
         }
 
         private func signaler() {

@@ -38,4 +38,13 @@ final class ReglagesApparenceTests: XCTestCase {
         XCTAssertEqual(r.theme, .clairEpure)
         XCTAssertEqual(r.accent, .indigo)
     }
+
+    func testValeursBrutesMemesReglesQueLaLecture() {
+        XCTAssertEqual(
+            ReglagesApparence(theme: nil, accent: nil, apparence: nil, couleur: nil),
+            ReglagesApparence(theme: .clairEpure, accent: .indigo, apparence: .auto, couleur: .vert))
+        XCTAssertEqual(
+            ReglagesApparence(theme: "cartesSombres", accent: "cyan", apparence: "rose", couleur: "bleu"),
+            ReglagesApparence(theme: .cartesSombres, accent: .cyan, apparence: .auto, couleur: .bleu))
+    }
 }

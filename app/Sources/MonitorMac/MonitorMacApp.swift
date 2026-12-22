@@ -69,6 +69,9 @@ struct MonitorMacApp: App {
         // propre outil (revue finale, C2). Cet utilitaire est a fenetre
         // unique ; le menu doit le dire.
         .commands { CommandGroup(replacing: .newItem) {} }
+
+        // Monitor Mac > Reglages… (Cmd+,), page Apparence.
+        Settings { ReglagesView() }
     }
 }
 
@@ -94,33 +97,6 @@ enum Onglet: Hashable, CaseIterable {
     }
 }
 
-/// Selecteur d'onglets, accessible comme un groupe de boutons dont un est
-/// selectionne.
-struct BarreOnglets: View {
-    @Binding var selection: Onglet
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Onglet.allCases, id: \.self) { onglet in
-                let actif = onglet == selection
-                Button { selection = onglet } label: {
-                    Label(onglet.titre, systemImage: onglet.symbole)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(actif ? Color.accentColor.opacity(0.18) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
-                        .foregroundStyle(actif ? Color.accentColor : Color.primary)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(actif ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
 struct ContentView: View {
     // Ni le `Sampler` ni les modeles ne sont observes ici : chacun l'est par
     // la vue de son onglet. Observes a ce niveau, chaque tour de jauge (une
@@ -135,8 +111,19 @@ struct ContentView: View {
     /// moment-la, pas au lancement).
     @State private var ouverts: Set<Onglet> = [.surveillance]
     @State private var fenetreVisible = true
+    // Les reglages bruts, lus a chaque changement (y compris depuis la
+    // fenetre des Reglages) ; `ReglagesApparence` y applique les replis.
+    @AppStorage(ReglagesApparence.cleTheme) private var themeBrut: String?
+    @AppStorage(ReglagesApparence.cleAccent) private var accentBrut: String?
+    @AppStorage(ReglagesApparence.cleApparence) private var apparenceBrute: String?
+    @AppStorage(ReglagesApparence.cleCouleur) private var couleurBrute: String?
+    @Environment(\.colorScheme) private var schemaSysteme
+    @Environment(\.accessibilityReduceMotion) private var reduireAnimations
 
     var body: some View {
+        let reglages = ReglagesApparence(theme: themeBrut, accent: accentBrut,
+                                         apparence: apparenceBrute, couleur: couleurBrute)
+        let palette = Palette.pour(reglages, schema: schemaSysteme)
         // Pas de `TabView` : sur macOS 26, chaque mise a jour du contenu d'un
         // onglet y laissait des registres de suivi que SwiftUI ne liberait
         // jamais (environ deux par seconde avec la Surveillance ouverte), et
@@ -147,15 +134,13 @@ struct ContentView: View {
         // chaque retour relancerait son travail de premiere ouverture (la
         // mesure de tout le disque, l'inventaire des apps) et annulerait celui
         // en cours en le quittant.
-        VStack(spacing: 0) {
-            // Une barre dessinee en SwiftUI, ni `.toolbar` ni `Picker`
-            // segmente : sous l'un ou l'autre, le selecteur d'onglets
-            // retombait dans la meme fuite que le `TabView` (registres de
-            // suivi jamais liberes a chaque rafraichissement de la fenetre ;
-            // mesure du 22 decembre).
-            BarreOnglets(selection: Binding(get: { onglet }, set: { choisir($0) }))
-            .padding(.vertical, 8)
-            Divider()
+        //
+        // La navigation est l'enveloppe du theme, dessinee en SwiftUI, ni
+        // `.toolbar` ni `Picker` segmente : sous l'un ou l'autre, le
+        // selecteur d'onglets retombait dans la meme fuite que le `TabView`
+        // (registres de suivi jamais liberes a chaque rafraichissement de la
+        // fenetre ; mesure du 22 decembre).
+        Enveloppe(onglet: onglet, choisir: choisir) {
             ZStack {
                 onglet(.surveillance) { SurveillanceView(sampler: sampler) }
                 onglet(.espaceDisque) { EspaceDisqueView(modele: espaceDisque) }
@@ -164,8 +149,15 @@ struct ContentView: View {
                 }
                 onglet(.applications) { ApplicationsView(modele: desinstallation) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .environment(\.palette, palette)
+        .environment(\.reglagesApparence, reglages)
+        .environment(\.fenetreVisible, fenetreVisible)
+        // A et C sont toujours sombres : la fenetre et les vues standard des
+        // autres onglets le sont aussi. B impose sa variante, ou suit le
+        // systeme en Auto (`nil`).
+        .preferredColorScheme(palette.schemaImpose)
+        .animation(Mouvement.theme(reduireAnimations), value: reglages)
         .background(ObservateurVisibilite { fenetreVisible = $0 })
         .onChange(of: fenetreVisible) { _ in ajusterSuspension() }
     }
@@ -179,6 +171,7 @@ struct ContentView: View {
             let actif = onglet == cible
             contenu()
                 .opacity(actif ? 1 : 0)
+                .offset(y: actif ? 0 : 6)
                 .allowsHitTesting(actif)
                 .accessibilityHidden(!actif)
                 .disabled(!actif)
@@ -188,10 +181,14 @@ struct ContentView: View {
     /// Changer d'onglet, le creer s'il est nouveau et reprendre ou suspendre
     /// l'affichage dans la meme transaction : fait apres coup (`onChange`),
     /// un rendu montrait une zone vide, ou la Surveillance avec l'instantane
-    /// du moment ou on l'avait quittee.
+    /// du moment ou on l'avait quittee. Seul le changement d'onglet est
+    /// anime (fondu et leger glissement) : la reprise de l'affichage reste
+    /// hors de l'animation, les jauges n'ont pas a glisser pour autant.
     private func choisir(_ nouveau: Onglet) {
-        ouverts.insert(nouveau)
-        onglet = nouveau
+        withAnimation(Mouvement.onglet(reduireAnimations)) {
+            ouverts.insert(nouveau)
+            onglet = nouveau
+        }
         ajusterSuspension()
     }
 
