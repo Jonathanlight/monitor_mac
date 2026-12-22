@@ -42,6 +42,8 @@ public struct InventaireApplications: Sendable {
 
     /// Apps directement sous chaque racine et un niveau de sous-dossier non-.app ;
     /// exclut com.apple.* et identifiantPropre ; tri par nom.
+    /// Les .app qui sont des liens symboliques sont ignores. Parcours disque
+    /// et lecture de signatures : a appeler hors du thread principal.
     public func lister() -> [ApplicationInstallee] {
         var vues = Set<String>()
         var resultat: [ApplicationInstallee] = []
@@ -62,10 +64,10 @@ public struct InventaireApplications: Sendable {
         var apps: [URL] = []
         for entree in contenu(de: racine) {
             if entree.pathExtension == "app" {
-                apps.append(entree)
+                if !estLien(entree) { apps.append(entree) }
             } else if estDossier(entree) {
                 // Un seul niveau : Utilities/X.app, jamais plus profond.
-                apps.append(contentsOf: contenu(de: entree).filter { $0.pathExtension == "app" })
+                apps.append(contentsOf: contenu(de: entree).filter { $0.pathExtension == "app" && !estLien($0) })
             }
         }
         return apps
@@ -77,6 +79,10 @@ public struct InventaireApplications: Sendable {
             options: [.skipsHiddenFiles])) ?? []
     }
 
+    private func estLien(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+    }
+
     private func estDossier(_ url: URL) -> Bool {
         let valeurs = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         return valeurs?.isDirectory == true && valeurs?.isSymbolicLink != true
@@ -84,7 +90,8 @@ public struct InventaireApplications: Sendable {
 
     private func lire(_ url: URL, id: String) -> ApplicationInstallee? {
         let info = Bundle(url: url)?.infoDictionary ?? [:]
-        let identifiant = info["CFBundleIdentifier"] as? String
+        let brut = info["CFBundleIdentifier"] as? String
+        let identifiant = (brut?.isEmpty == false) ? brut : nil
         if let identifiant {
             if identifiant.hasPrefix("com.apple.") || identifiant == identifiantPropre { return nil }
         }
@@ -110,7 +117,7 @@ public struct InventaireApplications: Sendable {
     }
 
     public static func proprietaireReel(_ url: URL) -> uid_t? {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
         return (attrs?[.ownerAccountID] as? NSNumber).map { uid_t($0.uint32Value) }
     }
 }

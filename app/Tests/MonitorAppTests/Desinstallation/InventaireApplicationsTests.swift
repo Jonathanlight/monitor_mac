@@ -116,4 +116,33 @@ final class InventaireApplicationsTests: XCTestCase {
         XCTAssertNil(InventaireApplications.teamIDReel(app))
         XCTAssertEqual(InventaireApplications.proprietaireReel(app), getuid())
     }
+
+    func testAppLieeSymboliquementIgnoree() throws {
+        let ailleurs = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cible-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: ailleurs) }
+        let contenu = ailleurs.appendingPathComponent("Reelle.app/Contents")
+        try FileManager.default.createDirectory(at: contenu, withIntermediateDirectories: true)
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": "x.lien"], format: .xml, options: 0)
+        try data.write(to: contenu.appendingPathComponent("Info.plist"))
+        try FileManager.default.createSymbolicLink(
+            at: racine.appendingPathComponent("Lien.app"),
+            withDestinationURL: ailleurs.appendingPathComponent("Reelle.app"))
+        XCTAssertTrue(inventaire().lister().isEmpty)
+    }
+
+    func testDeuxCopiesMemeIdentifiantDansDeuxRacinesToutesDeuxListees() throws {
+        try creerApp("racine1/Dup.app", plist: ["CFBundleIdentifier": "x.dup"])
+        try creerApp("racine2/Dup.app", plist: ["CFBundleIdentifier": "x.dup"])
+        let inv = InventaireApplications(
+            racines: [racine.appendingPathComponent("racine1"), racine.appendingPathComponent("racine2")],
+            identifiantPropre: nil, lireTeamID: { _ in nil }, proprietaire: { _ in nil })
+        XCTAssertEqual(inv.lister().count, 2)
+    }
+
+    func testIdentifiantVideTraiteCommeNil() throws {
+        try creerApp("V.app", plist: ["CFBundleIdentifier": ""])
+        XCTAssertNil(inventaire().lister()[0].identifiant)
+    }
 }
