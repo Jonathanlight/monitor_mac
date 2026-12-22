@@ -1,7 +1,7 @@
 # Désinstallation complète d'applications — conception
 
 **Date** : 22 décembre 2026
-**État** : brouillon, en attente de validation
+**État** : validée et livrée
 
 ## 1. Intention
 

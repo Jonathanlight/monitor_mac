@@ -188,7 +188,8 @@ Chaque composant est testable seul : `Sampler` accepte n'importe quel
 > Le tri de la liste et l'âge des mesures sont précisés par l'amendement §16.2
 > et §16.3.
 
-Fenêtre à trois onglets : **Surveillance**, **Espace disque** et **Explorateur**.
+Fenêtre à quatre onglets : **Surveillance**, **Espace disque**, **Explorateur** et
+**Applications**.
 L'onglet Surveillance compte quatre zones, de haut en bas :
 
 1. **Jauges** — CPU (segments utilisateur/noyau distincts), LOAD, RAM, SWAP,
@@ -242,6 +243,22 @@ projet trouvées, triées par taille, et permet de les mettre à la Corbeille un
 > dans `docs/superpowers/specs/2026-12-22-catalogue-etendu-design.md` (chantier C,
 > §5 et §6).
 
+L'onglet **Applications** liste les applications installées par l'utilisateur
+(`/Applications` et `~/Applications`), triées par taille. Pour une app choisie,
+il cherche ses traces dans le compte (réglages, caches, données, agents de
+lancement) et dans `/Library`, puis les présente groupées sous « Votre compte »
+et « Système ».
+
+Une case n'est cochée d'avance que pour une trace du compte dont le nom est
+l'identifiant de l'app (ou commence par lui suivi d'un point), et seulement si
+la signature de l'app est valide et ancrée chez Apple. Les traces système ne
+sont jamais cochées d'avance. Après confirmation, tout part à la Corbeille. Les
+processus de l'app sont arrêtés d'abord, par `KillAction` ; un service système
+déjà lancé ne s'arrête qu'au redémarrage, que l'app recommande.
+
+Les règles de recherche, la désinstallation et le bilan sont décrits dans
+`docs/superpowers/specs/2026-12-22-desinstallation-design.md` (§2, §5, §6 et §9).
+
 ## 7. Privilèges
 
 Trois fonctions exigent `sudo` : température, vitesse des ventilateurs (via
@@ -257,6 +274,13 @@ code. Aucune saisie utilisateur, aucun nom de processus, aucun PID n'est
 interpolé dans une chaîne passée à `osascript` — un nom de processus est une
 donnée non maîtrisée, et l'y injecter ouvrirait une exécution de commande
 arbitraire avec les droits administrateur.
+
+La désinstallation (onglet Applications) ne passe pas par `PrivilegedRunner`.
+Pour les éléments système, elle pilote le Finder par un `osascript` **non
+élevé** : le texte du script est une constante, et les chemins ne sont passés
+qu'en arguments (`on run argv`), jamais écrits dans le script. Le Finder lui-même
+demande le mot de passe. Ce n'est donc pas une élévation de privilèges par
+l'app, et aucune donnée du disque ne construit une commande.
 
 ## 8. Alertes
 
@@ -391,6 +415,16 @@ affichent « Accès refusé par macOS » au lieu d'une taille, avec un bouton qu
 ouvre le réglage. L'app ne demande pas cet accès au démarrage. Voir la
 conception du 22 décembre 2026
 (`docs/superpowers/specs/2026-12-22-diagnostic-espace-disque-design.md`, §8.4).
+
+**Autorisation Automatisation (piloter le Finder) perdue à chaque reconstruction.**
+
+La désinstallation d'une app qui a des éléments système demande à macOS
+l'autorisation de piloter le Finder (Réglages › Confidentialité et sécurité ›
+Automatisation). Elle est liée à la signature ad hoc, comme l'accès complet au
+disque : **chaque reconstruction la fait perdre**, et il faut la réaccorder
+après chaque `make_app.sh`. Si elle est refusée, le lot système échoue
+explicitement et les éléments du compte restent traités. Voir
+`docs/superpowers/specs/2026-12-22-desinstallation-design.md`, §9.3.
 
 ## 13. Découpage de l'implémentation
 
