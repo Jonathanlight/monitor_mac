@@ -67,33 +67,134 @@ struct MonitorMacApp: App {
     }
 }
 
-enum Onglet: Hashable { case surveillance, espaceDisque, explorateur, applications }
+enum Onglet: Hashable, CaseIterable {
+    case surveillance, espaceDisque, explorateur, applications
 
-struct ContentView: View {
-    @ObservedObject var sampler: Sampler
-    @ObservedObject var espaceDisque: EspaceDisqueModele
-    @ObservedObject var explorateur: ExplorateurModele
-    @ObservedObject var desinstallation: DesinstallationModele
-    @State private var onglet: Onglet = .surveillance
-
-    var body: some View {
-        TabView(selection: $onglet) {
-            surveillance
-                .tabItem { Label("Surveillance", systemImage: "gauge") }
-                .tag(Onglet.surveillance)
-            EspaceDisqueView(modele: espaceDisque)
-                .tabItem { Label("Espace disque", systemImage: "internaldrive") }
-                .tag(Onglet.espaceDisque)
-            ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { onglet = .espaceDisque })
-                .tabItem { Label("Explorateur", systemImage: "folder") }
-                .tag(Onglet.explorateur)
-            ApplicationsView(modele: desinstallation)
-                .tabItem { Label("Applications", systemImage: "app.badge.checkmark") }
-                .tag(Onglet.applications)
+    var titre: String {
+        switch self {
+        case .surveillance: return "Surveillance"
+        case .espaceDisque: return "Espace disque"
+        case .explorateur: return "Explorateur"
+        case .applications: return "Applications"
         }
     }
 
-    private var surveillance: some View {
+    var symbole: String {
+        switch self {
+        case .surveillance: return "gauge"
+        case .espaceDisque: return "internaldrive"
+        case .explorateur: return "folder"
+        case .applications: return "app.badge.checkmark"
+        }
+    }
+}
+
+/// Selecteur d'onglets, accessible comme un groupe de boutons dont un est
+/// selectionne.
+struct BarreOnglets: View {
+    @Binding var selection: Onglet
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Onglet.allCases, id: \.self) { onglet in
+                let actif = onglet == selection
+                Button { selection = onglet } label: {
+                    Label(onglet.titre, systemImage: onglet.symbole)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(actif ? Color.accentColor.opacity(0.18) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(actif ? Color.accentColor : Color.primary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(actif ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+struct ContentView: View {
+    // Ni le `Sampler` ni les modeles ne sont observes ici : chacun l'est par
+    // la vue de son onglet. Observes a ce niveau, chaque tour de jauge (une
+    // fois par seconde) recalculait la fenetre entiere, quatre onglets compris.
+    let sampler: Sampler
+    let espaceDisque: EspaceDisqueModele
+    let explorateur: ExplorateurModele
+    let desinstallation: DesinstallationModele
+    @State private var onglet: Onglet = .surveillance
+    /// Onglets deja ouverts : un onglet n'est cree qu'a sa premiere ouverture,
+    /// comme dans un `TabView` (Espace disque mesure tout le disque a ce
+    /// moment-la, pas au lancement).
+    @State private var ouverts: Set<Onglet> = [.surveillance]
+    @State private var fenetreVisible = true
+
+    var body: some View {
+        // Pas de `TabView` : sur macOS 26, chaque mise a jour du contenu d'un
+        // onglet y laissait des registres de suivi que SwiftUI ne liberait
+        // jamais (environ deux par seconde avec la Surveillance ouverte), et
+        // chaque rafraichissement coutait un peu plus que le precedent. Le
+        // meme contenu hors `TabView` n'en laisse aucun (mesure du 22
+        // decembre). Les quatre onglets restent vivants, comme dans un
+        // `TabView` : seuls les autres sont masques. Recreer un onglet a
+        // chaque retour relancerait son travail de premiere ouverture (la
+        // mesure de tout le disque, l'inventaire des apps) et annulerait celui
+        // en cours en le quittant.
+        VStack(spacing: 0) {
+            // Une barre dessinee en SwiftUI, ni `.toolbar` ni `Picker`
+            // segmente : sous l'un ou l'autre, le selecteur d'onglets
+            // retombait dans la meme fuite que le `TabView` (registres de
+            // suivi jamais liberes a chaque rafraichissement de la fenetre ;
+            // mesure du 22 decembre).
+            BarreOnglets(selection: $onglet)
+            .padding(.vertical, 8)
+            Divider()
+            ZStack {
+                onglet(.surveillance) { SurveillanceView(sampler: sampler) }
+                onglet(.espaceDisque) { EspaceDisqueView(modele: espaceDisque) }
+                onglet(.explorateur) {
+                    ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { onglet = .espaceDisque })
+                }
+                onglet(.applications) { ApplicationsView(modele: desinstallation) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background(ObservateurVisibilite { fenetreVisible = $0 })
+        .onChange(of: onglet) { nouveau in
+            ouverts.insert(nouveau)
+            ajusterSuspension()
+        }
+        .onChange(of: fenetreVisible) { _ in ajusterSuspension() }
+    }
+
+    /// Masque sans detruire : l'onglet garde son etat et ses taches, mais ne
+    /// recoit ni clic, ni clavier, ni lecture d'ecran.
+    @ViewBuilder
+    private func onglet<Contenu: View>(_ cible: Onglet,
+                                       @ViewBuilder contenu: () -> Contenu) -> some View {
+        if ouverts.contains(cible) {
+            let actif = onglet == cible
+            contenu()
+                .opacity(actif ? 1 : 0)
+                .allowsHitTesting(actif)
+                .accessibilityHidden(!actif)
+                .disabled(!actif)
+        }
+    }
+
+    /// La collecte continue toujours ; seule la mise a jour de l'ecran
+    /// s'arrete quand personne ne peut la voir.
+    private func ajusterSuspension() {
+        sampler.affichageSuspendu = !(fenetreVisible && onglet == .surveillance)
+    }
+}
+
+struct SurveillanceView: View {
+    @ObservedObject var sampler: Sampler
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let snap = sampler.latest {
                 GaugesView(snapshot: snap,

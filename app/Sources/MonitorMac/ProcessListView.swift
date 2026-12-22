@@ -2,7 +2,7 @@ import MonitorApp
 import MonitorCore
 import SwiftUI
 
-/// `Table` exige des lignes identifiables. Le PID est unique a l'interieur d'un
+/// `ForEach` exige des lignes identifiables. Le PID est unique a l'interieur d'un
 /// instantane, ce qui suffit ici — la conformance vit dans la couche vue plutot
 /// que dans le contrat, parce que c'est une exigence de SwiftUI, pas du modele.
 extension ProcessSample: Identifiable {
@@ -53,11 +53,7 @@ struct ProcessListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Picker("Trier par", selection: $cle) {
-                    ForEach(Cle.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 260)
+                ChoixCle(cle: $cle)
 
                 Spacer()
 
@@ -86,70 +82,43 @@ struct ProcessListView: View {
                     .foregroundStyle(.orange)
             }
 
-            Table(classement) {
-                TableColumn("PID") { p in
-                    Text("\(p.pid)").monospacedDigit().foregroundStyle(.secondary)
+            // Une grille plutot qu'un `Table` : dix lignes ne demandent ni
+            // defilement ni colonnes redimensionnables, et le `Table` (une
+            // NSTableView) refaisait toute sa mise en page a chaque seconde,
+            // soit plus de la moitie du CPU de l'app (mesure du 22 decembre).
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("PID").gridColumnAlignment(.trailing)
+                    Text("Processus")
+                    Text("CPU").gridColumnAlignment(.trailing)
+                    Text("Mémoire").gridColumnAlignment(.trailing)
+                    Text("Score").gridColumnAlignment(.trailing)
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                 }
-                .width(60)
-
-                TableColumn("Processus") { p in
-                    HStack(spacing: 6) {
-                        if p.isProtected {
-                            // Protege, non possede et coupable se cumulent :
-                            // un processus protege peut parfaitement etre
-                            // celui qui pese, et appartenir a un autre
-                            // utilisateur en meme temps.
-                            Image(systemName: "lock.fill")
-                                .foregroundStyle(.secondary)
-                                .help("Processus protégé : son arrêt casserait la session ou le système")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Divider()
+                ForEach(classement) { p in
+                    GridRow {
+                        Text("\(p.pid)").monospacedDigit().foregroundStyle(.secondary)
+                        nom(p).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(String(format: "%.1f %%", p.cpu)).monospacedDigit()
+                        Text("\(p.memMB) Mo").monospacedDigit()
+                        Text(String(format: "%.1f", p.score)).monospacedDigit()
+                        // Ni bouton ni texte pour un processus protege ou non
+                        // possede : le cadenas dans la colonne "Processus" dit
+                        // deja pourquoi il n'y a rien a cliquer ici.
+                        if p.isProtected || !p.isOwned {
+                            Color.clear.frame(width: 1, height: 1)
+                        } else {
+                            Button("Arrêter") { cibleArret = p }
+                                .controlSize(.small)
+                                .disabled(pidsEnCours.contains(p.pid))
                         }
-                        if !p.isOwned {
-                            // Symbole distinct du cadenas "protege" : deux
-                            // cadenas identiques cote a cote ne se
-                            // distingueraient qu'au survol (ronde de
-                            // correction 1).
-                            Image(systemName: "person.crop.circle.badge.xmark")
-                                .foregroundStyle(.secondary)
-                                .help("Ce processus ne vous appartient pas")
-                        }
-                        if p.guilty {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .help("Dépasse les seuils de surcharge")
-                        }
-                        Text(p.name)
                     }
                 }
-
-                TableColumn("CPU") { p in
-                    Text(String(format: "%.1f %%", p.cpu)).monospacedDigit()
-                }
-                .width(70)
-
-                TableColumn("Mémoire") { p in
-                    Text("\(p.memMB) Mo").monospacedDigit()
-                }
-                .width(90)
-
-                TableColumn("Score") { p in
-                    Text(String(format: "%.1f", p.score)).monospacedDigit()
-                }
-                .width(70)
-
-                // Ni bouton ni texte pour un processus protege ou non
-                // possede : le cadenas dans la colonne "Processus" dit deja
-                // pourquoi il n'y a rien a cliquer ici.
-                TableColumn("") { p in
-                    if p.isProtected || !p.isOwned {
-                        EmptyView()
-                    } else {
-                        Button("Arrêter") { cibleArret = p }
-                            .disabled(pidsEnCours.contains(p.pid))
-                    }
-                }
-                .width(70)
             }
-            .frame(minHeight: 240)
+            .frame(minHeight: 240, alignment: .top)
 
             if let messageArret {
                 Text(messageArret)
@@ -174,6 +143,33 @@ struct ProcessListView: View {
         } message: { cible in
             Text("Envoie un signal d'arrêt à \(cible.name) (PID \(cible.pid)). "
                  + "Si le processus ne répond pas sous 3 secondes, l'arrêt est forcé.")
+        }
+    }
+
+    private func nom(_ p: ProcessSample) -> some View {
+        HStack(spacing: 6) {
+            if p.isProtected {
+                // Protege, non possede et coupable se cumulent : un processus
+                // protege peut parfaitement etre celui qui pese, et
+                // appartenir a un autre utilisateur en meme temps.
+                Image(systemName: "lock.fill")
+                    .foregroundStyle(.secondary)
+                    .help("Processus protégé : son arrêt casserait la session ou le système")
+            }
+            if !p.isOwned {
+                // Symbole distinct du cadenas "protege" : deux cadenas
+                // identiques cote a cote ne se distingueraient qu'au survol
+                // (ronde de correction 1).
+                Image(systemName: "person.crop.circle.badge.xmark")
+                    .foregroundStyle(.secondary)
+                    .help("Ce processus ne vous appartient pas")
+            }
+            if p.guilty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("Dépasse les seuils de surcharge")
+            }
+            Text(p.name).lineLimit(1).truncationMode(.middle)
         }
     }
 
@@ -237,5 +233,23 @@ struct ProcessListView: View {
             return "\(total) processus · dernière mesure valable il y a \(age) s"
         }
         return "\(total) processus · mesurés il y a \(age) s"
+    }
+}
+
+/// Le selecteur de tri, dans sa propre vue : il ne depend que de `cle`, donc
+/// SwiftUI ne le reconstruit plus a chaque instantane. Reconstruit chaque
+/// seconde, le `Picker` segmente laissait derriere lui des registres de suivi
+/// que SwiftUI ne liberait jamais (macOS 26) : la memoire montait d'environ
+/// 1 Mo toutes les cinq minutes et chaque rafraichissement coutait un peu plus
+/// que le precedent (mesure du 22 decembre).
+private struct ChoixCle: View {
+    @Binding var cle: ProcessListView.Cle
+
+    var body: some View {
+        Picker("Trier par", selection: $cle) {
+            ForEach(ProcessListView.Cle.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .frame(width: 260)
     }
 }
