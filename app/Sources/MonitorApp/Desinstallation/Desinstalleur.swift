@@ -65,8 +65,8 @@ public enum IssueDesinstallation: Equatable, Sendable {
 /// Orchestration de la desinstallation (spec 6, 9.3, 9.4, 9.5) : arret des
 /// processus, reverification de chaque chemin juste avant son deplacement,
 /// Corbeille un par un pour le compte, un seul lot Finder pour le systeme,
-/// puis bilan honnete. Ordre (spec 9.11) : l'app d'abord ; les traces du
-/// compte ne sont retirees que si l'app est effectivement partie.
+/// puis bilan honnete. Ordre (spec 9.11) : l'app d'abord ; ses traces ne sont
+/// retirees que si l'app est effectivement partie.
 ///
 /// Toutes les dependances qui touchent au systeme sont injectees : aucun
 /// test ne deplace un vrai fichier, ne lance osascript ni n'arrete un processus.
@@ -167,9 +167,9 @@ public struct Desinstalleur: Sendable {
             return tousDeplaces
         }
 
-        // Ruling 11 : aucune trace du compte n'est retiree tant que l'app reste.
-        func ecarterCompte() {
-            for (element, _) in compte {
+        // Ruling 11 : aucune trace n'est retiree tant que l'app reste.
+        func ecarter(_ liste: [(element: Element, verifier: () -> Bool)]) {
+            for (element, _) in liste {
                 echecs.append(ElementBilan(chemin: element.url.path, raison: Self.raisonAppRestee))
             }
         }
@@ -215,19 +215,21 @@ public struct Desinstalleur: Sendable {
         }
 
         if app.appartientAUtilisateur {
-            // L'app d'abord par la Corbeille ; ses traces du compte seulement si elle est partie.
+            // L'app d'abord par la Corbeille ; ses traces, du compte puis du
+            // systeme, seulement si elle est partie (pas de mot de passe demande sinon).
             if jeterCompte([(appElement, verifierApp)]) {
                 _ = jeterCompte(compte)
+                jeterSysteme()
             } else {
-                ecarterCompte()
+                ecarter(compte)
+                ecarter(systeme)
             }
-            jeterSysteme()
         } else {
             // L'app part avec le lot Finder ; ses traces du compte seulement
             // si elle n'existe plus apres le lot (mot de passe annule, refus...).
             jeterSysteme()
             if existe(app.url) {
-                ecarterCompte()
+                ecarter(compte)
             } else {
                 _ = jeterCompte(compte)
             }

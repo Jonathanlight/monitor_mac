@@ -256,7 +256,10 @@ Dans `Group Containers`, un nom égal à `group.<identifiant>` ou commençant pa
   une par une.
 - App qui appartient à l'utilisateur : l'app par la Corbeille d'abord, puis les
   traces du compte, puis le lot système. Si l'app elle-même n'a pas pu être mise
-  à la Corbeille, les traces du compte sont écartées avec la même raison.
+  à la Corbeille (refus, ou changée depuis la recherche), aucune trace n'est
+  déplacée, ni du compte ni du système : le Finder n'est pas appelé, aucun mot
+  de passe n'est demandé, et chaque trace cochée est un échec « non tentée :
+  l'application est restée ».
 - Risque résiduel : la revérification a lieu juste avant l'appel au Finder,
   mais le Finder n'agit qu'après la saisie du mot de passe. Pendant cette
   fenêtre, un chemin peut encore changer ; le Finder déplace alors ce qu'il

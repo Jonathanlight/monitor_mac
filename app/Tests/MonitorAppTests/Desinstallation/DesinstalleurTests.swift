@@ -239,17 +239,31 @@ final class DesinstalleurTests: XCTestCase {
         XCTAssertEqual(b.echecs, [ElementBilan(chemin: support.path, raison: "erreur Finder")])
     }
 
-    func testAppPossedeeEchecDeLaCorbeilleLesTracesDuCompteSontEcartees() throws {
+    func testAppPossedeeEchecDeLaCorbeilleAucuneTraceNiLotSysteme() throws {
         let app = try paquet()
         let cache = try dossier("Library/Caches/com.exemple.app", sous: compte)
         let support = try dossier("Library/Application Support/com.exemple.app", sous: systeme)
         let c = CorbeilleFactice(echouePour: [app.url.path]), l = LotFactice()
         let b = try bilan(desinstalleur(c, l).desinstaller(app, traces: traces(app)))
         XCTAssertEqual(c.jetes.map(\.path), [app.url.path])
-        XCTAssertEqual(l.appels.map { $0.map(\.path) }, [[support.path]])
+        XCTAssertTrue(l.appels.isEmpty, "le Finder a ete appele alors que l'app est restee")
         XCTAssertEqual(b.echecs, [ElementBilan(chemin: app.url.path, raison: "refus simulé"),
-                                  ElementBilan(chemin: cache.path, raison: raisonAppRestee)])
-        XCTAssertEqual(b.deplaces, 1)
+                                  ElementBilan(chemin: cache.path, raison: raisonAppRestee),
+                                  ElementBilan(chemin: support.path, raison: raisonAppRestee)])
+        XCTAssertEqual(b.deplaces, 0)
+        XCTAssertFalse(b.elementsSystemeDeplaces)
+    }
+
+    func testAppPossedeeChangeeAucuneTraceNiLotSysteme() throws {
+        let app = try paquet()
+        let support = try dossier("Library/Application Support/com.exemple.app", sous: systeme)
+        let ts = traces(app)
+        try FileManager.default.removeItem(at: app.url)
+        let c = CorbeilleFactice(), l = LotFactice()
+        let b = try bilan(desinstalleur(c, l).desinstaller(app, traces: ts))
+        XCTAssertTrue(c.jetes.isEmpty)
+        XCTAssertTrue(l.appels.isEmpty)
+        XCTAssertEqual(b.echecs.last, ElementBilan(chemin: support.path, raison: raisonAppRestee))
     }
 
     // MARK: - Reverification
