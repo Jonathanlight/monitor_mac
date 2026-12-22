@@ -12,6 +12,8 @@ struct ExplorateurView: View {
     let ouvrirEspaceDisque: () -> Void
     @State private var selection: String?
     @State private var aJeter: Noeud?
+    /// Titre garde a part : `aJeter` repasse a nil au rejet, le titre ne doit pas clignoter.
+    @State private var titreDialogue = ""
 
     var body: some View {
         Group {
@@ -28,14 +30,18 @@ struct ExplorateurView: View {
             }
         }
         .confirmationDialog(
-            "Mettre « \(aJeter?.nom ?? "") » (\(aJeter.map { formaterTaille($0) } ?? "")) à la Corbeille ?",
+            titreDialogue,
             isPresented: Binding(get: { aJeter != nil }, set: { if !$0 { aJeter = nil } }),
             titleVisibility: .visible,
             presenting: aJeter
         ) { noeud in
             Button("Mettre à la Corbeille", role: .destructive) {
                 let id = noeud.id
-                Task { await modele.jeter(id) }
+                Task {
+                    await modele.jeter(id)
+                    // Retire de l'arbre : la selection ne doit pas rester sur une ligne disparue.
+                    if modele.courant?.enfants.contains(where: { $0.id == id }) != true { selection = nil }
+                }
             }
             Button("Annuler", role: .cancel) {}
         } message: { _ in
@@ -161,7 +167,10 @@ struct ExplorateurView: View {
                 }
                 switch action {
                 case .corbeille:
-                    Button("Mettre à la Corbeille") { aJeter = noeud }
+                    Button("Mettre à la Corbeille") {
+                        titreDialogue = "Mettre « \(noeud.nom) » (\(formaterTaille(noeud))) à la Corbeille ?"
+                        aJeter = noeud
+                    }
                 case .gereParCatalogue:
                     Text("Géré dans Espace disque").foregroundStyle(.secondary)
                     Button("Ouvrir Espace disque") { ouvrirEspaceDisque() }
@@ -190,7 +199,6 @@ private struct LigneNoeud: View {
                 .frame(minWidth: 140, alignment: .leading)
             barre.frame(width: 140, height: 8)
             taille.frame(minWidth: 170, alignment: .trailing)
-            if noeud.etat == .enCours { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)
             if noeud.estNavigable {
                 Button(action: ouvrir) { Image(systemName: "chevron.right") }.buttonStyle(.borderless)
@@ -223,7 +231,12 @@ private struct LigneNoeud: View {
     }
 
     @ViewBuilder private var taille: some View {
-        if noeud.genre == .nuage {
+        if noeud.etat == .enCours {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Mesure en cours…").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if noeud.genre == .nuage {
             Text("Stockage en ligne — non analysé").font(.caption).foregroundStyle(.secondary)
         } else if noeud.etat == .accesRefuse {
             Text("Accès refusé par macOS").font(.caption).foregroundStyle(.orange)
@@ -242,6 +255,8 @@ private struct LigneNoeud: View {
 
 /// Unites decimales, jamais « Zero » ; « ≥ » si la taille n'est qu'un minimum.
 private func formaterTaille(_ noeud: Noeud) -> String {
+    // Une mesure en cours n'a pas de taille : jamais un nombre.
+    if noeud.etat == .enCours { return "mesure en cours" }
     let f = ByteCountFormatter()
     f.countStyle = .file
     f.allowsNonnumericFormatting = false
