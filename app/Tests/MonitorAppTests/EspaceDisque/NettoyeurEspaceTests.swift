@@ -1,0 +1,107 @@
+import XCTest
+@testable import MonitorApp
+
+final class NettoyeurEspaceTests: XCTestCase {
+
+    private var racine: URL!
+    private var executeur: ExecuteurOutilFactice!
+    private var nettoyeur: NettoyeurEspace!
+
+    override func setUpWithError() throws {
+        racine = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mm_nett_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: racine, withIntermediateDirectories: true)
+        executeur = ExecuteurOutilFactice()
+        nettoyeur = NettoyeurEspace(executeur: executeur, home: racine)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: racine)
+    }
+
+    @discardableResult
+    private func ecrire(_ chemin: String, octets: Int) throws -> Int64 {
+        let url = racine.appendingPathComponent(chemin)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data(repeating: 0, count: octets).write(to: url)
+        let valeurs = try url.resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+        return Int64(valeurs.totalFileAllocatedSize ?? octets)
+    }
+
+    private func emplacement(racines: [URL]? = nil, action: ActionNettoyage,
+                             aBlanc: MesureABlanc? = nil, outil: String? = nil) -> Emplacement {
+        Emplacement(id: "test", libelle: "Test", explication: "", racines: racines ?? [racine],
+                    exclusions: [], action: action, risque: .sur, aBlanc: aBlanc,
+                    partiel: false, outilRequis: outil)
+    }
+
+    func testOutilEnEchecNAnnoncePasDeSucces() throws {
+        let e = emplacement(action: .outil(.uvPrune), outil: "uv")
+        executeur.reponses[.uvPrune] = SortieOutil(sortie: "", statut: 1, delaiDepasse: false)
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .echec(message: "uv cache prune a échoué (statut 1).", renduMesure: 0))
+    }
+
+    func testOutilQuiDepasseSonDelaiMaisARenduDeLEspace() throws {
+        let n = try ecrire("blob", octets: 40_000)
+        let e = emplacement(action: .outil(.uvPrune), outil: "uv")
+        executeur.avantRetour = { try? FileManager.default.removeItem(at: self.racine.appendingPathComponent("blob")) }
+        executeur.reponses[.uvPrune] = SortieOutil(sortie: "", statut: 15, delaiDepasse: true)
+        guard case .echec(_, let rendu) = try nettoyeur.nettoyer(e) else { return XCTFail() }
+        XCTAssertEqual(rendu, n)
+    }
+
+    func testOutilIntrouvable() throws {
+        let e = emplacement(action: .outil(.uvPrune), outil: "uv")
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .echec(message: "uv est introuvable.", renduMesure: 0))
+    }
+
+    func testDockerAnnonceLeChiffreDeDocker() throws {
+        let e = emplacement(action: .outil(.dockerPrune), outil: "docker")
+        executeur.reponses[.dockerPrune] = SortieOutil(sortie: "Total reclaimed space: 2GB", statut: 0, delaiDepasse: false)
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .renduParDocker(octets: 2_000_000_000))
+    }
+
+    func testEmplacementDisparuAvantLAction() throws {
+        let e = emplacement(racines: [racine.appendingPathComponent("parti")], action: .supprimerContenu)
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .rendu(octets: 0))
+    }
+
+    func testDockerNonProposableSiLeDemonNeRepondPas() throws {
+        try ecrire("f", octets: 10)
+        executeur.installes = ["docker"]
+        executeur.reponses[.dockerInfo] = SortieOutil(sortie: "", statut: 1, delaiDepasse: false)
+        XCTAssertFalse(nettoyeur.estProposable(emplacement(action: .outil(.dockerPrune), outil: "docker")))
+    }
+
+    func testDockerProposableSiLeDemonRepond() throws {
+        try ecrire("f", octets: 10)
+        executeur.reponses[.dockerInfo] = SortieOutil(sortie: "ok", statut: 0, delaiDepasse: false)
+        XCTAssertTrue(nettoyeur.estProposable(emplacement(action: .outil(.dockerPrune), outil: "docker")))
+    }
+
+    func testOutilAbsentNonProposable() throws {
+        try ecrire("f", octets: 10)
+        executeur.installes = []
+        XCTAssertFalse(nettoyeur.estProposable(emplacement(action: .outil(.npmNettoie), outil: "npm")))
+    }
+
+    func testRacineAbsenteNonProposable() {
+        let e = emplacement(racines: [racine.appendingPathComponent("parti")], action: .supprimerContenu)
+        XCTAssertFalse(nettoyeur.estProposable(e))
+    }
+
+    func testRecuperableSimulateursMesureLesSeulsIndisponibles() throws {
+        let a = try ecrire("Devices/A/data/f", octets: 30_000)
+        _ = try ecrire("Devices/B/data/f", octets: 90_000)
+        executeur.reponses[.simctlListeIndisponibles] = SortieOutil(
+            sortie: #"{"devices":{"r":[{"dataPath":"\#(racine.path)/Devices/A/data"}]}}"#, statut: 0, delaiDepasse: false)
+        XCTAssertEqual(nettoyeur.recuperable(emplacement(action: .outil(.simctlSupprimeIndisponibles), aBlanc: .simulateurs)), a)
+    }
+
+    func testRecuperableNilSiOutilEnEchec() {
+        executeur.reponses[.dockerDf] = SortieOutil(sortie: "", statut: 1, delaiDepasse: false)
+        XCTAssertNil(nettoyeur.recuperable(emplacement(action: .outil(.dockerPrune), aBlanc: .docker)))
+        XCTAssertNil(nettoyeur.recuperable(emplacement(action: .supprimerContenu)))
+    }
+}
