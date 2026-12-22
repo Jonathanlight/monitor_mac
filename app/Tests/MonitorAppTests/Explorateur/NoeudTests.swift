@@ -105,4 +105,20 @@ final class NoeudTests: XCTestCase {
         XCTAssertEqual(r.enfants.map(\.nom), ["a", "n"])
         XCTAssertEqual(r.taille, 140)
     }
+
+    func testAssemblerSommeTrieEtCalculeMinimum() {
+        let d = Noeud.assembler(id: "/d", url: URL(fileURLWithPath: "/d"), nom: "d", genre: .dossier,
+                                etat: .complet,
+                                enfants: [noeud("d/z", 10), noeud("d/a", 10), noeud("d/g", 50)])
+        XCTAssertEqual(d.taille, 70)
+        XCTAssertEqual(d.enfants.map(\.nom), ["g", "a", "z"])
+        XCTAssertFalse(d.minimum)
+        let r = Noeud.assembler(id: "/r", url: URL(fileURLWithPath: "/r"), nom: "r", genre: .dossier,
+                                etat: .complet, enfants: [noeud("r/x", 5, etat: .accesRefuse)])
+        XCTAssertTrue(r.minimum)
+        let i = Noeud.assembler(id: "/i", url: URL(fileURLWithPath: "/i"), nom: "i", genre: .dossier,
+                                etat: .incomplet, enfants: [])
+        XCTAssertTrue(i.minimum)
+        XCTAssertEqual(i.taille, 0)
+    }
 }

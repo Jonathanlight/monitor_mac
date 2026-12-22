@@ -66,9 +66,24 @@ public struct Noeud: Identifiable, Equatable, Sendable {
         recalculerMinimum()
     }
 
-    /// Tri deterministe : taille decroissante, puis nom croissant.
+    /// Construit un noeud a partir de ses enfants : somme des tailles, tri, minimum.
+    static func assembler(id: String, url: URL, nom: String, genre: GenreNoeud,
+                          etat: EtatNoeud, enfants: [Noeud]) -> Noeud {
+        var n = Noeud(id: id, url: url, nom: nom, genre: genre,
+                      taille: enfants.reduce(0) { $0 + $1.taille },
+                      etat: etat, minimum: false, enfants: enfants)
+        n.trierEnfants()
+        n.recalculerMinimum()
+        return n
+    }
+
+    /// Ordre deterministe : taille decroissante, puis nom croissant.
+    static func precede(_ a: Noeud, _ b: Noeud) -> Bool {
+        a.taille != b.taille ? a.taille > b.taille : a.nom < b.nom
+    }
+
     private mutating func trierEnfants() {
-        enfants.sort { $0.taille != $1.taille ? $0.taille > $1.taille : $0.nom < $1.nom }
+        enfants.sort(by: Noeud.precede)
     }
 
     private mutating func recalculerMinimum() {
