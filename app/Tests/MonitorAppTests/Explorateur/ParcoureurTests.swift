@@ -348,13 +348,53 @@ final class ParcoureurTests: XCTestCase {
         try ecrire("Desktop/p/node_modules/b/f", 100)
         let jeton = JetonAnnulation()
         let c = Collecteur()
+        // Annule a l'entree du second sous-dossier : le premier est deja mesure (ordre de listage libre).
         let r = parcourir(jeton: jeton, horloge: HorlogeFactice(pas: .seconds(1))) { e in
             c.ajouter(e)
-            if case .dossierCourant("Desktop/p/node_modules/a") = e { jeton.annuler() }
+            let entres = c.evenements.filter {
+                if case let .dossierCourant(ch) = $0 { return ch.hasPrefix("Desktop/p/node_modules/") }
+                return false
+            }
+            if entres.count == 2 { jeton.annuler() }
         }
         XCTAssertEqual(r.etat, .incomplet)
         let releves = nodeModules(c.evenements)
         XCTAssertEqual(releves.map(\.id), [idDe("Desktop/p/node_modules")])
         XCTAssertEqual(releves.first?.complet, false)
+        XCTAssertGreaterThan(releves.first?.taille ?? 0, 0)
+    }
+
+    func testNodeModulesInterrompuAvantListageNonReleve() throws {
+        try ecrire("Desktop/p/node_modules/a/f", 100)
+        let jeton = JetonAnnulation()
+        let c = Collecteur()
+        let r = parcourir(jeton: jeton, horloge: HorlogeFactice(pas: .seconds(1))) { e in
+            c.ajouter(e)
+            if case .dossierCourant("Desktop/p/node_modules") = e { jeton.annuler() }
+        }
+        XCTAssertEqual(r.etat, .incomplet)
+        XCTAssertTrue(nodeModules(c.evenements).isEmpty)
+    }
+
+    func testNodeModulesAvecDescendantRefuseEstPartiel() throws {
+        try ecrire("p/node_modules/f", 100)
+        try ecrire("p/node_modules/a/f", 100)
+        let a = racine.appendingPathComponent("p/node_modules/a")
+        aRestaurer.append(a)
+        XCTAssertEqual(chmod(a.path, 0o000), 0)
+        let c = Collecteur()
+        _ = parcourir { c.ajouter($0) }
+        let releves = nodeModules(c.evenements)
+        XCTAssertEqual(releves.map(\.id), [idDe("p/node_modules")])
+        XCTAssertEqual(releves.first?.complet, false)
+    }
+
+    func testNodeModulesDePremierNiveauReleve() throws {
+        try ecrire("node_modules/f", 100)
+        let c = Collecteur()
+        _ = parcourir { c.ajouter($0) }
+        let releves = nodeModules(c.evenements)
+        XCTAssertEqual(releves.map(\.id), [idDe("node_modules")])
+        XCTAssertEqual(releves.first?.complet, true)
     }
 }

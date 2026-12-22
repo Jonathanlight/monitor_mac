@@ -166,14 +166,16 @@ private final class Session {
         return n
     }
 
-    /// Emet `.nodeModules` sauf zone d'outil (cache de premier niveau, `Library`, `.app`)
-    /// ou dossier refuse ou illisible. Interrompu : `complet` faux.
+    /// Emet `.nodeModules` sauf zone d'outil (cache de premier niveau, `Library`, `.app`),
+    /// dossier refuse ou illisible, ou interrompu avant d'avoir rien mesure.
+    /// Interrompu, ou descendant refuse ou illisible (taille minimale) : `complet` faux.
     func relever(_ n: Noeud) {
         guard n.etat == .complet || n.etat == .incomplet else { return }
+        if n.etat == .incomplet, n.taille == 0 { return }
         let composants = relatif(n.id).split(separator: "/").map(String.init)
         if ReconnaisseurExplorateur.estZoneOutil(composants: composants) { return }
         emettre(.nodeModules(DossierNodeModules(id: n.id, url: n.url, taille: n.taille,
-                                                complet: n.etat == .complet)))
+                                                complet: n.etat == .complet && !n.minimum)))
     }
 
     func mesurerDossier(_ url: URL, id: String, nom: String, paquet: Bool, releveEnfants: Bool) -> Noeud? {
