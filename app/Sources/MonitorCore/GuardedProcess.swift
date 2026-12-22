@@ -90,6 +90,20 @@ public enum GuardedProcess {
                     arguments: [String],
                     softTimeout: TimeInterval,
                     hardTimeout: TimeInterval) -> Data? {
+        // Les fils de la concurrence Swift ne vident pas de reserve
+        // d'autorelease : sans celle-ci, chaque `ps` ou `pmset` laissait ses
+        // objets Foundation (Process, Pipe, FileHandle) vivre jusqu'a la fin
+        // de l'app, soit environ 4 Mo de plus par minute.
+        autoreleasepool {
+            lancer(executable: executable, arguments: arguments,
+                   softTimeout: softTimeout, hardTimeout: hardTimeout)
+        }
+    }
+
+    private static func lancer(executable: String,
+                               arguments: [String],
+                               softTimeout: TimeInterval,
+                               hardTimeout: TimeInterval) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = arguments
@@ -155,6 +169,18 @@ public enum GuardedProcess {
                     softTimeout: TimeInterval,
                     hardTimeout: TimeInterval,
                     environment: [String: String]? = nil) -> SortieDetaillee? {
+        // Meme reserve que `run`.
+        autoreleasepool {
+            lancerDetaille(executable: executable, arguments: arguments, softTimeout: softTimeout,
+                           hardTimeout: hardTimeout, environment: environment)
+        }
+    }
+
+    private static func lancerDetaille(executable: String,
+                                       arguments: [String],
+                                       softTimeout: TimeInterval,
+                                       hardTimeout: TimeInterval,
+                                       environment: [String: String]?) -> SortieDetaillee? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = arguments

@@ -25,6 +25,12 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
     /// `CPUSample` a zero quand les deux cadences se rejoignaient.
     private var previousTicks: CPUTicks?
 
+    /// `pmset -g therm`, relance chaque seconde tant que le CPU est bride,
+    /// repond a « une alerte thermique a-t-elle ete enregistree ? », qui
+    /// change rarement : sa reponse est gardee 30 s. Meme proprietaire
+    /// unique que `previousTicks`.
+    private var alerteThermique = ReponseMemorisee<Bool>(duree: 30)
+
     /// Cache de processus : ecrit par `refreshProcesses()` (horloge des
     /// processus), lu par `snapshot()` (horloge des jauges). Ces deux
     /// methodes tournent sur des fils distincts et se recouvrent des que `ps`
@@ -125,7 +131,10 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
             // bride : hors bridage, `cause` vaut `.aucun` sans regarder le
             // thermique, et payer 50-60 ms de sous-processus a chaque
             // rafraichissement pour une reponse ignoree n'aurait pas de sens.
-            let thermal = speedLimit < 100 ? power.thermalWarningRecorded() : nil
+            let power = self.power
+            let thermal = speedLimit < 100
+                ? alerteThermique.lire { power.thermalWarningRecorded() }
+                : nil
             throttle = ThrottleSample(
                 speedLimit: speedLimit,
                 level: PowerMetrics.level(speedLimit: speedLimit),
