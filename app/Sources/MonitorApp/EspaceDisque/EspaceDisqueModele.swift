@@ -33,7 +33,7 @@ public final class EspaceDisqueModele: ObservableObject {
     @Published public private(set) var volume: EspaceVolume?
     @Published public private(set) var noteVolume: String?
 
-    static let texteNoteVolume = "L'espace libre du disque a moins augmenté que l'espace libéré : "
+    nonisolated static let texteNoteVolume = "L'espace libre du disque a moins augmenté que l'espace libéré : "
         + "macOS peut le retenir un moment (instantanés locaux, espace purgeable)."
 
     private let nettoyeur: NettoyeurEspace
@@ -45,6 +45,12 @@ public final class EspaceDisqueModele: ObservableObject {
     private var tacheMesure: Task<Void, Never>?
     /// Incremente a chaque mesure : une publication d'une mesure perimee est ignoree.
     private var generation = 0
+    /// Incremente par `nettoyer` au debut et a la fin de chaque action sur
+    /// l'entree : une mesure lancee avant ou pendant l'action ne publie pas
+    /// par-dessus la re-mesure de l'action.
+    private var versionLigne: [Emplacement.ID: Int] = [:]
+    /// Meme principe pour le volume, relu a la fin de chaque action.
+    private var versionVolume = 0
 
     public init(nettoyeur: NettoyeurEspace = NettoyeurEspace(), catalogue: [Emplacement]) {
         self.nettoyeur = nettoyeur
@@ -69,26 +75,33 @@ public final class EspaceDisqueModele: ObservableObject {
                 catalogue.filter { nettoyeur.estProposable($0) }
             }.value
             guard let self, self.estCourante(gen) else { return }
-            self.lignes = proposables.map { e in
-                Ligne(emplacement: e, occupe: nil, recuperable: nil,
-                      actionEnCours: self.actionsEnCours.contains(e.id),
+            // Une ligne dont l'action tourne est gardee telle quelle, meme si
+            // l'entree n'est plus proposable : l'issue de l'action s'y affichera.
+            let enAction = self.lignes.filter { self.actionsEnCours.contains($0.id) }
+            var nouvelles = proposables.filter { !self.actionsEnCours.contains($0.id) }.map { e in
+                Ligne(emplacement: e, occupe: nil, recuperable: nil, actionEnCours: false,
                       message: self.lignes.first { $0.id == e.id }?.message)
             }
+            nouvelles.append(contentsOf: enAction)
+            self.lignes = nouvelles
             self.trier()
+            let aMesurer = proposables.filter { !self.actionsEnCours.contains($0.id) }
+                .map { (e: $0, version: self.versionLigne[$0.id, default: 0]) }
+            let versionVolume = self.versionVolume
             // Enfants du groupe : hors du fil principal, annules avec la tache.
             await withTaskGroup(of: Void.self) { groupe in
                 groupe.addTask {
                     let v = nettoyeur.espaceVolume()
-                    await self.publierVolume(v, gen: gen)
+                    await self.publierVolume(v, gen: gen, version: versionVolume)
                 }
-                for e in proposables {
+                for (e, version) in aMesurer {
                     groupe.addTask {
                         if Task.isCancelled { return }
                         let occupe = nettoyeur.occupe(e)
-                        await self.publierOccupe(occupe, pour: e.id, gen: gen)
+                        await self.publierOccupe(occupe, pour: e.id, gen: gen, version: version)
                         if occupe == .absent || Task.isCancelled { return }
                         let recuperable = nettoyeur.recuperable(e)
-                        await self.publierRecuperable(recuperable, pour: e.id, gen: gen)
+                        await self.publierRecuperable(recuperable, pour: e.id, gen: gen, version: version)
                     }
                 }
             }
@@ -101,14 +114,21 @@ public final class EspaceDisqueModele: ObservableObject {
         gen == generation && !(tacheMesure?.isCancelled ?? false)
     }
 
-    private func publierVolume(_ v: EspaceVolume?, gen: Int) {
-        guard estCourante(gen) else { return }
+    /// Vrai si une mesure de l'entree, lancee a `version`, peut encore publier :
+    /// mesure courante, aucune action en cours, aucune action depuis son lancement.
+    private func estAJour(_ id: Emplacement.ID, gen: Int, version: Int) -> Bool {
+        estCourante(gen) && !actionsEnCours.contains(id)
+            && versionLigne[id, default: 0] == version
+    }
+
+    private func publierVolume(_ v: EspaceVolume?, gen: Int, version: Int) {
+        guard estCourante(gen), version == versionVolume else { return }
         volume = v
     }
 
-    private func publierOccupe(_ occupe: MesureOccupe, pour id: Emplacement.ID, gen: Int) {
-        guard estCourante(gen) else { return }
-        if occupe == .absent, !actionsEnCours.contains(id) {
+    private func publierOccupe(_ occupe: MesureOccupe, pour id: Emplacement.ID, gen: Int, version: Int) {
+        guard estAJour(id, gen: gen, version: version) else { return }
+        if occupe == .absent {
             lignes.removeAll { $0.id == id }
             return
         }
@@ -116,8 +136,8 @@ public final class EspaceDisqueModele: ObservableObject {
         trier()
     }
 
-    private func publierRecuperable(_ r: Int64?, pour id: Emplacement.ID, gen: Int) {
-        guard estCourante(gen) else { return }
+    private func publierRecuperable(_ r: Int64?, pour id: Emplacement.ID, gen: Int, version: Int) {
+        guard estAJour(id, gen: gen, version: version) else { return }
         modifier(id) { $0.recuperable = r }
     }
 
@@ -135,6 +155,7 @@ public final class EspaceDisqueModele: ObservableObject {
     public func nettoyer(_ id: Emplacement.ID) async {
         guard peutNettoyer(id), let e = lignes.first(where: { $0.id == id })?.emplacement else { return }
         actionsEnCours.insert(id)
+        versionLigne[id, default: 0] += 1
         modifier(id) { $0.actionEnCours = true; $0.message = nil }
 
         let nettoyeur = self.nettoyeur
@@ -144,19 +165,14 @@ public final class EspaceDisqueModele: ObservableObject {
         }.value
 
         let message: String
-        // Ce qui a ete libere sur le disque, mesure ; Docker n'en fait pas partie
-        // (Docker.raw ne retrecit pas), son message le dit deja.
-        var libere: Int64 = 0
         switch resultat {
         case .success(.rendu(let n)):
             message = "\(Self.formater(n)) libérés."
-            libere = n
         case .success(.renduParDocker(let n)):
             message = "\(Self.formater(n)) rendus à l'intérieur de Docker ; "
                 + "le fichier Docker.raw ne rétrécit pas tout de suite."
         case .success(.echec(let texte, let n)):
             message = n > 0 ? "\(texte) — \(Self.formater(n)) ont quand même été libérés." : texte
-            libere = n
         case .failure(let erreur):
             // Rien n'est annonce : le montant, s'il y en a un, est inconnu.
             message = "Échec du nettoyage : \(erreur.localizedDescription)"
@@ -170,6 +186,8 @@ public final class EspaceDisqueModele: ObservableObject {
         }.value
 
         actionsEnCours.remove(id)
+        versionLigne[id, default: 0] += 1
+        versionVolume += 1
         modifier(id) {
             $0.occupe = occupe
             $0.recuperable = recuperable
@@ -178,14 +196,27 @@ public final class EspaceDisqueModele: ObservableObject {
         }
         trier()
         if let apres { volume = apres }
-        if let avant, let apres, libere > 0, apres.libre - avant.libre < libere / 2 {
-            noteVolume = Self.texteNoteVolume
-        } else {
-            noteVolume = nil
-        }
+        noteVolume = Self.noteVolumeApres(avant: avant, apres: apres, resultat: try? resultat.get())
     }
 
     // MARK: - Outils
+
+    /// Note quand l'espace libre du volume a augmente de moins de la moitie de
+    /// ce qui a ete libere sur le disque. Docker n'en libere pas (Docker.raw ne
+    /// retrecit pas, son message le dit deja) ; un echec leve non plus (montant
+    /// inconnu, `resultat` nil).
+    nonisolated static func noteVolumeApres(avant: EspaceVolume?, apres: EspaceVolume?,
+                                            resultat: ResultatNettoyage?) -> String? {
+        let libere: Int64
+        switch resultat {
+        case .rendu(let n)?: libere = n
+        case .echec(_, let n)?: libere = n
+        case .renduParDocker?, nil: libere = 0
+        }
+        guard let avant, let apres, libere > 0,
+              apres.libre - avant.libre < libere / 2 else { return nil }
+        return texteNoteVolume
+    }
 
     nonisolated static func formater(_ octets: Int64) -> String {
         let f = ByteCountFormatter()

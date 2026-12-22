@@ -219,4 +219,164 @@ final class EspaceDisqueModeleTests: XCTestCase {
         XCTAssertFalse(modele.peutNettoyer("cache"))
         XCTAssertFalse(l.actionEnCours)
     }
+
+    // MARK: - Mesures perimees face a une action
+
+    /// Executeur a portes par appel : retient le n-ieme appel d'une commande
+    /// jusqu'a `liberer` (au plus 5 s). La reponse est figee a l'arrivee de
+    /// l'appel, comme un outil qui a deja lu l'etat du disque.
+    final class ExecuteurAPortes: ExecuteurOutil, @unchecked Sendable {
+        private let porte = NSCondition()
+        private var reponses: [OutilCommande: SortieOutil] = [:]
+        private var effets: [OutilCommande: @Sendable () -> Void] = [:]
+        private var retenus: Set<String> = []
+        private var _arrivees: [OutilCommande] = []
+
+        func repondre(_ c: OutilCommande, _ texte: String) {
+            porte.lock(); reponses[c] = SortieOutil(sortie: texte, statut: 0, delaiDepasse: false); porte.unlock()
+        }
+        func effet(_ c: OutilCommande, _ f: @escaping @Sendable () -> Void) {
+            porte.lock(); effets[c] = f; porte.unlock()
+        }
+        /// Retient l'appel numero `appel` (a partir de 1) de la commande.
+        func retenir(_ c: OutilCommande, appel: Int) {
+            porte.lock(); retenus.insert("\(c)#\(appel)"); porte.unlock()
+        }
+        func liberer(_ c: OutilCommande) {
+            porte.lock(); retenus = retenus.filter { !$0.hasPrefix("\(c)#") }; porte.broadcast(); porte.unlock()
+        }
+        func arrivees(_ c: OutilCommande) -> Int {
+            porte.lock(); defer { porte.unlock() }; return _arrivees.filter { $0 == c }.count
+        }
+        func executer(_ c: OutilCommande) -> SortieOutil? {
+            porte.lock()
+            _arrivees.append(c)
+            let cle = "\(c)#\(_arrivees.filter { $0 == c }.count)"
+            let reponse = reponses[c]
+            let echeance = Date().addingTimeInterval(5)
+            while retenus.contains(cle) && porte.wait(until: echeance) {}
+            let effet = effets[c]
+            porte.unlock()
+            effet?()
+            return reponse
+        }
+        func estInstalle(_ executable: String) -> Bool { true }
+    }
+
+    private func modeleBrew(_ bac: Bac, _ executeur: ExecuteurAPortes) -> EspaceDisqueModele {
+        executeur.repondre(.brewABlanc, "This operation would free approximately 5MB of disk space.")
+        executeur.repondre(.brewNettoie, "")
+        let blob = bac.url("brew/blob")
+        executeur.effet(.brewNettoie) { try? FileManager.default.removeItem(at: blob) }
+        let e = Emplacement(id: "brew", libelle: "brew", explication: "", racines: [bac.url("brew")],
+                            exclusions: [], action: .outil(.brewNettoie), risque: .sur,
+                            aBlanc: .brew, partiel: false, outilRequis: "brew")
+        return EspaceDisqueModele(nettoyeur: NettoyeurEspace(executeur: executeur, home: bac.racine),
+                                  catalogue: [e])
+    }
+
+    func testMesureLanceePendantLActionNEcrasePasSaReMesure() async throws {
+        let bac = try Bac(); defer { bac.nettoyer() }
+        try bac.ecrire("brew/blob", octets: 40_000)
+        let executeur = ExecuteurAPortes()
+        let modele = modeleBrew(bac, executeur)
+        await modele.mesurerTout()
+        XCTAssertEqual(ligne(modele, "brew")?.recuperable, 5 * 1024 * 1024)
+
+        executeur.retenir(.brewNettoie, appel: 1)
+        async let action: Void = modele.nettoyer("brew")
+        let lance = await sonderAsync { executeur.arrivees(.brewNettoie) == 1 }
+        XCTAssertTrue(lance)
+        // "Mesurer a nouveau" pendant l'action. Si elle mesurait la ligne, sa
+        // mesure a blanc lirait l'etat d'avant et serait retenue jusqu'apres
+        // la re-mesure de l'action ; sinon elle finit sans la toucher.
+        executeur.retenir(.brewABlanc, appel: 2)
+        let finie = Atomique()
+        let mesure = Task { await modele.mesurerTout(); finie.poser() }
+        let reglee = await sonderAsync { executeur.arrivees(.brewABlanc) == 2 || finie.valeur }
+        XCTAssertTrue(reglee)
+        if executeur.arrivees(.brewABlanc) < 2 {
+            executeur.liberer(.brewABlanc)        // l'appel 2 sera celui de l'action
+        }
+        executeur.repondre(.brewABlanc, "")       // apres nettoyage : rien a rendre
+        executeur.liberer(.brewNettoie)
+        await action
+        XCTAssertEqual(ligne(modele, "brew")?.recuperable, 0)
+        executeur.liberer(.brewABlanc)
+        await mesure.value
+
+        let l = try XCTUnwrap(ligne(modele, "brew"))
+        XCTAssertEqual(l.occupe, .octets(0))
+        XCTAssertEqual(l.recuperable, 0)
+        XCTAssertFalse(l.actionEnCours)
+        XCTAssertTrue(l.message?.hasSuffix("libérés.") == true, l.message ?? "nil")
+    }
+
+    func testRecuperableLentDeLaPremiereMesureNEcrasePasLAction() async throws {
+        let bac = try Bac(); defer { bac.nettoyer() }
+        try bac.ecrire("brew/blob", octets: 40_000)
+        let executeur = ExecuteurAPortes()
+        let modele = modeleBrew(bac, executeur)
+        executeur.retenir(.brewABlanc, appel: 1)
+        let mesure = Task { await modele.mesurerTout() }
+        let mesuree = await sonderAsync {
+            executeur.arrivees(.brewABlanc) == 1 && modele.peutNettoyer("brew")
+        }
+        XCTAssertTrue(mesuree)
+        executeur.repondre(.brewABlanc, "")
+        await modele.nettoyer("brew")
+        XCTAssertEqual(ligne(modele, "brew")?.recuperable, 0)
+        executeur.liberer(.brewABlanc)
+        await mesure.value
+
+        let l = try XCTUnwrap(ligne(modele, "brew"))
+        XCTAssertEqual(l.recuperable, 0)
+        XCTAssertEqual(l.occupe, .octets(0))
+        XCTAssertNotNil(l.message)
+    }
+
+    func testLigneEnActionGardeeMemeSiPlusProposable() async throws {
+        let bac = try Bac(); defer { bac.nettoyer() }
+        try bac.ecrire("uv/blob", octets: 20_000)
+        let executeur = ExecuteurOutilFactice()
+        executeur.repondre(.uvPrune, SortieOutil(sortie: "", statut: 0, delaiDepasse: false))
+        let modele = EspaceDisqueModele(
+            nettoyeur: NettoyeurEspace(executeur: executeur, home: bac.racine),
+            catalogue: [emplacement("uv", racine: bac.url("uv"), action: .outil(.uvPrune), outil: "uv")])
+        await modele.mesurerTout()
+        executeur.bloquer()
+        async let action: Void = modele.nettoyer("uv")
+        let lance = await sonderAsync { executeur.recues.contains(.uvPrune) }
+        XCTAssertTrue(lance)
+        executeur.installes = []                  // uv n'est plus proposable
+        await modele.mesurerTout()
+        XCTAssertEqual(ligne(modele, "uv")?.actionEnCours, true)
+        executeur.liberer()
+        await action
+        let l = try XCTUnwrap(ligne(modele, "uv"))
+        XCTAssertNotNil(l.message)
+        XCTAssertFalse(l.actionEnCours)
+    }
+
+    // MARK: - Note sur le volume
+
+    func testNoteVolume() {
+        let avant = EspaceVolume(libre: 1_000_000, total: 10_000_000)
+        func note(libreApres: Int64, _ r: ResultatNettoyage?) -> String? {
+            EspaceDisqueModele.noteVolumeApres(avant: avant, apres: EspaceVolume(libre: libreApres, total: 10_000_000),
+                                          resultat: r)
+        }
+        // Le volume a gagne au moins la moitie de l'espace libere : rien a dire.
+        XCTAssertNil(note(libreApres: 1_500_000, .rendu(octets: 1_000_000)))
+        // Il a gagne moins : la note explique pourquoi.
+        XCTAssertEqual(note(libreApres: 1_100_000, .rendu(octets: 1_000_000)), EspaceDisqueModele.texteNoteVolume)
+        XCTAssertEqual(note(libreApres: 1_000_000, .echec(message: "x", renduMesure: 1_000_000)),
+                       EspaceDisqueModele.texteNoteVolume)
+        // Rien de libere, Docker, ou echec leve : pas de note.
+        XCTAssertNil(note(libreApres: 1_000_000, .rendu(octets: 0)))
+        XCTAssertNil(note(libreApres: 1_000_000, .renduParDocker(octets: 2_000_000_000)))
+        XCTAssertNil(note(libreApres: 1_000_000, nil))
+        // Une lecture du volume manquante : pas de note.
+        XCTAssertNil(EspaceDisqueModele.noteVolumeApres(avant: nil, apres: avant, resultat: .rendu(octets: 1_000_000)))
+    }
 }
