@@ -8,6 +8,7 @@ final class PresentationJaugesTests: XCTestCase {
         cpu: CPUSample? = CPUSample(busy: 10, user: 6, system: 4, idle: 90),
         loadPercent: Int? = 12,
         memoire: Int? = 50,
+        swapPercent: Int? = 0,
         speedLimit: Int? = 100,
         level: ThrottleLevel? = .normal,
         diagnostics: [Diagnostic] = []
@@ -20,7 +21,7 @@ final class PresentationJaugesTests: XCTestCase {
             memory: memoire.map {
                 MemorySample(usedMB: 8192, totalMB: 16384, wiredMB: 1024, compressedMB: 512, percent: $0)
             },
-            swap: SwapSample(usedMB: 0, totalMB: 1024, percent: 0),
+            swap: swapPercent.map { SwapSample(usedMB: 0, totalMB: 1024, percent: $0) },
             throttle: ThrottleSample(speedLimit: speedLimit, level: level,
                                      cause: speedLimit == nil ? nil : .aucun,
                                      powerSource: .secteur,
@@ -79,5 +80,41 @@ final class PresentationJaugesTests: XCTestCase {
         let s = snapshot(diagnostics: [Diagnostic(code: "x", severity: 9, message: "m")])
         XCTAssertEqual(ConstructionPresentation.diagnostics(s).first?.niveau, .critique)
         XCTAssertEqual(ConstructionPresentation.niveauVerdict(.tendu), .tendu)
+    }
+
+    func testCinqMesuresAbsentesDonnentTiretEtDetailsMuets() {
+        let s = snapshot(cpu: nil, loadPercent: nil, memoire: nil, swapPercent: nil,
+                         speedLimit: nil, level: nil)
+        let attendus: [MesureJauge: String] = [
+            .cpu: "host_statistics muet", .charge: "getloadavg muet",
+            .memoire: "host_statistics64 muet", .swap: "vm.swapusage muet",
+            .bridage: "IOPM muet"]
+        for m in MesureJauge.allCases {
+            let j = jauge(m, s)
+            XCTAssertEqual(j.valeur, "—", "\(m)")
+            XCTAssertNil(j.fraction, "\(m)")
+            XCTAssertEqual(j.detail, attendus[m], "\(m)")
+        }
+    }
+
+    func testChargeEtSwapPrennentLeurNiveauDesDiagnostics() {
+        let charge = snapshot(diagnostics: [Diagnostic(code: "load_saturated", severity: 2, message: "m")])
+        XCTAssertEqual(jauge(.charge, charge).niveau, .tendu)
+        let chargeMax = snapshot(diagnostics: [Diagnostic(code: "load_max", severity: 3, message: "m")])
+        XCTAssertEqual(jauge(.charge, chargeMax).niveau, .critique)
+        let swap = snapshot(swapPercent: 90, diagnostics: [Diagnostic(code: "swap_critical", severity: 3, message: "m")])
+        XCTAssertEqual(jauge(.swap, swap).niveau, .critique)
+        let swapP = snapshot(swapPercent: 60, diagnostics: [Diagnostic(code: "swap_pressure", severity: 1, message: "m")])
+        XCTAssertEqual(jauge(.swap, swapP).niveau, .attention)
+    }
+
+    func testNoteSwapEtMaximumParJauge() {
+        XCTAssertEqual(
+            ConstructionPresentation.noteSwap,
+            "SWAP : macOS n'offre aucun moyen supporté de libérer le swap. "
+            + "Seule la baisse de la pression mémoire y contribue, et le "
+            + "swap déjà alloué ne rétrécit généralement qu'au redémarrage.")
+        let js = ConstructionPresentation.jauges(snapshot: snapshot(), historiques: Historiques())
+        XCTAssertEqual(js.map(\.maximum), [100, 200, 100, 100, 100])
     }
 }

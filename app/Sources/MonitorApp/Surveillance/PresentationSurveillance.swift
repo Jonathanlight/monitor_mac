@@ -89,8 +89,7 @@ public struct DiagnosticPresente: Equatable, Sendable, Identifiable {
     }
 }
 
-/// Constructeurs purs de la presentation ; la structure qui les assemble
-/// (`PresentationSurveillance`) vient a la tache suivante.
+/// Constructeurs purs de la presentation, assembles par `PresentationSurveillance`.
 public enum ConstructionPresentation {
     public static let noteSwap =
         "SWAP : macOS n'offre aucun moyen supporté de libérer le swap. "
@@ -159,5 +158,111 @@ public enum ConstructionPresentation {
         case .eleve: return .tendu
         case .critique: return .critique
         }
+    }
+}
+
+/// Cle de tri de la liste des processus.
+public enum CleTri: String, CaseIterable, Sendable {
+    case score = "Score", cpu = "CPU", memoire = "Mémoire"
+}
+
+public struct LigneProcessus: Equatable, Sendable, Identifiable {
+    public let id: Int32
+    public let nom: String
+    public let pid: String
+    public let cpu: String
+    public let memoire: String
+    public let score: String
+    /// `nil` : pas de barre a dessiner (total memoire inconnu).
+    public let fractionBarre: Double?
+    public let protege: Bool
+    public let nonPossede: Bool
+    public let coupable: Bool
+    public let arretable: Bool
+    public let echantillon: ProcessSample
+
+    public init(id: Int32, nom: String, pid: String, cpu: String, memoire: String, score: String,
+                fractionBarre: Double?, protege: Bool, nonPossede: Bool, coupable: Bool,
+                arretable: Bool, echantillon: ProcessSample) {
+        self.id = id; self.nom = nom; self.pid = pid; self.cpu = cpu
+        self.memoire = memoire; self.score = score; self.fractionBarre = fractionBarre
+        self.protege = protege; self.nonPossede = nonPossede; self.coupable = coupable
+        self.arretable = arretable; self.echantillon = echantillon
+    }
+}
+
+/// Tout ce que les trois themes affichent, calcule une fois et sans vue.
+public struct PresentationSurveillance: Equatable, Sendable {
+    public let verdict: VerdictLabel
+    public let niveauVerdict: Niveau
+    public let diagnostics: [DiagnosticPresente]
+    public let jauges: [JaugePresentee]
+    public let noteSwap: String
+    public let processus: [LigneProcessus]
+    public let ageListe: String?
+    public let bandeauPs: String?
+    public let bandeauErreur: String?
+
+    public init(snapshot: Snapshot, historiques: Historiques, tri: CleTri,
+                erreur: String?, maintenant: Date) {
+        verdict = snapshot.verdict
+        niveauVerdict = ConstructionPresentation.niveauVerdict(snapshot.verdict)
+        diagnostics = ConstructionPresentation.diagnostics(snapshot)
+        jauges = ConstructionPresentation.jauges(snapshot: snapshot, historiques: historiques)
+        noteSwap = ConstructionPresentation.noteSwap
+        processus = Self.lignes(snapshot, tri)
+        ageListe = Self.age(snapshot, maintenant)
+        bandeauPs = Self.bandeau(snapshot)
+        bandeauErreur = erreur.map { "Dernière mesure en échec : \($0)" }
+    }
+
+    /// Tri et dix premiers : le top-10 par memoire n'est pas le top-10 par score
+    /// reordonne, d'ou le tri avant la coupe.
+    private static func lignes(_ s: Snapshot, _ tri: CleTri) -> [LigneProcessus] {
+        let tries: [ProcessSample]
+        switch tri {
+        case .score:   tries = s.processes.sorted { $0.score > $1.score }
+        case .cpu:     tries = s.processes.sorted { $0.cpu > $1.cpu }
+        case .memoire: tries = s.processes.sorted { $0.memMB > $1.memMB }
+        }
+        let total = s.memory.map { Double($0.totalMB) }
+        return tries.prefix(Scoring.rankingSize).map { p in
+            let fraction: Double?
+            switch tri {
+            case .score, .cpu:
+                fraction = min(1, p.cpu / 100)
+            case .memoire:
+                fraction = total.flatMap { $0 > 0 ? min(1, Double(p.memMB) / $0) : nil }
+            }
+            return LigneProcessus(
+                id: p.pid, nom: p.name, pid: "\(p.pid)",
+                cpu: String(format: "%.1f %%", p.cpu), memoire: "\(p.memMB) Mo",
+                score: String(format: "%.1f", p.score), fractionBarre: fraction,
+                protege: p.isProtected, nonPossede: !p.isOwned, coupable: p.guilty,
+                arretable: !p.isProtected && p.isOwned, echantillon: p)
+        }
+    }
+
+    /// Quatre etats : amorcage, `ps` mort depuis le lancement, mesuree, figee.
+    private static func age(_ s: Snapshot, _ maintenant: Date) -> String? {
+        guard let date = s.procsSampledAt else {
+            return s.procsFailed ? nil : "Première mesure de la liste en cours…"
+        }
+        let age = max(0, Int(maintenant.timeIntervalSince(date).rounded()))
+        let total = s.processes.count
+        if !s.procsAvailable {
+            return "\(total) processus · dernière mesure valable il y a \(age) s"
+        }
+        return "\(total) processus · mesurés il y a \(age) s"
+    }
+
+    /// Le bandeau suit `procsFailed`, jamais l'absence de date.
+    private static func bandeau(_ s: Snapshot) -> String? {
+        guard s.procsFailed else { return nil }
+        return s.procsSampledAt == nil
+            ? "Liste des processus illisible (ps n'a pas répondu) — "
+              + "aucune mesure valable depuis le lancement."
+            : "Liste des processus illisible (ps n'a pas répondu) — "
+              + "affichage figé sur la dernière mesure."
     }
 }

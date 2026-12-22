@@ -74,6 +74,12 @@ public final class Sampler: ObservableObject {
     public private(set) var swapHistory: [Double?] = []
     public private(set) var throttleHistory: [Double?] = []
 
+    /// Les cinq historiques, dans la forme que consomme la presentation.
+    public var historiques: Historiques {
+        Historiques(cpu: cpuHistory, charge: loadHistory, memoire: memHistory,
+                    swap: swapHistory, bridage: throttleHistory)
+    }
+
     /// Six minutes a 1 s (spec 16.3).
     public static let historyCapacity = 360
 
