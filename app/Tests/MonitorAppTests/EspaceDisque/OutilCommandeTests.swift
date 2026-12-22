@@ -49,4 +49,31 @@ final class OutilCommandeTests: XCTestCase {
         XCTAssertEqual(ExecuteurOutilSysteme.resoudre("outil", dans: [a, b])?.path, b.appendingPathComponent("outil").path)
         XCTAssertNil(ExecuteurOutilSysteme.resoudre("absent", dans: [a, b]))
     }
+
+    func testEnvironnementForceHomeEtPathOutilEnTete() {
+        let home = URL(fileURLWithPath: "/Users/test")
+        let env = ExecuteurOutilSysteme.environnement(
+            base: ["HOME": "/autre", "TMPDIR": "/tmp/x", "PATH": "/ancien"],
+            home: home, repertoireOutil: URL(fileURLWithPath: "/opt/nvm/bin"),
+            repertoires: [URL(fileURLWithPath: "/usr/bin"), URL(fileURLWithPath: "/opt/homebrew/bin")])
+        XCTAssertEqual(env["HOME"], "/Users/test")
+        XCTAssertEqual(env["PATH"], "/opt/nvm/bin:/usr/bin:/opt/homebrew/bin")
+        XCTAssertEqual(env["TMPDIR"], "/tmp/x")
+    }
+
+    func testRepertoiresNvmDerniereVersionDabord() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("home-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: home) }
+        for v in ["v9.0.0", "v20.11.0"] {
+            try fm.createDirectory(at: home.appendingPathComponent(".nvm/versions/node/\(v)/bin"),
+                                   withIntermediateDirectories: true)
+        }
+        let reps = ExecuteurOutilSysteme.repertoiresCandidats(home: home).map(\.path)
+        let n = home.appendingPathComponent(".nvm/versions/node").path
+        let i20 = try XCTUnwrap(reps.firstIndex(of: n + "/v20.11.0/bin"))
+        let i9 = try XCTUnwrap(reps.firstIndex(of: n + "/v9.0.0/bin"))
+        XCTAssertLessThan(i20, i9)
+        XCTAssertGreaterThan(i20, try XCTUnwrap(reps.firstIndex(of: "/Applications/Docker.app/Contents/Resources/bin")))
+    }
 }

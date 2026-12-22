@@ -76,13 +76,15 @@ public protocol ExecuteurOutil: Sendable {
 
 public struct ExecuteurOutilSysteme: ExecuteurOutil {
     private let repertoires: [URL]
+    private let home: URL
 
     public init(home: URL = URL(fileURLWithPath: NSHomeDirectory())) {
+        self.home = home
         self.repertoires = Self.repertoiresCandidats(home: home)
     }
 
     static func repertoiresCandidats(home: URL) -> [URL] {
-        [
+        let fixes = [
             URL(fileURLWithPath: "/usr/bin"),
             URL(fileURLWithPath: "/opt/homebrew/bin"),
             URL(fileURLWithPath: "/usr/local/bin"),
@@ -91,6 +93,40 @@ public struct ExecuteurOutilSysteme: ExecuteurOutil {
             home.appendingPathComponent(".volta/bin"),
             URL(fileURLWithPath: "/Applications/Docker.app/Contents/Resources/bin"),
         ]
+        return fixes + repertoiresNvm(home: home)
+    }
+
+    /// `home/.nvm/versions/node/<version>/bin` existants, version la plus
+    /// recente d'abord (comparaison numerique : v20.11.0 avant v9.0.0).
+    private static func repertoiresNvm(home: URL) -> [URL] {
+        let fm = FileManager.default
+        let base = home.appendingPathComponent(".nvm/versions/node")
+        guard let noms = try? fm.contentsOfDirectory(atPath: base.path) else { return [] }
+        func composantes(_ nom: String) -> [Int] {
+            nom.drop(while: { $0 == "v" }).split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let tries = noms.sorted { a, b in
+            let (x, y) = (composantes(a), composantes(b))
+            for i in 0..<max(x.count, y.count) {
+                let (u, v) = (i < x.count ? x[i] : 0, i < y.count ? y[i] : 0)
+                if u != v { return u > v }
+            }
+            return a > b
+        }
+        return tries.map { base.appendingPathComponent($0).appendingPathComponent("bin") }
+            .filter { var d: ObjCBool = false; return fm.fileExists(atPath: $0.path, isDirectory: &d) && d.boolValue }
+    }
+
+    /// Environnement du sous-processus : celui du processus courant, HOME force
+    /// (brew refuse de tourner sans, uv/npm/docker y resolvent leurs caches), PATH =
+    /// dossier de l'outil puis candidats (npm a un shebang `env node`).
+    static func environnement(base: [String: String], home: URL,
+                              repertoireOutil: URL?, repertoires: [URL]) -> [String: String] {
+        var env = base
+        env["HOME"] = home.path
+        let dossiers = (repertoireOutil.map { [$0] } ?? []) + repertoires
+        env["PATH"] = dossiers.map(\.path).joined(separator: ":")
+        return env
     }
 
     /// Premier fichier executable de ce nom dans les repertoires, dans l'ordre.
@@ -114,8 +150,9 @@ public struct ExecuteurOutilSysteme: ExecuteurOutil {
 
     public func executer(_ commande: OutilCommande) -> SortieOutil? {
         guard let url = Self.resoudre(commande.executable, dans: repertoires) else { return nil }
-        // npm et brew lancent d'autres binaires : on leur donne le meme PATH.
-        let env = ["PATH": repertoires.map(\.path).joined(separator: ":")]
+        let env = Self.environnement(base: ProcessInfo.processInfo.environment, home: home,
+                                     repertoireOutil: url.deletingLastPathComponent(),
+                                     repertoires: repertoires)
         let delai = commande.delai
         guard let r = GuardedProcess.runDetaille(executable: url.path,
                                                  arguments: commande.arguments,
