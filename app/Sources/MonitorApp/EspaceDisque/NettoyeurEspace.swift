@@ -13,8 +13,8 @@ public struct EspaceVolume: Equatable, Sendable {
 public enum ResultatNettoyage: Equatable, Sendable {
     /// avant - apres, mesure.
     case rendu(octets: Int64)
-    /// Chiffre imprime par docker lui-meme.
-    case renduParDocker(octets: Int64)
+    /// Chiffre imprime par docker lui-meme ; nil si docker n'en a imprime aucun.
+    case renduParDocker(octets: Int64?)
     /// Outil en echec ou delai depasse ; ce qui a quand meme ete rendu (mesure).
     case echec(message: String, renduMesure: Int64)
 }
@@ -63,7 +63,8 @@ public struct NettoyeurEspace: Sendable {
         case .simulateurs:
             guard let racine = e.racines.first,
                   let s = executeur.executer(.simctlListeIndisponibles), s.reussi else { return nil }
-            let dossiers = SortiesOutils.dossiersSimulateurs(json: Data(s.sortie.utf8), racine: racine)
+            guard let dossiers = SortiesOutils.dossiersSimulateurs(json: Data(s.sortie.utf8), racine: racine)
+            else { return nil }
             if dossiers.isEmpty { return 0 }
             var total: Int64 = 0
             for dossier in dossiers {
@@ -77,9 +78,6 @@ public struct NettoyeurEspace: Sendable {
         case .docker:
             guard let s = executeur.executer(.dockerDf), s.reussi else { return nil }
             return SortiesOutils.recuperableDocker(df: s.sortie)
-        case .brew:
-            guard let s = executeur.executer(.brewABlanc), s.reussi else { return nil }
-            return SortiesOutils.recuperableBrew(aBlanc: s.sortie)
         }
     }
 
@@ -101,10 +99,11 @@ public struct NettoyeurEspace: Sendable {
                 return .echec(message: "\(nom) n'a pas répondu à temps.", renduMesure: rendu)
             }
             if sortie.statut != 0 {
-                return .echec(message: "\(nom) a échoué (statut \(sortie.statut)).", renduMesure: rendu)
+                let detail = sortie.erreur.isEmpty ? "" : " : \(sortie.erreur)"
+                return .echec(message: "\(nom) a échoué (statut \(sortie.statut))\(detail).", renduMesure: rendu)
             }
             if commande == .dockerPrune {
-                return .renduParDocker(octets: SortiesOutils.rendParDocker(prune: sortie.sortie) ?? 0)
+                return .renduParDocker(octets: SortiesOutils.rendParDocker(prune: sortie.sortie))
             }
             return .rendu(octets: rendu)
         }

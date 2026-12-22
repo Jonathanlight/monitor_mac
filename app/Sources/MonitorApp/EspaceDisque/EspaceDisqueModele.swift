@@ -168,9 +168,11 @@ public final class EspaceDisqueModele: ObservableObject {
         switch resultat {
         case .success(.rendu(let n)):
             message = "\(Self.formater(n)) libérés."
-        case .success(.renduParDocker(let n)):
+        case .success(.renduParDocker(let n?)):
             message = "\(Self.formater(n)) rendus à l'intérieur de Docker ; "
                 + "le fichier Docker.raw ne rétrécit pas tout de suite."
+        case .success(.renduParDocker(nil)):
+            message = "Docker a terminé ; espace rendu non communiqué."
         case .success(.echec(let texte, let n)):
             message = n > 0 ? "\(texte) — \(Self.formater(n)) ont quand même été libérés." : texte
         case .failure(let erreur):

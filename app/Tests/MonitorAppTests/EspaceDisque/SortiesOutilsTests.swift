@@ -10,9 +10,11 @@ final class SortiesOutilsTests: XCTestCase {
           {"udid":"A","isAvailable":false,"dataPath":"/Users/t/Library/Developer/CoreSimulator/Devices/A/data"},
           {"udid":"B","isAvailable":false,"dataPath":"/tmp/ailleurs/B/data"}]}}
         """.data(using: .utf8)!
-        XCTAssertEqual(SortiesOutils.dossiersSimulateurs(json: json, racine: racine).map(\.path),
+        XCTAssertEqual(SortiesOutils.dossiersSimulateurs(json: json, racine: racine)?.map(\.path),
                        ["/Users/t/Library/Developer/CoreSimulator/Devices/A"])
-        XCTAssertEqual(SortiesOutils.dossiersSimulateurs(json: Data("pas du json".utf8), racine: racine), [])
+        XCTAssertNil(SortiesOutils.dossiersSimulateurs(json: Data("pas du json".utf8), racine: racine))
+        XCTAssertNil(SortiesOutils.dossiersSimulateurs(json: Data("{}".utf8), racine: racine))
+        XCTAssertEqual(SortiesOutils.dossiersSimulateurs(json: Data(#"{"devices":{}}"#.utf8), racine: racine), [])
     }
 
     func testRecuperableDockerIgnoreLesVolumes() {
@@ -25,12 +27,6 @@ final class SortiesOutilsTests: XCTestCase {
         XCTAssertEqual(SortiesOutils.rendParDocker(prune: "Deleted Images:\n...\n\nTotal reclaimed space: 3.4GB\n"), 3_400_000_000)
         XCTAssertEqual(SortiesOutils.rendParDocker(prune: "Total reclaimed space: 0B"), 0)
         XCTAssertNil(SortiesOutils.rendParDocker(prune: "Cannot connect to the Docker daemon"))
-    }
-
-    func testRecuperableBrew() {
-        let s = "Would remove: /x/a.tar.gz (2.3MB)\n==> This operation would free approximately 1.5GB of disk space.\n"
-        XCTAssertEqual(SortiesOutils.recuperableBrew(aBlanc: s), Int64(1.5 * 1024 * 1024 * 1024))
-        XCTAssertEqual(SortiesOutils.recuperableBrew(aBlanc: ""), 0)
     }
 
     func testTaille() {

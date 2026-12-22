@@ -142,4 +142,12 @@ final class SuppresseurContenuTests: XCTestCase {
         XCTAssertThrowsError(try SuppresseurContenu().vider(racines: [lien], exclusions: []))
         XCTAssertTrue(FileManager.default.fileExists(atPath: dehors.appendingPathComponent("precieux").path))
     }
+
+    func testTexteDesEchecsEnFrancais() {
+        let texte = SuppresseurContenu.Echec.mesureImpossible.localizedDescription
+        XCTAssertTrue(texte.contains("peut-être été supprimé"), texte)
+        XCTAssertTrue(texte.contains("n'a pas pu être mesuré"), texte)
+        XCTAssertFalse(texte.contains("MonitorApp"), texte)
+        XCTAssertTrue(SuppresseurContenu.Echec.racineLienSymbolique("/x").localizedDescription.contains("lien symbolique"))
+    }
 }

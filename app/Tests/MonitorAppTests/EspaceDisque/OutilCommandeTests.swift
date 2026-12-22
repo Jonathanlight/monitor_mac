@@ -32,8 +32,15 @@ final class OutilCommandeTests: XCTestCase {
         XCTAssertEqual(OutilCommande.simctlSupprimeIndisponibles.delai.dur, 330)
         XCTAssertEqual(OutilCommande.dockerInfo.delai.dur, 8)
         XCTAssertEqual(OutilCommande.dockerPrune.delai.souple, 600)
-        XCTAssertEqual(OutilCommande.brewNettoie.delai.dur, 150)
+        XCTAssertEqual(OutilCommande.npmNettoie.delai.dur, 150)
         for c in OutilCommande.allCases { XCTAssertLessThan(c.delai.souple, c.delai.dur) }
+    }
+
+    func testPremiereLigneDErreur() {
+        XCTAssertEqual(SortieOutil.premiereLigne(de: "\n  \n  boom  \nsuite\n"), "boom")
+        XCTAssertEqual(SortieOutil.premiereLigne(de: ""), "")
+        XCTAssertEqual(SortieOutil.premiereLigne(de: String(repeating: "x", count: 500)).count, 200)
+        XCTAssertEqual(SortieOutil(sortie: "", statut: 0, delaiDepasse: false).erreur, "")
     }
 
     func testResoudrePrendLePremierExecutable() throws {

@@ -12,8 +12,6 @@ public enum OutilCommande: CaseIterable, Sendable {
     case dockerPrune
     case uvPrune
     case npmNettoie
-    case brewABlanc
-    case brewNettoie
 
     public var executable: String {
         switch self {
@@ -21,7 +19,6 @@ public enum OutilCommande: CaseIterable, Sendable {
         case .dockerInfo, .dockerDf, .dockerPrune: return "docker"
         case .uvPrune: return "uv"
         case .npmNettoie: return "npm"
-        case .brewABlanc, .brewNettoie: return "brew"
         }
     }
 
@@ -35,8 +32,6 @@ public enum OutilCommande: CaseIterable, Sendable {
         case .dockerPrune: return ["system", "prune", "-a", "-f"]
         case .uvPrune: return ["cache", "prune"]
         case .npmNettoie: return ["cache", "clean", "--force"]
-        case .brewABlanc: return ["cleanup", "-s", "-n"]
-        case .brewNettoie: return ["cleanup", "-s"]
         }
     }
 
@@ -50,7 +45,6 @@ public enum OutilCommande: CaseIterable, Sendable {
         case .dockerPrune: return (600, 630)
         case .uvPrune: return (300, 330)
         case .npmNettoie: return (120, 150)
-        case .brewABlanc, .brewNettoie: return (120, 150)
         }
     }
 }
@@ -59,12 +53,25 @@ public struct SortieOutil: Sendable, Equatable {
     public let sortie: String
     public let statut: Int32
     public let delaiDepasse: Bool
+    /// Premiere ligne non vide de stderr, nettoyee, 200 caracteres au plus.
+    public let erreur: String
     public var reussi: Bool { statut == 0 && !delaiDepasse }
 
-    public init(sortie: String, statut: Int32, delaiDepasse: Bool) {
+    public init(sortie: String, statut: Int32, delaiDepasse: Bool, erreur: String = "") {
         self.sortie = sortie
         self.statut = statut
         self.delaiDepasse = delaiDepasse
+        self.erreur = erreur
+    }
+
+    /// Premiere ligne non vide du texte d'erreur, sans blancs autour, tronquee
+    /// a 200 caracteres ; "" s'il n'y en a pas.
+    static func premiereLigne(de texte: String) -> String {
+        for ligne in texte.split(whereSeparator: \.isNewline) {
+            let propre = ligne.trimmingCharacters(in: .whitespaces)
+            if !propre.isEmpty { return String(propre.prefix(200)) }
+        }
+        return ""
     }
 }
 
@@ -161,6 +168,7 @@ public struct ExecuteurOutilSysteme: ExecuteurOutil {
                                                  environment: env) else { return nil }
         return SortieOutil(sortie: String(decoding: r.donnees, as: UTF8.self),
                            statut: r.statut,
-                           delaiDepasse: r.delaiDepasse)
+                           delaiDepasse: r.delaiDepasse,
+                           erreur: SortieOutil.premiereLigne(de: String(decoding: r.erreur, as: UTF8.self)))
     }
 }

@@ -104,6 +104,9 @@ public struct MesureurOccupe: Sendable {
         guard let it else { return .illisible }
         var total: Int64 = 0
         for cas in it {
+            // Annulee : total partiel, jamais publie (la generation du modele
+            // l'ecarte) ; on rend .illisible plutot qu'un montant faux.
+            if Task.isCancelled { return .illisible }
             guard let url = cas as? URL else { continue }
             if !exclues.isEmpty,
                CheminsEspaceDisque.estCouvert(CheminsEspaceDisque.normalise(url), par: exclues) {

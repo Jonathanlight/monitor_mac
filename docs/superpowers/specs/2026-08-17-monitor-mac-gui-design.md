@@ -646,7 +646,7 @@ ne l'est pas — et c'est le quatrième qui décide de la conception de cette ba
 | Bouton | Mécanisme | Privilèges | Ce qu'il fait réellement |
 |---|---|---|---|
 | **Libérer la mémoire** | `purge` | `sudo` | Vide le cache disque et les pages inactives. Effet immédiat et mesurable sur `mem.pct`. |
-| **Vider les caches disque** | suppression dans `~/Library/Caches` | aucun | Libère de l'**espace disque**, pas de mémoire. Les deux sont couramment confondus, l'interface doit les distinguer. |
+| **Vider les caches disque** | suppression dans `~/Library/Caches` | aucun | Libère de l'**espace disque**, pas de mémoire. Les deux sont couramment confondus, l'interface doit les distinguer. *Retiré de la barre d'actions : voir le spec du 22 décembre 2026, §8.3.* |
 | **Arrêter un processus** | `SIGTERM` puis `SIGKILL` | aucun | Voir §16.5 pour les trois refus préalables. |
 
 **Le swap n'aura pas de bouton, et c'est un choix, pas un oubli.** macOS n'offre

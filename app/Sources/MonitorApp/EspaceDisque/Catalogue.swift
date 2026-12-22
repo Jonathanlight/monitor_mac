@@ -21,7 +21,6 @@ public enum ActionNettoyage: Sendable, Equatable {
 public enum MesureABlanc: Sendable, Equatable {
     case simulateurs
     case docker
-    case brew
 }
 
 /// Une ligne du diagnostic d'espace disque. Deux entrees sont egales si elles
@@ -100,10 +99,11 @@ public enum Catalogue {
             Emplacement(
                 id: "docker",
                 libelle: "Docker : images et conteneurs inutilisés",
-                explication: "Supprime les images et conteneurs inutilisés, sans les volumes : "
-                    + "leurs données sont conservées. Docker.raw ne rétrécit pas tout de suite ; "
-                    + "il faut ensuite réduire sa taille dans les réglages de Docker Desktop.",
-                racines: [sous("Library/Containers/com.docker.docker")],
+                explication: "Supprime les conteneurs arrêtés et leur contenu hors volumes, toutes "
+                    + "les images non utilisées par un conteneur (retéléchargées au besoin) et le "
+                    + "cache de build. Les volumes sont conservés. Docker.raw ne rétrécit pas tout "
+                    + "de suite ; il faut ensuite réduire sa taille dans les réglages de Docker Desktop.",
+                racines: [sous("Library/Containers/com.docker.docker/Data/vms/0/data")],
                 exclusions: [],
                 action: .outil(.dockerPrune),
                 risque: .aVerifier,
@@ -115,7 +115,8 @@ public enum Catalogue {
                 libelle: "Cache uv",
                 explication: "Paquets Python téléchargés par uv. Les environnements existants "
                     + "restent ; uv retéléchargera ce qui manque. Une partie seulement de "
-                    + "l'espace est récupérée, uv ne sait pas la mesurer à blanc.",
+                    + "l'espace est récupérée : la place récupérée peut être inférieure à la taille "
+                    + "affichée.",
                 racines: [cacheUv],
                 exclusions: [],
                 action: .outil(.uvPrune),
@@ -138,15 +139,16 @@ public enum Catalogue {
             Emplacement(
                 id: "homebrew",
                 libelle: "Cache Homebrew",
-                explication: "Anciennes versions et téléchargements gardés par Homebrew. "
-                    + "Les paquets installés ne sont pas touchés.",
+                explication: "Cache des bouteilles et sources téléchargées par Homebrew. "
+                    + "Elles sont retéléchargées au besoin ; les paquets installés ne sont "
+                    + "pas touchés.",
                 racines: [cacheBrew],
                 exclusions: [],
-                action: .outil(.brewNettoie),
+                action: .supprimerContenu,
                 risque: .sur,
-                aBlanc: .brew,
+                aBlanc: nil,
                 partiel: false,
-                outilRequis: "brew"),
+                outilRequis: nil),
             Emplacement(
                 id: "cachesOutils",
                 libelle: "Autres caches d'outils",

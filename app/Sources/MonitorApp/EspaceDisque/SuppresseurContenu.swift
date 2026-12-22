@@ -78,3 +78,14 @@ public struct SuppresseurContenu: Sendable {
         try? fm.removeItem(at: element)
     }
 }
+
+extension SuppresseurContenu.Echec: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .racineLienSymbolique(let chemin):
+            return "« \(chemin) » est un lien symbolique : rien n'a été supprimé."
+        case .mesureImpossible:
+            return "le contenu a peut-être été supprimé, mais l'espace libéré n'a pas pu être mesuré."
+        }
+    }
+}

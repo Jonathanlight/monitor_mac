@@ -37,6 +37,18 @@ final class MesureurOccupeTests: XCTestCase {
                                               ofItemAtPath: racine.path)
     }
 
+    func testMesureAnnuleeNeRendJamaisUnTotalPartiel() async throws {
+        try ecrire("a", octets: 10_000)
+        let racine = self.racine!
+        let tache = Task.detached { () -> MesureOccupe in
+            // Annulee avant la mesure : la boucle s'arrete des le premier element.
+            withUnsafeCurrentTask { $0?.cancel() }
+            return MesureurOccupe().mesurer(racines: [racine], exclusions: [])
+        }
+        let r = await tache.value
+        XCTAssertEqual(r, .illisible)
+    }
+
     func testMesureSommeLesFichiers() throws {
         let a = try ecrire("appA/fichier.bin", octets: 1000)
         let b = try ecrire("appB/sous/fichier.bin", octets: 2000)

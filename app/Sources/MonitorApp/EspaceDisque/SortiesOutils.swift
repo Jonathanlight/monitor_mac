@@ -5,10 +5,11 @@ import Foundation
 public enum SortiesOutils {
 
     /// Dossiers de simulateurs indisponibles (parent de `dataPath`), gardes
-    /// seulement s'ils vivent sous `racine`.
-    public static func dossiersSimulateurs(json: Data, racine: URL) -> [URL] {
+    /// seulement s'ils vivent sous `racine`. nil = sortie non comprise (pas du
+    /// json, ou pas d'objet `devices`) ; `[]` = aucun simulateur indisponible.
+    public static func dossiersSimulateurs(json: Data, racine: URL) -> [URL]? {
         guard let objet = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let groupes = objet["devices"] as? [String: Any] else { return [] }
+              let groupes = objet["devices"] as? [String: Any] else { return nil }
         let prefixe = CheminsEspaceDisque.normalise(racine) + "/"
         var resultat: [URL] = []
         for cle in groupes.keys.sorted() {
@@ -46,19 +47,6 @@ public enum SortiesOutils {
             guard let r = ligne.range(of: marque) else { continue }
             let reste = ligne[r.upperBound...].trimmingCharacters(in: .whitespaces)
             return taille(reste, base: 1000)
-        }
-        return nil
-    }
-
-    /// Brew n'imprime rien quand il n'y a rien a nettoyer : vide vaut 0.
-    public static func recuperableBrew(aBlanc: String) -> Int64? {
-        if aBlanc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return 0 }
-        let marque = "free approximately "
-        for ligne in aBlanc.split(whereSeparator: \.isNewline) {
-            guard let r = ligne.range(of: marque) else { continue }
-            let reste = ligne[r.upperBound...]
-            guard let mot = reste.split(separator: " ").first else { continue }
-            return taille(String(mot), base: 1024)
         }
         return nil
     }

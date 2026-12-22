@@ -83,10 +83,10 @@ affiché (sûr / à vérifier / lecture seule).
 |---|---|---|---|
 | Simulateurs iOS indisponibles | `~/Library/Developer/CoreSimulator` | outil : `xcrun simctl delete unavailable` | sûr |
 | Données dérivées Xcode | `~/Library/Developer/Xcode/DerivedData` | supprimer le contenu | sûr |
-| Docker — images et conteneurs inutilisés | `~/Library/Containers/com.docker.docker` | outil : `docker system prune -a -f` (**sans** `--volumes`) | à vérifier |
+| Docker — images et conteneurs inutilisés | `~/Library/Containers/com.docker.docker/Data/vms/0/data` (racine) | outil : `docker system prune -a -f` (**sans** `--volumes`) | à vérifier |
 | Cache uv | `~/.cache/uv` | outil : `uv cache prune` | sûr |
 | Cache npm | `~/.npm` | outil : `npm cache clean --force` | sûr |
-| Cache Homebrew | `~/Library/Caches/Homebrew` | outil : `brew cleanup -s` | sûr |
+| Cache Homebrew | `~/Library/Caches/Homebrew` | supprimer le contenu (pas `brew cleanup -s`, qui touche `/opt/homebrew/Cellar`, hors du dossier personnel) | sûr |
 | Autres caches d'outils | `~/.cache/*` hors `uv` | supprimer le contenu, par sous-dossier | sûr |
 | Caches d'applications | `~/Library/Caches` hors Homebrew | supprimer le contenu (§8.3) | sûr |
 | Journaux | `~/Library/Logs` | supprimer le contenu | sûr |
@@ -245,6 +245,15 @@ l'accès complet au disque** ; il faut le réaccorder.
 catalogue reste une liste de constantes, et le test « tout chemin sous
 `NSHomeDirectory()` » porte sur des constantes. Le détail par sous-dossier
 viendra avec l'explorateur (chantier B).
+
+### 8.6 Décisions de la revue finale
+
+*Décision du 22 décembre, revue finale.* Ruling 10 : l'entrée Homebrew supprime
+le contenu de `~/Library/Caches/Homebrew` ; `brew cleanup -s` est abandonné car
+il supprime d'anciennes versions dans `/opt/homebrew/Cellar` (hors du dossier
+personnel, interdit par le §2) et sa simulation les compte. Ruling 11 : la
+racine de Docker devient `~/Library/Containers/com.docker.docker/Data/vms/0/data`,
+pour qu'un refus TCC touche la racine et affiche « Accès refusé par macOS ».
 
 ## 9. Laissé à l'implémenteur
 

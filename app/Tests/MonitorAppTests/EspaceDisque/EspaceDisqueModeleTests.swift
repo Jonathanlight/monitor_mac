@@ -187,6 +187,21 @@ final class EspaceDisqueModeleTests: XCTestCase {
         XCTAssertTrue(message.hasPrefix(EspaceDisqueModele.formater(2_000_000_000)), message)
     }
 
+    func testDockerSansTotalAnnonceQueDockerATermine() async throws {
+        let bac = try Bac(); defer { bac.nettoyer() }
+        try bac.ecrire("docker/raw", octets: 10_000)
+        let executeur = ExecuteurOutilFactice()
+        executeur.repondre(.dockerInfo, SortieOutil(sortie: "ok", statut: 0, delaiDepasse: false))
+        executeur.repondre(.dockerPrune, SortieOutil(sortie: "rien d'utile", statut: 0, delaiDepasse: false))
+        let modele = EspaceDisqueModele(
+            nettoyeur: NettoyeurEspace(executeur: executeur, home: bac.racine),
+            catalogue: [emplacement("docker", racine: bac.url("docker"), action: .outil(.dockerPrune), outil: "docker")])
+        await modele.mesurerTout()
+        await modele.nettoyer("docker")
+        XCTAssertEqual(ligne(modele, "docker")?.message, "Docker a terminé ; espace rendu non communiqué.")
+        XCTAssertNil(modele.noteVolume)
+    }
+
     func testSuppressionReussieAnnonceLEspaceMesure() async throws {
         let bac = try Bac(); defer { bac.nettoyer() }
         let n = try bac.ecrire("cache/f", octets: 30_000)
@@ -264,13 +279,14 @@ final class EspaceDisqueModeleTests: XCTestCase {
     }
 
     private func modeleBrew(_ bac: Bac, _ executeur: ExecuteurAPortes) -> EspaceDisqueModele {
-        executeur.repondre(.brewABlanc, "This operation would free approximately 5MB of disk space.")
-        executeur.repondre(.brewNettoie, "")
+        executeur.repondre(.dockerInfo, "ok")
+        executeur.repondre(.dockerDf, "Images\t5MB (100%)\n")
+        executeur.repondre(.dockerPrune, "Total reclaimed space: 40kB")
         let blob = bac.url("brew/blob")
-        executeur.effet(.brewNettoie) { try? FileManager.default.removeItem(at: blob) }
+        executeur.effet(.dockerPrune) { try? FileManager.default.removeItem(at: blob) }
         let e = Emplacement(id: "brew", libelle: "brew", explication: "", racines: [bac.url("brew")],
-                            exclusions: [], action: .outil(.brewNettoie), risque: .sur,
-                            aBlanc: .brew, partiel: false, outilRequis: "brew")
+                            exclusions: [], action: .outil(.dockerPrune), risque: .sur,
+                            aBlanc: .docker, partiel: false, outilRequis: "docker")
         return EspaceDisqueModele(nettoyeur: NettoyeurEspace(executeur: executeur, home: bac.racine),
                                   catalogue: [e])
     }
@@ -281,35 +297,35 @@ final class EspaceDisqueModeleTests: XCTestCase {
         let executeur = ExecuteurAPortes()
         let modele = modeleBrew(bac, executeur)
         await modele.mesurerTout()
-        XCTAssertEqual(ligne(modele, "brew")?.recuperable, 5 * 1024 * 1024)
+        XCTAssertEqual(ligne(modele, "brew")?.recuperable, 5_000_000)
 
-        executeur.retenir(.brewNettoie, appel: 1)
+        executeur.retenir(.dockerPrune, appel: 1)
         async let action: Void = modele.nettoyer("brew")
-        let lance = await sonderAsync { executeur.arrivees(.brewNettoie) == 1 }
+        let lance = await sonderAsync { executeur.arrivees(.dockerPrune) == 1 }
         XCTAssertTrue(lance)
         // "Mesurer a nouveau" pendant l'action. Si elle mesurait la ligne, sa
         // mesure a blanc lirait l'etat d'avant et serait retenue jusqu'apres
         // la re-mesure de l'action ; sinon elle finit sans la toucher.
-        executeur.retenir(.brewABlanc, appel: 2)
+        executeur.retenir(.dockerDf, appel: 2)
         let finie = Atomique()
         let mesure = Task { await modele.mesurerTout(); finie.poser() }
-        let reglee = await sonderAsync { executeur.arrivees(.brewABlanc) == 2 || finie.valeur }
+        let reglee = await sonderAsync { executeur.arrivees(.dockerDf) == 2 || finie.valeur }
         XCTAssertTrue(reglee)
-        if executeur.arrivees(.brewABlanc) < 2 {
-            executeur.liberer(.brewABlanc)        // l'appel 2 sera celui de l'action
+        if executeur.arrivees(.dockerDf) < 2 {
+            executeur.liberer(.dockerDf)        // l'appel 2 sera celui de l'action
         }
-        executeur.repondre(.brewABlanc, "")       // apres nettoyage : rien a rendre
-        executeur.liberer(.brewNettoie)
+        executeur.repondre(.dockerDf, "Images\t0B (0%)\n")       // apres nettoyage : rien a rendre
+        executeur.liberer(.dockerPrune)
         await action
         XCTAssertEqual(ligne(modele, "brew")?.recuperable, 0)
-        executeur.liberer(.brewABlanc)
+        executeur.liberer(.dockerDf)
         await mesure.value
 
         let l = try XCTUnwrap(ligne(modele, "brew"))
         XCTAssertEqual(l.occupe, .octets(0))
         XCTAssertEqual(l.recuperable, 0)
         XCTAssertFalse(l.actionEnCours)
-        XCTAssertTrue(l.message?.hasSuffix("libérés.") == true, l.message ?? "nil")
+        XCTAssertTrue(l.message?.contains("rendus à l'intérieur de Docker") == true, l.message ?? "nil")
     }
 
     func testRecuperableLentDeLaPremiereMesureNEcrasePasLAction() async throws {
@@ -317,16 +333,16 @@ final class EspaceDisqueModeleTests: XCTestCase {
         try bac.ecrire("brew/blob", octets: 40_000)
         let executeur = ExecuteurAPortes()
         let modele = modeleBrew(bac, executeur)
-        executeur.retenir(.brewABlanc, appel: 1)
+        executeur.retenir(.dockerDf, appel: 1)
         let mesure = Task { await modele.mesurerTout() }
         let mesuree = await sonderAsync {
-            executeur.arrivees(.brewABlanc) == 1 && modele.peutNettoyer("brew")
+            executeur.arrivees(.dockerDf) == 1 && modele.peutNettoyer("brew")
         }
         XCTAssertTrue(mesuree)
-        executeur.repondre(.brewABlanc, "")
+        executeur.repondre(.dockerDf, "Images\t0B (0%)\n")
         await modele.nettoyer("brew")
         XCTAssertEqual(ligne(modele, "brew")?.recuperable, 0)
-        executeur.liberer(.brewABlanc)
+        executeur.liberer(.dockerDf)
         await mesure.value
 
         let l = try XCTUnwrap(ligne(modele, "brew"))
@@ -375,6 +391,7 @@ final class EspaceDisqueModeleTests: XCTestCase {
         // Rien de libere, Docker, ou echec leve : pas de note.
         XCTAssertNil(note(libreApres: 1_000_000, .rendu(octets: 0)))
         XCTAssertNil(note(libreApres: 1_000_000, .renduParDocker(octets: 2_000_000_000)))
+        XCTAssertNil(note(libreApres: 1_000_000, .renduParDocker(octets: nil)))
         XCTAssertNil(note(libreApres: 1_000_000, nil))
         // Une lecture du volume manquante : pas de note.
         XCTAssertNil(EspaceDisqueModele.noteVolumeApres(avant: nil, apres: avant, resultat: .rendu(octets: 1_000_000)))

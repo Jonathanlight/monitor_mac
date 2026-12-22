@@ -41,8 +41,8 @@ final class CatalogueTests: XCTestCase {
                             action: .supprimerContenu, risque: .sur, aBlanc: nil,
                             partiel: false, outilRequis: nil)
         let b = Emplacement(id: "x", libelle: "B", explication: "b", racines: [home], exclusions: [],
-                            action: .afficherDansFinder, risque: .lectureSeule, aBlanc: .brew,
-                            partiel: true, outilRequis: "brew")
+                            action: .afficherDansFinder, risque: .lectureSeule, aBlanc: .docker,
+                            partiel: true, outilRequis: "docker")
         XCTAssertEqual(a, b)
     }
 
@@ -51,8 +51,30 @@ final class CatalogueTests: XCTestCase {
         XCTAssertTrue(c["uv"]!.partiel)
         XCTAssertFalse(c["docker"]!.partiel)
         XCTAssertEqual(c["docker"]!.aBlanc, .docker)
-        XCTAssertEqual(c["homebrew"]!.aBlanc, .brew)
+        XCTAssertNil(c["homebrew"]!.aBlanc)
         XCTAssertEqual(c["simulateurs"]!.aBlanc, .simulateurs)
+    }
+
+    func testHomebrewSupprimeSeulementLeCacheSousHome() {
+        let h = catalogue().first { $0.id == "homebrew" }!
+        XCTAssertEqual(h.action, .supprimerContenu)
+        XCTAssertNil(h.outilRequis)
+        XCTAssertNil(h.aBlanc)
+        XCTAssertEqual(h.racines.map(\.path), ["/Users/test/Library/Caches/Homebrew"])
+    }
+
+    func testDockerMesureLeFichierDeDonnees() {
+        let d = catalogue().first { $0.id == "docker" }!
+        XCTAssertEqual(d.racines.map(\.path),
+                       ["/Users/test/Library/Containers/com.docker.docker/Data/vms/0/data"])
+        XCTAssertTrue(d.explication.contains("images"))
+        XCTAssertTrue(d.explication.contains("volumes sont conservés"))
+    }
+
+    func testExplicationUvSansJargon() {
+        let uv = catalogue().first { $0.id == "uv" }!
+        XCTAssertFalse(uv.explication.contains("à blanc"))
+        XCTAssertTrue(uv.explication.contains("inférieure à la taille affichée"))
     }
 
     func testLibellesEtExplicationsNonVides() {

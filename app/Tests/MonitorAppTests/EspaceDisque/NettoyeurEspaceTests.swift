@@ -63,6 +63,26 @@ final class NettoyeurEspaceTests: XCTestCase {
         XCTAssertEqual(try nettoyeur.nettoyer(e), .renduParDocker(octets: 2_000_000_000))
     }
 
+    func testDockerSansTotalNAnnoncePasZero() throws {
+        let e = emplacement(action: .outil(.dockerPrune), outil: "docker")
+        executeur.repondre(.dockerPrune, SortieOutil(sortie: "Deleted Images:\n", statut: 0, delaiDepasse: false))
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .renduParDocker(octets: nil))
+    }
+
+    func testRecuperableSimulateursNilSiJsonIllisible() {
+        executeur.repondre(.simctlListeIndisponibles, SortieOutil(sortie: "pas du json", statut: 0, delaiDepasse: false))
+        XCTAssertNil(nettoyeur.recuperable(emplacement(action: .outil(.simctlSupprimeIndisponibles), aBlanc: .simulateurs)))
+        executeur.repondre(.simctlListeIndisponibles, SortieOutil(sortie: #"{"devices":{}}"#, statut: 0, delaiDepasse: false))
+        XCTAssertEqual(nettoyeur.recuperable(emplacement(action: .outil(.simctlSupprimeIndisponibles), aBlanc: .simulateurs)), 0)
+    }
+
+    func testEchecAjouteLaPremiereLigneDErreur() throws {
+        let e = emplacement(action: .outil(.uvPrune), outil: "uv")
+        executeur.repondre(.uvPrune, SortieOutil(sortie: "", statut: 2, delaiDepasse: false, erreur: "permission denied"))
+        XCTAssertEqual(try nettoyeur.nettoyer(e),
+                       .echec(message: "uv cache prune a échoué (statut 2) : permission denied.", renduMesure: 0))
+    }
+
     func testEmplacementDisparuAvantLAction() throws {
         let e = emplacement(racines: [racine.appendingPathComponent("parti")], action: .supprimerContenu)
         XCTAssertEqual(try nettoyeur.nettoyer(e), .rendu(octets: 0))

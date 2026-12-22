@@ -53,7 +53,10 @@ struct EspaceDisqueView: View {
 
     static func texteConfirmation(_ ligne: EspaceDisqueModele.Ligne) -> String {
         var texte = ligne.emplacement.explication
-        if let r = ligne.recuperable {
+        if ligne.emplacement.action == .supprimerContenu {
+            // Recuperable = occupe pour ces entrees (spec 8.1) ; pas de mesure, pas de montant.
+            if case .octets(let n) = ligne.occupe { texte += " Espace libéré : \(formater(n))." }
+        } else if let r = ligne.recuperable {
             let montant = formater(r)
             texte += ligne.emplacement.partiel
                 ? " Récupérable : une partie de \(montant)."
