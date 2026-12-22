@@ -34,8 +34,10 @@ nouveaux emplacements à ajouter au catalogue. Viennent ensuite, hors de ce
 document : la désinstallation forcée d'applications, la refonte visuelle
 (animations, thèmes), les performances de l'app.
 
-> Le chantier B est livré : l'explorateur de disque est décrit dans
-> `docs/superpowers/specs/2026-12-22-explorateur-disque-design.md`.
+> Les chantiers B et C sont livrés. B : l'explorateur de disque, décrit dans
+> `docs/superpowers/specs/2026-12-22-explorateur-disque-design.md`. C : le
+> catalogue étendu et la reconnaissance des dossiers, décrits dans
+> `docs/superpowers/specs/2026-12-22-catalogue-etendu-design.md`.
 
 ## 2. Objectifs, non-objectifs, anti-objectifs
 

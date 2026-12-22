@@ -208,7 +208,10 @@ L'onglet **Espace disque** affiche l'espace libre du volume en tête, puis les
 emplacements connus de l'utilisateur (caches, simulateurs, Docker, journaux…),
 triés par taille décroissante. Chaque ligne donne la place occupée, une
 explication, un niveau de risque et une action de nettoyage confirmée ; l'espace
-rendu est mesuré après coup, jamais estimé.
+rendu est mesuré après coup, jamais estimé. Le catalogue compte aussi Gradle,
+Cargo, Pub, CocoaPods, Bun, les modules Go (vidés par `go clean -modcache`),
+Hugging Face (« à vérifier ») et DeviceSupport ; « Autres caches d'outils »
+exclut désormais Hugging Face.
 
 > Le catalogue, les actions, la mise en page et les autorisations macOS de cet
 > onglet sont décrits dans la conception du 22 décembre 2026
@@ -226,10 +229,18 @@ premier niveau, éléments cachés de premier niveau (`~/.ssh`, `~/.config`…),
 Finder. Le dossier personnel lui-même, les bibliothèques Apple (Photos,
 Musique, TV) et les emplacements du catalogue (avec le renvoi vers Espace
 disque) sont aussi protégés ; la Corbeille est désactivée pendant une analyse.
+L'explorateur reconnaît les données de certains outils (installations Rust,
+versions de Node, modèles Ollama, données Android, archives Xcode) et les
+explique sous leur ligne. Une vue « node_modules » liste les dépendances de
+projet trouvées, triées par taille, et permet de les mettre à la Corbeille une
+à une ou toutes ensemble ; un `node_modules` incomplet est exclu de « Tout ».
 
 > Le parcours, les actions et les règles de cet onglet sont décrits dans la
 > conception du 22 décembre 2026
-> (`docs/superpowers/specs/2026-12-22-explorateur-disque-design.md`).
+> (`docs/superpowers/specs/2026-12-22-explorateur-disque-design.md`). La
+> reconnaissance des données d'outils et la vue « node_modules » sont décrites
+> dans `docs/superpowers/specs/2026-12-22-catalogue-etendu-design.md` (chantier C,
+> §5 et §6).
 
 ## 7. Privilèges
 

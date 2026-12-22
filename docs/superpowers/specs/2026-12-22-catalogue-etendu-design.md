@@ -1,7 +1,7 @@
 # Catalogue étendu et dossiers reconnus — conception (chantier C)
 
 **Date** : 22 décembre 2026
-**État** : brouillon, en attente de validation
+**État** : validée et livrée
 **Précèdent** : `2026-12-22-diagnostic-espace-disque-design.md` (A), `2026-12-22-explorateur-disque-design.md` (B)
 
 ## 1. Intention
