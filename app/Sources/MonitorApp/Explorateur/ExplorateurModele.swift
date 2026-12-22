@@ -196,6 +196,8 @@ public final class ExplorateurModele: ObservableObject {
             // Un nouveau parcours lance entre-temps reflete deja le disque.
             if gen == generation {
                 self.racine?.retirer(id: id)
+                // Les node_modules releves sous l'element jete partent avec lui.
+                nodeModules.removeAll { $0.id == id || $0.id.hasPrefix(id + "/") }
                 tronquerChemin()
             }
             if let parentId {
@@ -241,7 +243,10 @@ public final class ExplorateurModele: ObservableObject {
     /// seuls l'appartenance a la racine et l'absence de lien sont reverifiees.
     @discardableResult
     public func jeterNodeModules(_ id: String) async -> Bool {
+        let gen = generation
         let ok = await envoyerNodeModules(id)
+        // Une nouvelle analyse lancee entre-temps : pas de message perime.
+        guard gen == generation else { return (try? ok?.get()) != nil }
         switch ok {
         case .success:
             messageNodeModules = "node_modules déplacé dans la Corbeille — "
@@ -255,19 +260,36 @@ public final class ExplorateurModele: ObservableObject {
     }
 
     /// Met a la Corbeille, un par un, les `node_modules` complets ; un echec n'arrete pas les suivants.
+    /// Une nouvelle analyse lancee pendant l'envoi l'arrete : ses entrees n'ont pas ete confirmees,
+    /// et aucun message n'est donne.
     @discardableResult
     public func jeterTousNodeModules() async -> BilanCorbeille {
         guard !parcoursEnCours else { return BilanCorbeille(deplaces: 0, echecs: 0) }
+        let gen = generation
         let cibles = nodeModules.filter(\.complet).map(\.id)
         var deplaces = 0
         var echecs = 0
         for id in cibles {
+            guard gen == generation else { break }
+            // Toujours relevee et complete au moment de l'envoi (spec 8.4).
+            guard nodeModules.contains(where: { $0.id == id && $0.complet }) else { echecs += 1; continue }
             if case .success? = await envoyerNodeModules(id) { deplaces += 1 } else { echecs += 1 }
         }
-        messageNodeModules = "\(deplaces) déplacés dans la Corbeille"
-            + (echecs > 0 ? ", \(echecs) échecs" : "")
+        let bilan = BilanCorbeille(deplaces: deplaces, echecs: echecs)
+        if gen == generation, deplaces + echecs > 0 {
+            messageNodeModules = Self.message(bilan)
+        }
+        return bilan
+    }
+
+    /// « 1 dossier déplacé… », « n dossiers déplacés… », « , 1 échec » / « , m échecs » (omis a 0) ;
+    /// rien de deplace : « Aucun dossier déplacé, m échec(s). », sans la phrase sur la Corbeille.
+    static func message(_ bilan: BilanCorbeille) -> String {
+        let echecs = bilan.echecs == 1 ? "1 échec" : "\(bilan.echecs) échecs"
+        guard bilan.deplaces > 0 else { return "Aucun dossier déplacé, \(echecs)." }
+        let deplaces = bilan.deplaces == 1 ? "1 dossier déplacé" : "\(bilan.deplaces) dossiers déplacés"
+        return deplaces + " dans la Corbeille" + (bilan.echecs > 0 ? ", " + echecs : "")
             + " — l'espace sera libéré quand vous la viderez."
-        return BilanCorbeille(deplaces: deplaces, echecs: echecs)
     }
 
     /// nil : refuse avant tout envoi (parcours en cours, inconnu, deja en cours, hors racine, lien).
@@ -286,7 +308,12 @@ public final class ExplorateurModele: ObservableObject {
 
         // Un nouveau parcours lance entre-temps reflete deja le disque.
         if gen == generation {
-            if racine?.retirer(id: id) == nil, let ancetre = racine?.ancetreConserve(de: id) {
+            // Hors de l'arbre, il n'y figure que fondu : l'ancetre conserve doit avoir des
+            // « Autres elements » ; sinon il n'est plus represente (rien a soustraire deux fois).
+            if racine?.retirer(id: id) == nil, let arbre = racine,
+               let ancetre = arbre.ancetreConserve(de: id),
+               let (noeudAncetre, _) = Self.trouver(ancetre, dans: arbre, parent: nil),
+               noeudAncetre.enfants.contains(where: { $0.id == ancetre + "#autres" }) {
                 let parent = (id as NSString).deletingLastPathComponent
                 racine?.soustraireFondu(ancetreId: ancetre, octets: entree.taille,
                                         fonduDirect: parent == ancetre)

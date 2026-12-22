@@ -11,6 +11,8 @@ final class CorbeilleFactice: Corbeille, @unchecked Sendable {
     private var _recues: [URL] = []
     private var _leve = false
     private var _echouePour: Set<String> = []
+    private var _bloque = false
+    private let porte = NSCondition()
 
     var recues: [URL] { verrou.lock(); defer { verrou.unlock() }; return _recues }
     var leve: Bool {
@@ -24,10 +26,20 @@ final class CorbeilleFactice: Corbeille, @unchecked Sendable {
         set { verrou.lock(); defer { verrou.unlock() }; _echouePour = newValue }
     }
 
+    /// Les prochains `jeter` attendent `liberer()` (au plus 5 s, jamais de fil bloque a vie).
+    func bloquer() { porte.lock(); _bloque = true; porte.unlock() }
+    func liberer() { porte.lock(); _bloque = false; porte.broadcast(); porte.unlock() }
+
     func jeter(_ url: URL) throws {
-        verrou.lock(); defer { verrou.unlock() }
+        verrou.lock()
         _recues.append(url)
-        if _leve || _echouePour.contains(url.standardizedFileURL.path) { throw Echec() }
+        let echoue = _leve || _echouePour.contains(url.standardizedFileURL.path)
+        verrou.unlock()
+        let echeance = Date().addingTimeInterval(5)
+        porte.lock()
+        while _bloque && porte.wait(until: echeance) {}
+        porte.unlock()
+        if echoue { throw Echec() }
     }
 }
 
@@ -306,13 +318,13 @@ final class ExplorateurModeleTests: XCTestCase {
         XCTAssertNotNil(m.racine?.descendant(chemin: [id("p2"), id("p2/node_modules")]))
         XCTAssertEqual(m.nodeModules, [n2])
         XCTAssertEqual(m.messageNodeModules,
-                       "2 déplacés dans la Corbeille, 1 échecs — l'espace sera libéré quand vous la viderez.")
+                       "2 dossiers déplacés dans la Corbeille, 1 échec — l'espace sera libéré quand vous la viderez.")
 
         corbeille.echouePour = []
         let fin = await m.jeterTousNodeModules()
         XCTAssertEqual(fin, ExplorateurModele.BilanCorbeille(deplaces: 1, echecs: 0))
         XCTAssertEqual(m.messageNodeModules,
-                       "1 déplacés dans la Corbeille — l'espace sera libéré quand vous la viderez.")
+                       "1 dossier déplacé dans la Corbeille — l'espace sera libéré quand vous la viderez.")
         XCTAssertEqual(m.nodeModules, [])
     }
 
@@ -424,6 +436,7 @@ final class ExplorateurModeleTests: XCTestCase {
         let bilan = await m.jeterTousNodeModules()
 
         XCTAssertEqual(bilan, ExplorateurModele.BilanCorbeille(deplaces: 0, echecs: 3))
+        XCTAssertEqual(m.messageNodeModules, "Aucun dossier déplacé, 3 échecs.")
         XCTAssertTrue(corbeille.recues.isEmpty)
         XCTAssertEqual(m.nodeModules, avant)
         XCTAssertEqual(m.racine, arbre)
@@ -462,5 +475,104 @@ final class ExplorateurModeleTests: XCTestCase {
         XCTAssertEqual(m.reconnaissance(pour: nm)?.etiquette, "Dépendances npm")
         let p1 = try XCTUnwrap(m.racine?.descendant(chemin: [id("p1")]))
         XCTAssertNil(m.reconnaissance(pour: p1))
+    }
+    func testMessageDuBilan() {
+        typealias B = ExplorateurModele.BilanCorbeille
+        let suite = " — l'espace sera libéré quand vous la viderez."
+        XCTAssertEqual(ExplorateurModele.message(B(deplaces: 1, echecs: 0)), "1 dossier déplacé dans la Corbeille" + suite)
+        XCTAssertEqual(ExplorateurModele.message(B(deplaces: 3, echecs: 0)), "3 dossiers déplacés dans la Corbeille" + suite)
+        XCTAssertEqual(ExplorateurModele.message(B(deplaces: 3, echecs: 1)),
+                       "3 dossiers déplacés dans la Corbeille, 1 échec" + suite)
+        XCTAssertEqual(ExplorateurModele.message(B(deplaces: 1, echecs: 2)),
+                       "1 dossier déplacé dans la Corbeille, 2 échecs" + suite)
+        XCTAssertEqual(ExplorateurModele.message(B(deplaces: 0, echecs: 1)), "Aucun dossier déplacé, 1 échec.")
+        XCTAssertEqual(ExplorateurModele.message(B(deplaces: 0, echecs: 2)), "Aucun dossier déplacé, 2 échecs.")
+    }
+
+    func testToutJeterSArreteSiUneAnalyseRepart() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p2/node_modules/a.bin", 40_000)
+        try ecrire("p3/node_modules/a.bin", 20_000)
+        let file = DispatchQueue(label: "test.explorateur.nm.tout", qos: .utility)
+        let m = modele(file: file)
+        await analyserJusquaLaFin(m)
+        let n1 = try entree(m, "p1/node_modules")
+
+        // Le premier envoi reste dans la Corbeille le temps de relancer l'analyse.
+        corbeille.bloquer()
+        var bloquee = true
+        defer { if bloquee { corbeille.liberer() } }
+        let lot = Task { await m.jeterTousNodeModules() }
+        let premier = await sonderAsync(delai: 5) { self.corbeille.recues.count == 1 }
+        XCTAssertTrue(premier)
+
+        // Nouvelle analyse, suspendue puis menee a son terme : ses entrees (completes) n'ont
+        // pas ete confirmees par l'utilisateur.
+        file.suspend()
+        m.analyser()
+        XCTAssertEqual(m.nodeModules, [])
+        file.resume()
+        let fini = await sonderAsync(delai: 5) { m.phase == .termine }
+        XCTAssertTrue(fini, "phase : \(m.phase)")
+        XCTAssertEqual(m.nodeModules.count, 3)
+        let apres = m.nodeModules
+        let arbre = m.racine
+
+        corbeille.liberer(); bloquee = false
+        let bilan = await lot.value
+
+        XCTAssertEqual(bilan, ExplorateurModele.BilanCorbeille(deplaces: 1, echecs: 0))
+        XCTAssertEqual(corbeille.recues, [n1.url])          // rien de la nouvelle analyse
+        XCTAssertNil(m.messageNodeModules)
+        XCTAssertEqual(m.nodeModules, apres)
+        XCTAssertEqual(m.racine, arbre)
+    }
+
+    func testJeterNodeModulesSansMessageSiUneAnalyseRepart() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        let file = DispatchQueue(label: "test.explorateur.nm.un", qos: .utility)
+        let m = modele(file: file)
+        await analyserJusquaLaFin(m)
+        let n1 = try entree(m, "p1/node_modules")
+
+        corbeille.bloquer()
+        var bloquee = true
+        defer { if bloquee { corbeille.liberer() } }
+        let envoi = Task { await m.jeterNodeModules(n1.id) }
+        let recu = await sonderAsync(delai: 5) { self.corbeille.recues.count == 1 }
+        XCTAssertTrue(recu)
+        file.suspend()
+        var suspendue = true
+        defer { if suspendue { file.resume() } }
+        m.analyser()
+        corbeille.liberer(); bloquee = false
+        _ = await envoi.value
+        XCTAssertNil(m.messageNodeModules)
+        file.resume(); suspendue = false
+        let fini = await sonderAsync(delai: 5) { m.phase == .termine }
+        XCTAssertTrue(fini, "phase : \(m.phase)")
+    }
+
+    func testJeterUnProjetRetireSesNodeModules() async throws {
+        try ecrire("p1/node_modules/a.bin", 60_000)
+        try ecrire("p1/src.bin", 30_000)
+        try ecrire("p10/node_modules/a.bin", 40_000)     // meme prefixe de caracteres, autre projet
+        let m = modele()
+        await analyserJusquaLaFin(m)
+        let n10 = try entree(m, "p10/node_modules")
+        XCTAssertEqual(m.nodeModules.count, 2)
+        let avant = try XCTUnwrap(m.racine?.taille)
+        let p1 = try XCTUnwrap(m.racine?.enfants.first { $0.id == id("p1") })
+
+        await m.jeter(id("p1"))
+
+        XCTAssertEqual(corbeille.recues, [p1.url])
+        XCTAssertEqual(m.nodeModules, [n10])
+        XCTAssertEqual(m.totalNodeModulesJetables, n10.taille)
+        XCTAssertEqual(m.racine?.taille, avant - p1.taille)
+        // Rien ne reste a soustraire : l'entree n'est plus jetable.
+        let ok = await m.jeterNodeModules(id("p1/node_modules"))
+        XCTAssertFalse(ok)
+        XCTAssertEqual(m.racine?.taille, avant - p1.taille)
     }
 }
