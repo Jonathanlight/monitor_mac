@@ -153,10 +153,12 @@ public enum GuardedProcess {
     public static func runDetaille(executable: String,
                     arguments: [String],
                     softTimeout: TimeInterval,
-                    hardTimeout: TimeInterval) -> SortieDetaillee? {
+                    hardTimeout: TimeInterval,
+                    environment: [String: String]? = nil) -> SortieDetaillee? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = arguments
+        if let environment { p.environment = environment }
         let pipeSortie = Pipe()
         let pipeErreur = Pipe()
         p.standardOutput = pipeSortie
