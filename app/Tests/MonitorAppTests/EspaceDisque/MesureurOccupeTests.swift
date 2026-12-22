@@ -132,4 +132,27 @@ final class MesureurOccupeTests: XCTestCase {
         XCTAssertEqual(MesureurOccupe().mesurer(racines: [racine, autre], exclusions: []),
                        .accesRefuse)
     }
+
+    func testRacineEgaleOuDansUneExclusionNeCompteRien() throws {
+        try ecrire("Homebrew/f.bin", octets: 5000)
+        XCTAssertEqual(MesureurOccupe().mesurer(racines: [racine], exclusions: [racine]), .octets(0))
+        let sous = racine.appendingPathComponent("Homebrew")
+        XCTAssertEqual(MesureurOccupe().mesurer(racines: [sous], exclusions: [racine]), .octets(0))
+    }
+
+    func testRacineAbsenteExclueResteAbsente() {
+        let absente = racine.appendingPathComponent("nexistepas")
+        XCTAssertEqual(MesureurOccupe().mesurer(racines: [absente], exclusions: [racine]), .absent)
+    }
+
+    func testRacineLienSymboliqueEstIllisible() throws {
+        let dehors = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mm_dehors_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dehors, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dehors) }
+        try Data(repeating: 1, count: 80_000).write(to: dehors.appendingPathComponent("precieux"))
+        let lien = racine.appendingPathComponent("lienRacine")
+        try FileManager.default.createSymbolicLink(at: lien, withDestinationURL: dehors)
+        XCTAssertEqual(MesureurOccupe().mesurer(racines: [lien], exclusions: []), .illisible)
+    }
 }

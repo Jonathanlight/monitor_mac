@@ -17,6 +17,17 @@ enum CheminsEspaceDisque {
         url.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
+    /// Vrai si `chemin` (deja normalise) est une exclusion ou vit dedans.
+    static func estCouvert(_ chemin: String, par exclues: Set<String>) -> Bool {
+        exclues.contains { chemin == $0 || chemin.hasPrefix($0 + "/") }
+    }
+
+    /// Vrai si l'URL, telle que donnee (avant toute resolution), est elle-meme
+    /// un lien symbolique : semantique lstat. Ne jamais suivre une racine liee.
+    static func estLienSymbolique(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+    }
+
     static func est(_ erreur: Error, absente: Bool) -> Bool {
         let ns = erreur as NSError
         if absente {
@@ -66,7 +77,13 @@ public struct MesureurOccupe: Sendable {
     private func mesurerUne(_ racine: URL, exclues: Set<String>) -> MesureOccupe {
         let fm = FileManager.default
         let cheminRacine = racine.standardizedFileURL.path
-        if exclues.contains(CheminsEspaceDisque.normalise(racine)) { return .octets(0) }
+        // Racine couverte par une exclusion : on n'y touche pas. Absente, elle
+        // reste absente (pas de 0 invente).
+        if CheminsEspaceDisque.estCouvert(CheminsEspaceDisque.normalise(racine), par: exclues) {
+            return fm.fileExists(atPath: racine.path) ? .octets(0) : .absent
+        }
+        // Racine liee : jamais suivie (CWE-59), donc non mesurable.
+        if CheminsEspaceDisque.estLienSymbolique(racine) { return .illisible }
         var absente = false
         var refus = false
         var echec = false
@@ -89,7 +106,7 @@ public struct MesureurOccupe: Sendable {
         for cas in it {
             guard let url = cas as? URL else { continue }
             if !exclues.isEmpty,
-               exclues.contains(CheminsEspaceDisque.normalise(url)) {
+               CheminsEspaceDisque.estCouvert(CheminsEspaceDisque.normalise(url), par: exclues) {
                 it.skipDescendants()
                 continue
             }

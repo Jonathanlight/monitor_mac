@@ -75,6 +75,9 @@ final class SuppresseurContenuTests: XCTestCase {
         try ecrire("appA/fichier.bin", octets: 1000)
         try rendreRacineIllisible()
         XCTAssertThrowsError(try SuppresseurContenu().vider(racines: [racine], exclusions: [])) { _ in }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: racine.path)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: racine.appendingPathComponent("appA/fichier.bin").path))
     }
 
     func testExclusionIgnoreeALaSuppression() throws {
@@ -113,5 +116,30 @@ final class SuppresseurContenuTests: XCTestCase {
         try SuppresseurContenu().vider(racines: [racine], exclusions: [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: dehors.appendingPathComponent("precieux").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: racine.appendingPathComponent("lien").path))
+    }
+
+    func testRacineEgaleAUneExclusionNEstPasTouchee() throws {
+        try ecrire("a/f.bin", octets: 5000)
+        XCTAssertEqual(try SuppresseurContenu().vider(racines: [racine], exclusions: [racine]), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: racine.appendingPathComponent("a/f.bin").path))
+    }
+
+    func testParentDeLaRacineExclu() throws {
+        try ecrire("Homebrew/f.bin", octets: 5000)
+        let sousRacine = racine.appendingPathComponent("Homebrew")
+        XCTAssertEqual(try SuppresseurContenu().vider(racines: [sousRacine], exclusions: [racine]), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sousRacine.appendingPathComponent("f.bin").path))
+    }
+
+    func testRacineLienSymboliqueRefusee() throws {
+        let dehors = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mm_dehors_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dehors, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dehors) }
+        try Data(repeating: 1, count: 80_000).write(to: dehors.appendingPathComponent("precieux"))
+        let lien = racine.appendingPathComponent("lienRacine")
+        try FileManager.default.createSymbolicLink(at: lien, withDestinationURL: dehors)
+        XCTAssertThrowsError(try SuppresseurContenu().vider(racines: [lien], exclusions: []))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dehors.appendingPathComponent("precieux").path))
     }
 }
