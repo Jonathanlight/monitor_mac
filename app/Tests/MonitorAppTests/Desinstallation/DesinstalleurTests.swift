@@ -428,3 +428,16 @@ final class DesinstalleurTests: XCTestCase {
         XCTAssertEqual(m(3, 1), "3 éléments déplacés, 1 échec. " + phraseCorbeille)
     }
 }
+
+extension DesinstalleurTests {
+    func testExisteReelSansSuivreLesLiens() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("existe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let lienCasse = tmp.appendingPathComponent("lien")
+        try FileManager.default.createSymbolicLink(atPath: lienCasse.path, withDestinationPath: "/nulle/part")
+        XCTAssertTrue(Desinstalleur.existeReel(tmp))
+        XCTAssertTrue(Desinstalleur.existeReel(lienCasse), "un lien casse existe encore")
+        XCTAssertFalse(Desinstalleur.existeReel(tmp.appendingPathComponent("absent")))
+    }
+}

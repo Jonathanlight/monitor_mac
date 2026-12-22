@@ -93,10 +93,17 @@ public struct Desinstalleur: Sendable {
         self.existe = existe
     }
 
-    /// Existence sans suivre de lien (lstat) : un lien casse existe.
+    /// Existence sans suivre de lien (lstat) : un lien casse existe. Seule une
+    /// absence constatee compte comme partie ; une erreur de lecture (acces
+    /// refuse) laisse l'element present, donc en echec, jamais revendique.
     @Sendable
     public static func existeReel(_ url: URL) -> Bool {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return true
+        } catch {
+            return !CheminsEspaceDisque.est(error, absente: true)
+        }
     }
 
     /// Un element a deplacer, deja reverifie.
