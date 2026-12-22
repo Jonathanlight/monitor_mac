@@ -36,11 +36,13 @@ final class MonitorMacAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct MonitorMacApp: App {
     @StateObject private var sampler = Sampler(source: NativeSource())
+    @StateObject private var espaceDisque = EspaceDisqueModele(
+        catalogue: Catalogue.standard(home: URL(fileURLWithPath: NSHomeDirectory())))
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup("Monitor Mac") {
-            ContentView(sampler: sampler)
+            ContentView(sampler: sampler, espaceDisque: espaceDisque)
                 .frame(minWidth: 900, minHeight: 640)
                 .onAppear {
                     sampler.start()
@@ -64,8 +66,18 @@ struct MonitorMacApp: App {
 
 struct ContentView: View {
     @ObservedObject var sampler: Sampler
+    @ObservedObject var espaceDisque: EspaceDisqueModele
 
     var body: some View {
+        TabView {
+            surveillance
+                .tabItem { Label("Surveillance", systemImage: "gauge") }
+            EspaceDisqueView(modele: espaceDisque)
+                .tabItem { Label("Espace disque", systemImage: "internaldrive") }
+        }
+    }
+
+    private var surveillance: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let snap = sampler.latest {
                 GaugesView(snapshot: snap,
