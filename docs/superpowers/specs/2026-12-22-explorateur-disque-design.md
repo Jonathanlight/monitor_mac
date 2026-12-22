@@ -1,7 +1,7 @@
 # Explorateur de disque — conception (chantier B)
 
 **Date** : 22 décembre 2026
-**État** : brouillon, en attente de validation
+**État** : validée et livrée
 **Précède** : `2026-12-22-diagnostic-espace-disque-design.md` (chantier A, livré)
 
 ## 1. Intention

@@ -221,8 +221,11 @@ L'onglet **Explorateur** analyse le dossier personnel à la demande. Il affiche
 les éléments triés par taille décroissante, qu'on parcourt en descendant d'un
 niveau. Pour chaque élément, on peut l'afficher dans le Finder ou le mettre à la
 Corbeille, après confirmation. Les éléments protégés (dossiers standard de
-premier niveau, fichiers cachés comme `~/.ssh`, données d'apps sous
-`~/Library`) ne proposent que l'affichage dans le Finder.
+premier niveau, éléments cachés de premier niveau (`~/.ssh`, `~/.config`…),
+`~/Library` et son premier niveau) ne proposent que l'affichage dans le
+Finder. Le dossier personnel lui-même, les bibliothèques Apple (Photos,
+Musique, TV) et les emplacements du catalogue (avec le renvoi vers Espace
+disque) sont aussi protégés ; la Corbeille est désactivée pendant une analyse.
 
 > Le parcours, les actions et les règles de cet onglet sont décrits dans la
 > conception du 22 décembre 2026
