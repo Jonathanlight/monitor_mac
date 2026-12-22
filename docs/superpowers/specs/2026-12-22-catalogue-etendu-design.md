@@ -179,7 +179,7 @@ terminé (analyse arrêtée) est listé avec « ≥ X », jetable un par un, mai
 ce qui est mesuré. Si l'utilisateur a déplacé son cache ailleurs, la racine
 `~/go/pkg/mod` est absente et l'entrée n'est pas proposée.
 
-### 8.5 Racines de `pubCache` et `huggingface` (Ruling 6)
+### 8.6 Racines de `pubCache` et `huggingface` (Ruling 6)
 
 Décision du 22 décembre, revue finale : `pubCache` ne vide que `hosted` et `git`
 (jamais `bin`, `global_packages`, `credentials.json`) et `huggingface` que `hub`,
