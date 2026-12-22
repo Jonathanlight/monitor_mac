@@ -16,6 +16,7 @@ final class NettoyeurEspaceTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: racine.path)
         try? FileManager.default.removeItem(at: racine)
     }
 
@@ -38,7 +39,7 @@ final class NettoyeurEspaceTests: XCTestCase {
 
     func testOutilEnEchecNAnnoncePasDeSucces() throws {
         let e = emplacement(action: .outil(.uvPrune), outil: "uv")
-        executeur.reponses[.uvPrune] = SortieOutil(sortie: "", statut: 1, delaiDepasse: false)
+        executeur.repondre(.uvPrune, SortieOutil(sortie: "", statut: 1, delaiDepasse: false))
         XCTAssertEqual(try nettoyeur.nettoyer(e), .echec(message: "uv cache prune a échoué (statut 1).", renduMesure: 0))
     }
 
@@ -46,7 +47,7 @@ final class NettoyeurEspaceTests: XCTestCase {
         let n = try ecrire("blob", octets: 40_000)
         let e = emplacement(action: .outil(.uvPrune), outil: "uv")
         executeur.avantRetour = { try? FileManager.default.removeItem(at: self.racine.appendingPathComponent("blob")) }
-        executeur.reponses[.uvPrune] = SortieOutil(sortie: "", statut: 15, delaiDepasse: true)
+        executeur.repondre(.uvPrune, SortieOutil(sortie: "", statut: 15, delaiDepasse: true))
         guard case .echec(_, let rendu) = try nettoyeur.nettoyer(e) else { return XCTFail() }
         XCTAssertEqual(rendu, n)
     }
@@ -58,7 +59,7 @@ final class NettoyeurEspaceTests: XCTestCase {
 
     func testDockerAnnonceLeChiffreDeDocker() throws {
         let e = emplacement(action: .outil(.dockerPrune), outil: "docker")
-        executeur.reponses[.dockerPrune] = SortieOutil(sortie: "Total reclaimed space: 2GB", statut: 0, delaiDepasse: false)
+        executeur.repondre(.dockerPrune, SortieOutil(sortie: "Total reclaimed space: 2GB", statut: 0, delaiDepasse: false))
         XCTAssertEqual(try nettoyeur.nettoyer(e), .renduParDocker(octets: 2_000_000_000))
     }
 
@@ -70,13 +71,13 @@ final class NettoyeurEspaceTests: XCTestCase {
     func testDockerNonProposableSiLeDemonNeRepondPas() throws {
         try ecrire("f", octets: 10)
         executeur.installes = ["docker"]
-        executeur.reponses[.dockerInfo] = SortieOutil(sortie: "", statut: 1, delaiDepasse: false)
+        executeur.repondre(.dockerInfo, SortieOutil(sortie: "", statut: 1, delaiDepasse: false))
         XCTAssertFalse(nettoyeur.estProposable(emplacement(action: .outil(.dockerPrune), outil: "docker")))
     }
 
     func testDockerProposableSiLeDemonRepond() throws {
         try ecrire("f", octets: 10)
-        executeur.reponses[.dockerInfo] = SortieOutil(sortie: "ok", statut: 0, delaiDepasse: false)
+        executeur.repondre(.dockerInfo, SortieOutil(sortie: "ok", statut: 0, delaiDepasse: false))
         XCTAssertTrue(nettoyeur.estProposable(emplacement(action: .outil(.dockerPrune), outil: "docker")))
     }
 
@@ -94,14 +95,48 @@ final class NettoyeurEspaceTests: XCTestCase {
     func testRecuperableSimulateursMesureLesSeulsIndisponibles() throws {
         let a = try ecrire("Devices/A/data/f", octets: 30_000)
         _ = try ecrire("Devices/B/data/f", octets: 90_000)
-        executeur.reponses[.simctlListeIndisponibles] = SortieOutil(
-            sortie: #"{"devices":{"r":[{"dataPath":"\#(racine.path)/Devices/A/data"}]}}"#, statut: 0, delaiDepasse: false)
+        executeur.repondre(.simctlListeIndisponibles, SortieOutil(
+            sortie: #"{"devices":{"r":[{"dataPath":"\#(racine.path)/Devices/A/data"}]}}"#, statut: 0, delaiDepasse: false))
         XCTAssertEqual(nettoyeur.recuperable(emplacement(action: .outil(.simctlSupprimeIndisponibles), aBlanc: .simulateurs)), a)
     }
 
     func testRecuperableNilSiOutilEnEchec() {
-        executeur.reponses[.dockerDf] = SortieOutil(sortie: "", statut: 1, delaiDepasse: false)
+        executeur.repondre(.dockerDf, SortieOutil(sortie: "", statut: 1, delaiDepasse: false))
         XCTAssertNil(nettoyeur.recuperable(emplacement(action: .outil(.dockerPrune), aBlanc: .docker)))
         XCTAssertNil(nettoyeur.recuperable(emplacement(action: .supprimerContenu)))
     }
+
+    func testMesureApresIllisibleNAnnonceRienDeRendu() throws {
+        try ecrire("blob", octets: 40_000)
+        let e = emplacement(action: .outil(.uvPrune), outil: "uv")
+        executeur.avantRetour = {
+            try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: self.racine.path)
+        }
+        executeur.repondre(.uvPrune, SortieOutil(sortie: "", statut: 0, delaiDepasse: false))
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .rendu(octets: 0))
+        executeur.repondre(.uvPrune, SortieOutil(sortie: "", statut: 1, delaiDepasse: false))
+        XCTAssertEqual(try nettoyeur.nettoyer(e), .echec(message: "uv cache prune a échoué (statut 1).", renduMesure: 0))
+    }
+
+    func testBloquerPuisLibererPlusieursFois() {
+        executeur.repondre(.dockerInfo, SortieOutil(sortie: "", statut: 0, delaiDepasse: false))
+        for tour in 1...2 {
+            executeur.bloquer()
+            let fini = Atomique()
+            let fil = Thread { _ = self.executeur.executer(.dockerInfo); fini.poser() }
+            fil.start()
+            XCTAssertTrue(sonder { self.executeur.recues.count >= tour })
+            XCTAssertFalse(fini.valeur)
+            executeur.liberer()
+            XCTAssertTrue(sonder { fini.valeur })
+            executeur.avantRetour = nil
+        }
+        XCTAssertEqual(executeur.recues.count, 2)
+    }
+}
+
+final class Atomique: @unchecked Sendable {
+    private let l = NSLock(); private var v = false
+    var valeur: Bool { l.lock(); defer { l.unlock() }; return v }
+    func poser() { l.lock(); v = true; l.unlock() }
 }

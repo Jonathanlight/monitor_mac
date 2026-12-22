@@ -11,11 +11,16 @@ final class ExecuteurOutilFactice: ExecuteurOutil, @unchecked Sendable {
     private var _recues: [OutilCommande] = []
     private var _avantRetour: (() -> Void)?
     private var _bloque = false
-    private let barriere = DispatchSemaphore(value: 0)
+    private let porte = NSCondition()
 
     var reponses: [OutilCommande: SortieOutil] {
         get { verrou.lock(); defer { verrou.unlock() }; return _reponses }
         set { verrou.lock(); defer { verrou.unlock() }; _reponses = newValue }
+    }
+    /// Ecriture atomique d'une reponse.
+    func repondre(_ commande: OutilCommande, _ sortie: SortieOutil) {
+        verrou.lock(); defer { verrou.unlock() }
+        _reponses[commande] = sortie
     }
     /// Par defaut tous les executables sont installes.
     var installes: Set<String> {
@@ -30,28 +35,24 @@ final class ExecuteurOutilFactice: ExecuteurOutil, @unchecked Sendable {
         set { verrou.lock(); defer { verrou.unlock() }; _avantRetour = newValue }
     }
 
-    /// Les prochains `executer` attendent `liberer()`.
+    /// Les prochains `executer` attendent `liberer()` (au plus 5 s, pour ne
+    /// jamais laisser un fil bloque si un test echoue avant de liberer).
     func bloquer() {
-        verrou.lock(); _bloque = true; verrou.unlock()
+        porte.lock(); _bloque = true; porte.unlock()
     }
     func liberer() {
-        verrou.lock(); let etait = _bloque; _bloque = false; verrou.unlock()
-        if etait { barriere.signal() }
+        porte.lock(); _bloque = false; porte.broadcast(); porte.unlock()
     }
 
     func executer(_ commande: OutilCommande) -> SortieOutil? {
         verrou.lock()
         _recues.append(commande)
-        let doitAttendre = _bloque
         verrou.unlock()
-        if doitAttendre {
-            barriere.wait()
-            // Un seul appel bloque est libere par liberer(); on rend le signal
-            // pour que d'autres appels bloques en attente passent aussi.
-            barriere.signal()
-        }
-        let avant = avantRetour
-        avant?()
+        let echeance = Date().addingTimeInterval(5)
+        porte.lock()
+        while _bloque && porte.wait(until: echeance) {}
+        porte.unlock()
+        avantRetour?()
         return reponses[commande]
     }
 

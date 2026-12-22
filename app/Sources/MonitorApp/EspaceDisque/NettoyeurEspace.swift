@@ -90,10 +90,9 @@ public struct NettoyeurEspace: Sendable {
         case .supprimerContenu:
             return .rendu(octets: try suppresseur.vider(racines: e.racines, exclusions: e.exclusions))
         case .outil(let commande):
-            let avant = octets(occupe(e))
+            let avant = occupe(e)
             let sortie = executeur.executer(commande)
-            let apres = octets(occupe(e))
-            let rendu = max(0, avant - apres)
+            let rendu = renduMesure(avant: avant, apres: occupe(e))
             guard let sortie else {
                 return .echec(message: "\(commande.executable) est introuvable.", renduMesure: rendu)
             }
@@ -119,8 +118,14 @@ public struct NettoyeurEspace: Sendable {
         return EspaceVolume(libre: libre, total: Int64(total))
     }
 
-    private func octets(_ m: MesureOccupe) -> Int64 {
-        if case .octets(let n) = m { return n }
-        return 0
+    /// Espace rendu, par defaut 0 : seule une paire de mesures exploitables
+    /// (ou une racine disparue apres l'action) permet d'annoncer un montant.
+    private func renduMesure(avant: MesureOccupe, apres: MesureOccupe) -> Int64 {
+        guard case .octets(let a) = avant else { return 0 }
+        switch apres {
+        case .octets(let b): return max(0, a - b)
+        case .absent: return a
+        case .accesRefuse, .illisible: return 0
+        }
     }
 }
