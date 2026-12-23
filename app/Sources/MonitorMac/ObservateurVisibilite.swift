@@ -10,7 +10,9 @@ import SwiftUI
 /// Reglages restent ouverts : `applicationShouldTerminateAfterLastWindowClosed`
 /// ne joue qu'a la fermeture de la derniere fenetre, et une application sans
 /// fenetre de surveillance qui continue de lancer `ps` est le mode de
-/// defaillance fondateur du projet (revue finale, C2).
+/// defaillance fondateur du projet (revue finale, C2). Sauf quand l'icone
+/// de la barre des menus est active : l'application reste alors ouverte pour
+/// elle, en mode leger, sans aucun `ps` (`BarreDesMenus`).
 struct ObservateurVisibilite: NSViewRepresentable {
     let changement: (Bool) -> Void
 
@@ -57,6 +59,7 @@ struct ObservateurVisibilite: NSViewRepresentable {
         }
 
         @objc private func fenetreFermee(_ notification: Notification) {
+            guard !BarreDesMenus.active else { return }
             NSApp.terminate(nil)
         }
 

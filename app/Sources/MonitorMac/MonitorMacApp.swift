@@ -22,11 +22,36 @@ import SwiftUI
 /// fermeture de la derniere fenetre devient une vraie terminaison : les
 /// deux chemins de sortie (Cmd+Q / menu Quitter, et fermeture de fenetre)
 /// convergent vers ce seul point d'arret, `applicationWillTerminate`.
+///
+/// Une exception depuis l'icone de la barre des menus : tant qu'elle est
+/// active, c'est elle qui permet de retrouver l'application, et fermer la
+/// fenetre n'est plus une terminaison. Le `Sampler` passe alors en mode
+/// leger (jauges toutes les 5 s, aucun `ps`) ; `Quitter` reste dans son menu.
 final class MonitorMacAppDelegate: NSObject, NSApplicationDelegate {
     var onTerminate: (() -> Void)?
 
+    /// L'icone retiree (Reglages, ou glissee hors de la barre avec Cmd)
+    /// alors qu'aucune fenetre n'est ouverte : plus rien ne permettrait de
+    /// retrouver l'application, qui continuerait de mesurer pour personne.
+    /// Elle quitte. Une fenetre ouverte (les Reglages par exemple) suffit a
+    /// l'attendre : sa fermeture, derniere fenetre, terminera.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                // `.accessory` : la fenetre a ete fermee pour l'icone. Au
+                // lancement, avant la premiere fenetre, rien a faire.
+                guard !BarreDesMenus.active, NSApp.activationPolicy() == .accessory,
+                      !NSApp.windows.contains(where: { $0.isVisible || $0.isMiniaturized })
+                else { return }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        !BarreDesMenus.active
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -44,6 +69,9 @@ struct MonitorMacApp: App {
     /// L'etat des actions de la Surveillance (tri, arret, purge) : cree ici,
     /// il survit aux changements de theme et d'onglet.
     @StateObject private var etatSurveillance = EtatSurveillance()
+    @StateObject private var indicateur = IndicateurBarre()
+    @StateObject private var miseAJour = MiseAJour()
+    @AppStorage(BarreDesMenus.cle) private var iconeBarre = true
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -58,8 +86,17 @@ struct MonitorMacApp: App {
                         desinstallation: desinstallation)
                 .frame(minWidth: 900, minHeight: 640)
                 .onAppear {
+                    sampler.apresTour = { [indicateur] in indicateur.recevoir($0) }
+                    sampler.modeLeger = false
+                    NSApp.setActivationPolicy(.regular)
                     sampler.start()
                     appDelegate.onTerminate = { sampler.stop() }
+                }
+                .onDisappear {
+                    // Fenetre fermee, application restee ouverte pour l'icone.
+                    guard BarreDesMenus.active else { return }
+                    sampler.modeLeger = true
+                    NSApp.setActivationPolicy(.accessory)
                 }
         }
         .windowResizability(.contentMinSize)
@@ -73,10 +110,25 @@ struct MonitorMacApp: App {
         // — le mode de defaillance fondateur de ce projet, reproduit dans son
         // propre outil (revue finale, C2). Cet utilitaire est a fenetre
         // unique ; le menu doit le dire.
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) {
+                if miseAJour.disponible {
+                    Button(tr("Rechercher les mises à jour…", "Check for Updates…")) {
+                        miseAJour.rechercher()
+                    }
+                }
+            }
+        }
 
         // Monitor Mac > Reglages… (Cmd+,), page Apparence.
-        Settings { ReglagesView() }
+        Settings { ReglagesView(miseAJour: miseAJour) }
+
+        MenuBarExtra(isInserted: $iconeBarre) {
+            MenuBarre(indicateur: indicateur, miseAJour: miseAJour)
+        } label: {
+            EtiquetteBarre(indicateur: indicateur)
+        }
     }
 }
 
