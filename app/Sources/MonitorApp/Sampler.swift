@@ -57,6 +57,53 @@ public final class Sampler: ObservableObject {
     /// Un tour a change l'etat pendant la suspension.
     private var enAttente = false
 
+    /// Fenetre fermee, seule l'icone de la barre des menus affiche encore
+    /// quelque chose : les jauges passent a un tour toutes les
+    /// `intervalleLeger` secondes et la liste des processus n'est plus
+    /// relevee (`ps` est le poste le plus couteux).
+    ///
+    /// En entrant, l'horloge des processus fait oublier sa liste a la source
+    /// (`oublierProcessus`) : a la reouverture, une liste vieille de deux
+    /// heures ne designerait pas de coupable, et le premier `ps` diviserait
+    /// le temps CPU par ces deux heures. Pendant le mode, App Nap est tenu a
+    /// l'ecart : il espacerait les tours et l'icone montrerait un vieux
+    /// chiffre comme actuel.
+    ///
+    /// En sortant, les deux horloges sont reveillees, pas relancees : un
+    /// `stop()` n'arrete pas une collecte deja partie (detachee), et la
+    /// nouvelle boucle en aurait lance une seconde en parallele sur la meme
+    /// source, que rien ne protege d'un second appelant. L'historique repart
+    /// de zero : ses points a 5 s, traces comme des points a 1 s,
+    /// comprimeraient une demi-heure dans la largeur de six minutes.
+    public var modeLeger = false {
+        didSet {
+            guard oldValue != modeLeger else { return }
+            if modeLeger {
+                activite = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep,
+                    reason: "Icone de la barre des menus")
+            } else {
+                activite.map(ProcessInfo.processInfo.endActivity)
+                activite = nil
+                viderHistorique()
+                pauseJauges?.cancel()
+                pauseProcessus?.cancel()
+            }
+        }
+    }
+    private var activite: NSObjectProtocol?
+    /// Sommeils en cours des deux horloges : les annuler les reveille.
+    private var pauseJauges: Task<Void, Never>?
+    private var pauseProcessus: Task<Void, Never>?
+
+    /// Cadence des jauges en mode leger.
+    public static let intervalleLeger: TimeInterval = 5
+
+    /// Appele apres chaque tour de jauge, suspension comprise : avec
+    /// l'instantane, ou `nil` quand la mesure a echoue. C'est ce qui nourrit
+    /// l'icone de la barre des menus quand la fenetre ne l'est plus.
+    public var apresTour: ((Snapshot?) -> Void)?
+
     /// Les cinq historiques portent des `Double?` et sont nourris a CHAQUE tour
     /// publie, `nil` compris (revue finale, I1).
     ///
@@ -157,18 +204,40 @@ public final class Sampler: ObservableObject {
                 let debut = Date()
                 await self.gaugeTick()
                 let cout = Date().timeIntervalSince(debut)
-                try? await Task.sleep(for: .seconds(
-                    Self.gaugeSleep(interval: self.gaugeInterval, cost: cout)))
+                let intervalle = self.modeLeger ? Self.intervalleLeger : self.gaugeInterval
+                let pause = Self.pause(Self.gaugeSleep(interval: intervalle, cost: cout))
+                self.pauseJauges = pause
+                await Self.attendre(pause)
             }
         }
 
         processTask = Task { [weak self] in
+            var liste = true
             while !Task.isCancelled {
                 guard let self else { return }
+                // En mode leger, rien n'est releve ; la sortie du mode reveille
+                // cette boucle (voir `modeLeger`), qui n'attend donc pas.
+                if self.modeLeger {
+                    // Depuis cette boucle, seule appelante de la collecte des
+                    // processus : l'oubli ne croise jamais un `ps` en cours.
+                    if liste {
+                        liste = false
+                        await self.oublierProcessus()
+                        // Sorti du mode pendant l'oubli : pas de sommeil.
+                        if !self.modeLeger { continue }
+                    }
+                    let pause = Self.pause(Self.intervalleLeger)
+                    self.pauseProcessus = pause
+                    await Self.attendre(pause)
+                    continue
+                }
+                liste = true
                 let debut = Date()
                 await self.processTick()
                 let cout = Date().timeIntervalSince(debut)
-                try? await Task.sleep(for: .seconds(Self.nextProcessDelay(cost: cout)))
+                let pause = Self.pause(Self.nextProcessDelay(cost: cout))
+                self.pauseProcessus = pause
+                await Self.attendre(pause)
             }
         }
     }
@@ -176,6 +245,36 @@ public final class Sampler: ObservableObject {
     public func stop() {
         gaugeTask?.cancel(); gaugeTask = nil
         processTask?.cancel(); processTask = nil
+    }
+
+    /// Un sommeil qu'on peut interrompre sans annuler la boucle qui l'attend.
+    private static func pause(_ secondes: TimeInterval) -> Task<Void, Never> {
+        Task { try? await Task.sleep(for: .seconds(secondes)) }
+    }
+
+    /// Attend la pause, et l'interrompt si la boucle elle-meme est annulee
+    /// (`stop()`) : sans quoi l'arret attendrait la fin du sommeil.
+    private static func attendre(_ pause: Task<Void, Never>) async {
+        await withTaskCancellationHandler {
+            await pause.value
+        } onCancel: {
+            pause.cancel()
+        }
+    }
+
+    private func oublierProcessus() async {
+        let source = self.source
+        await Task.detached(priority: .utility) { source.oublierProcessus() }.value
+    }
+
+    private func viderHistorique() {
+        cpuRing = MetricsRing(capacity: Self.historyCapacity)
+        memRing = MetricsRing(capacity: Self.historyCapacity)
+        loadRing = MetricsRing(capacity: Self.historyCapacity)
+        swapRing = MetricsRing(capacity: Self.historyCapacity)
+        throttleRing = MetricsRing(capacity: Self.historyCapacity)
+        cpuHistory = []; memHistory = []; loadHistory = []
+        swapHistory = []; throttleHistory = []
     }
 
     /// Tour de l'horloge des jauges : le seul verbe qui lit l'etat complet et
@@ -199,10 +298,12 @@ public final class Sampler: ObservableObject {
             latest = snap
             lastError = nil
             record(snap)
+            apresTour?(snap)
         case .failure(let error):
             // On n'efface rien : l'interface continue d'afficher le dernier
             // etat valable, avec son age.
             lastError = String(describing: error)
+            apresTour?(nil)
         }
     }
 

@@ -21,6 +21,20 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BUILD_DIR/MonitorMac" "$APP/Contents/MacOS/MonitorMac"
 
+# Sparkle (mises a jour) : le framework rejoint Contents/Frameworks, ou le
+# binaire le cherche. ditto garde ses liens symboliques internes. Ses
+# services XPC ne servent qu'aux apps sandboxees : retires (doc Sparkle).
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$BUILD_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" \
+       "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
+# La sortie d'otool est lue en entier d'abord : `grep -q` qui s'arrete au
+# premier resultat ferait echouer otool (SIGPIPE), donc le test sous pipefail.
+CHARGEMENT=$(otool -l "$APP/Contents/MacOS/MonitorMac")
+if ! grep -q "@executable_path/../Frameworks" <<<"$CHARGEMENT"; then
+    install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/MonitorMac"
+fi
+
 # La region de developpement et la liste des langues disent a AppKit que
 # l'application existe en francais et en anglais : il fournit ses menus
 # (Reglages…, Quitter Monitor Mac) dans celle des deux que retient macOS.
@@ -38,8 +52,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key> <string>fr</string>
     <key>CFBundleLocalizations</key>     <array><string>fr</string><string>en</string></array>
     <key>CFBundleIdentifier</key>        <string>local.monitormac</string>
-    <key>CFBundleVersion</key>           <string>3</string>
-    <key>CFBundleShortVersionString</key><string>1.2</string>
+    <key>CFBundleVersion</key>           <string>4</string>
+    <key>CFBundleShortVersionString</key><string>1.3</string>
     <key>CFBundleExecutable</key>        <string>MonitorMac</string>
     <key>CFBundleIconFile</key>          <string>AppIcon</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
@@ -47,6 +61,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>LSApplicationCategoryType</key> <string>public.app-category.utilities</string>
     <key>LSUIElement</key>               <false/>
     <key>NSHighResolutionCapable</key>   <true/>
+    <key>SUFeedURL</key>                 <string>https://raw.githubusercontent.com/Jonathanlight/monitor_mac/main/appcast.xml</string>
+    <key>SUPublicEDKey</key>             <string>uMPgQGWEKC+zCd/hO0L6KfAlWOJaiPtLQKd/Cwnw+gw=</string>
+    <key>SUEnableAutomaticChecks</key>   <true/>
     <key>NSAppleEventsUsageDescription</key><string>Monitor Mac demande au Finder de mettre à la Corbeille les fichiers système d'une application que vous désinstallez.</string>
 </dict>
 </plist>
@@ -81,13 +98,22 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # sinon, suffisant pour un usage personnel.
 IDENTITE="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
     | awk -F'"' '/Developer ID Application/ && !v { v = $2 } END { print v }')}"
+# Sparkle d'abord, de l'interieur vers l'exterieur, sans --deep (doc
+# Sparkle) : ses outils, puis le framework, puis l'app qui les scelle.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 if [ -n "$IDENTITE" ]; then
-    codesign --force --options runtime --timestamp \
-        --entitlements Ressources/MonitorMac.entitlements \
-        --sign "$IDENTITE" "$APP"
+    SIGNER=(codesign --force --options runtime --timestamp --sign "$IDENTITE")
+else
+    SIGNER=(codesign --force --sign -)
+fi
+"${SIGNER[@]}" "$SPARKLE/Versions/B/Autoupdate"
+"${SIGNER[@]}" "$SPARKLE/Versions/B/Updater.app"
+"${SIGNER[@]}" "$SPARKLE"
+if [ -n "$IDENTITE" ]; then
+    "${SIGNER[@]}" --entitlements Ressources/MonitorMac.entitlements "$APP"
     echo "Signée : $IDENTITE"
 else
-    codesign --force --sign - "$APP"
+    "${SIGNER[@]}" "$APP"
     echo "Signature ad-hoc (aucun certificat Developer ID trouvé)"
 fi
 

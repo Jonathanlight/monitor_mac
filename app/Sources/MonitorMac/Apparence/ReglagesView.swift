@@ -14,6 +14,8 @@ struct ReglagesView: View {
     @AppStorage(ReglagesApparence.cleCouleur) private var couleur: String?
     /// « fr », « en », ou absente pour suivre la langue du systeme.
     @AppStorage(Langue.cle) private var langue: String?
+    @AppStorage(BarreDesMenus.cle) private var iconeBarre = true
+    @ObservedObject var miseAJour: MiseAJour
     // L'apparence du systeme : « B Auto » se montre tel qu'il s'afficherait,
     // quelle que soit celle imposee a la fenetre principale.
     @ObservedObject private var apparenceSysteme = ApparenceSysteme.partagee
@@ -61,6 +63,10 @@ struct ReglagesView: View {
             Divider()
 
             choixLangue
+
+            Divider()
+
+            general
         }
         // Les vignettes et selecteurs ne changent pas d'entrees : recrees
         // pour reprendre leurs noms dans la nouvelle langue.
@@ -92,6 +98,39 @@ struct ReglagesView: View {
                     "The menu bar menus change the next time you open the app."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// L'icone de la barre des menus et les mises a jour.
+    private var general: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(tr("Général", "General")).font(.headline)
+            Toggle(tr("Icône dans la barre des menus", "Icon in the menu bar"), isOn: $iconeBarre)
+            Text(tr("Fenêtre fermée, l'app reste dans la barre des menus : elle relève les "
+                    + "jauges toutes les 5 secondes, sans la liste des processus. Décochée, "
+                    + "fermer la fenêtre quitte l'app.",
+                    "With the window closed, the app stays in the menu bar: it reads the "
+                    + "gauges every 5 seconds, without the process list. Unchecked, closing "
+                    + "the window quits the app."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if miseAJour.disponible {
+                HStack(spacing: 12) {
+                    Toggle(tr("Rechercher les mises à jour chaque jour",
+                              "Check for updates every day"),
+                           isOn: Binding(get: { miseAJour.automatique },
+                                         set: { miseAJour.automatique = $0 }))
+                    Button(tr("Rechercher maintenant", "Check Now")) { miseAJour.rechercher() }
+                }
+                Text(tr("La seule connexion de l'app : elle lit sur GitHub le numéro de la "
+                        + "dernière version. Aucune information sur votre Mac n'est envoyée.",
+                        "The app's only connection: it reads the latest version number "
+                        + "from GitHub. Nothing about your Mac is sent."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

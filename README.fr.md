@@ -15,8 +15,7 @@ traces.
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-0D1020?logo=apple&logoColor=white)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-natif-4351E0)
-![Aucune dépendance](https://img.shields.io/badge/d%C3%A9pendances-aucune-3DDC97)
-![Tests](https://img.shields.io/badge/tests-589-3DDC97)
+![Tests](https://img.shields.io/badge/tests-603-3DDC97)
 
 [**⬇ Télécharger Monitor Mac**](https://github.com/Jonathanlight/monitor_mac/releases/latest)
 
@@ -96,6 +95,15 @@ d'application, services de lancement, dans le compte et dans le système.
 
 <img src="docs/captures/cartesSombres-applications.jpg" width="820" alt="Onglet Applications">
 
+### 🔝 Barre des menus
+
+Une petite jauge à côté de l'horloge donne le CPU et l'état du Mac ; son
+menu ajoute la mémoire et rouvre la fenêtre.
+
+Fenêtre fermée, Monitor Mac reste là en veille légère : les jauges toutes
+les 5 secondes, sans la liste des processus. Pour s'en passer : Réglages
+(⌘ , → Général) ; fermer la fenêtre quitte alors l'application.
+
 ---
 
 ## Trois thèmes
@@ -135,6 +143,18 @@ clignotant) s'arrêtent d'elles-mêmes quand la fenêtre est cachée ou quand
 2. Ouvrir l'image disque et glisser **Monitor Mac** sur **Applications**.
 3. Lancer Monitor Mac depuis le Launchpad ou le dossier Applications.
 
+Ou avec Homebrew :
+
+```bash
+brew install --cask jonathanlight/tap/monitor-mac
+```
+
+**Mises à jour :** Monitor Mac vérifie une fois par jour s'il existe une
+nouvelle version et propose de l'installer en un clic (menu **Monitor Mac →
+Rechercher les mises à jour…** pour vérifier tout de suite). Elles
+commencent avec la version 1.3 : depuis la 1.2 ou avant, retélécharger le
+`.dmg` une dernière fois.
+
 > L'application est signée avec un certificat Developer ID et **notarisée par
 > Apple** : elle s'ouvre sans avertissement sur n'importe quel Mac.
 
@@ -156,19 +176,25 @@ tailles restent inconnues ; elle l'affiche au lieu d'inventer un chiffre.
 
 ## Construire depuis les sources
 
-Aucune dépendance et aucun projet Xcode : SwiftPM suffit.
+Aucun projet Xcode : SwiftPM suffit. Seule dépendance :
+[Sparkle](https://sparkle-project.org), pour les mises à jour.
 
 ```bash
 cd app
 ./make_app.sh     # construit « Monitor Mac.app » (universel) et le signe
 ./make_dmg.sh     # construit l'app, l'image disque, et les fait notariser
-swift test        # lance la suite de tests
+swift test        # lance la suite de tests (603 tests)
 ```
 
 La signature utilise le certificat « Developer ID Application » du trousseau
 s'il existe (sinon une signature ad hoc, pour un usage personnel). La
 notarisation demande un profil enregistré une fois avec
 `xcrun notarytool store-credentials monitor-mac`.
+
+Pour publier une version : `./make_dmg.sh`, puis `./make_appcast.sh
+notes.html` (signe l'image avec la clé Sparkle du trousseau et écrit
+`appcast.xml`). Publier d'abord la release GitHub, puis commiter
+`appcast.xml` : les apps installées le lisent sur `main`.
 
 Après une reconstruction, macOS considère l'app comme nouvelle : il faut
 lui redonner l'accès complet au disque.
@@ -196,8 +222,13 @@ Les spécifications et plans de chaque étape sont dans
   un minimum s'écrit « ≥ X », une mesure partielle est signalée.
 - **Rien d'irréversible en silence.** Tout ce qui est supprimé passe par la
   Corbeille ou par une confirmation qui dit exactement ce qui part.
-- **Léger au repos.** Aucun travail périodique quand la fenêtre est cachée ;
-  la performance est mesurée à chaque étape (`app/scripts/mesure-perf.sh`).
+- **Léger au repos.** Fenêtre cachée, l'écran ne se redessine plus ; fermée,
+  seules les jauges sont relevées, toutes les 5 secondes, pour la barre des
+  menus. La performance est mesurée à chaque étape
+  (`app/scripts/mesure-perf.sh`).
+- **Rien sur votre Mac ne sort de votre Mac.** Seule connexion : la lecture
+  quotidienne, sur GitHub, du numéro de la dernière version (désactivable
+  dans les Réglages).
 - **En français et en anglais**, menus compris : l'app suit la langue du Mac,
   et se change à tout moment dans les Réglages (⌘ , → Langue), sans
   redémarrer.

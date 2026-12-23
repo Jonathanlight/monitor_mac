@@ -135,6 +135,16 @@ it left on your Mac: settings, caches, support files, background helpers.
 
 <img src="docs/captures/en/cartesSombres-applications.jpg" width="820" alt="Apps tab">
 
+### 🔝 In the menu bar
+
+A small gauge next to the clock shows your CPU use and whether your Mac is
+doing fine. Click it to see memory too, or to open the window again.
+
+When you close the window, Monitor Mac stays there and keeps an eye on
+things lightly: a quick check every 5 seconds, without the process list.
+Don't want it? Untick it in the settings (**⌘ ,** → General); closing the
+window then quits the app.
+
 ---
 
 ## Three looks to choose from
@@ -165,14 +175,22 @@ a full design, not just a different color.
 3. Drag the **Monitor Mac** icon onto the **Applications** folder.
 4. Open Monitor Mac from Launchpad or your Applications folder.
 
+**With Homebrew** (if you use it):
+
+```bash
+brew install --cask jonathanlight/tap/monitor-mac
+```
+
 That's it. The app is checked and approved by Apple ("notarized"), so it
 opens without any warning.
 
 **Works on:** macOS 13 Ventura or newer, on every Mac (Apple Silicon M1,
 M2, M3, M4… and Intel).
 
-**To update:** download the new `.dmg` and do the same steps. Choose
-"Replace" when asked.
+**To update:** nothing to do. Monitor Mac checks once a day and offers the
+new version; one click installs it. You can also check yourself: menu
+**Monitor Mac → Check for Updates…**. (Updates start with version 1.3. On
+1.2 or older, download the new `.dmg` once and choose "Replace".)
 
 **To remove Monitor Mac:** drag it from Applications to the Trash.
 
@@ -205,9 +223,12 @@ Monitor Mac is built around a few simple promises:
   your mind.
 - **It never makes up a number.** If a size can't be measured, it shows
   "—" instead of a guess.
-- **It stays light.** When the window is hidden, it stops working in the
-  background.
-- **It sends nothing to the internet.** Everything stays on your Mac.
+- **It stays light.** When the window is hidden, the screen stops updating.
+  Closed, only a light check every 5 seconds keeps the menu bar gauge up to
+  date.
+- **It sends nothing about your Mac.** Its only connection is a daily
+  check of the latest version number on GitHub (you can turn it off in the
+  settings). Everything else stays on your Mac.
 - **The code is open:** anyone can read it in this repository.
 
 ---
@@ -223,7 +244,7 @@ switch anytime in the app's settings (**⌘ ,** → Language).
 
 **Why does it ask for Full Disk Access?**
 macOS hides some folders (like other apps' caches) unless you allow it.
-Monitor Mac only reads sizes there; it never sends anything anywhere.
+Monitor Mac only reads sizes there; it never sends them anywhere.
 
 **The "swap" number is high. Can the app empty it?**
 No app can: macOS doesn't allow it. Swap goes down when memory pressure
@@ -240,20 +261,25 @@ Open the Trash, select the files, and choose "Put Back".
 <details>
 <summary><b>Build from source</b></summary>
 
-No dependencies, no Xcode project: Swift Package Manager is enough
-(Swift 6, macOS 13+).
+No Xcode project: Swift Package Manager is enough (Swift 6, macOS 13+).
+The only dependency is [Sparkle](https://sparkle-project.org) for updates.
 
 ```bash
 cd app
 ./make_app.sh     # builds "Monitor Mac.app" (universal) and signs it
 ./make_dmg.sh     # builds the app and the disk image, then notarizes both
-swift test        # runs the test suite (589 tests)
+swift test        # runs the test suite (603 tests)
 ```
 
 Signing uses the "Developer ID Application" certificate from your keychain
 if there is one (otherwise an ad-hoc signature, fine for personal use).
 Notarization needs a profile saved once with
 `xcrun notarytool store-credentials monitor-mac`.
+
+To publish a version: `./make_dmg.sh`, then `./make_appcast.sh notes.html`
+(signs the image with the Sparkle key from your keychain and writes
+`appcast.xml`). Publish the GitHub release first, then commit
+`appcast.xml`: installed apps read it from `main`.
 
 </details>
 
