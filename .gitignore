@@ -12,3 +12,6 @@ app/.swiftpm/
 
 # Historique produit par l'application a l'execution
 *.jsonl
+
+# Image disque produite par make_dmg.sh
+*.dmg
