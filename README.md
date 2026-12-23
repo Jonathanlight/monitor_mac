@@ -131,10 +131,10 @@ clignotant) s'arrêtent d'elles-mêmes quand la fenêtre est cachée ou quand
 1. Télécharger **[le fichier `.dmg`](https://github.com/Jonathanlight/monitor_mac/releases/latest)**
    depuis la dernière release (ou le construire, voir plus bas).
 2. Ouvrir l'image disque et glisser **Monitor Mac** sur **Applications**.
-3. Au premier lancement, faire **clic droit sur l'app → Ouvrir → Ouvrir**.
+3. Lancer Monitor Mac depuis le Launchpad ou le dossier Applications.
 
-> L'application est signée localement, pas par un compte développeur Apple :
-> macOS demande donc cette confirmation une seule fois.
+> L'application est signée avec un certificat Developer ID et **notarisée par
+> Apple** : elle s'ouvre sans avertissement sur n'importe quel Mac.
 
 **Configuration requise :** macOS 13 Ventura ou plus récent. Binaire
 universel : natif sur Apple Silicon comme sur Intel.
@@ -158,10 +158,15 @@ Aucune dépendance et aucun projet Xcode : SwiftPM suffit.
 
 ```bash
 cd app
-./make_app.sh     # construit « Monitor Mac.app » (universel), signé ad hoc
-./make_dmg.sh     # construit l'app puis l'image disque Monitor-Mac-<version>.dmg
+./make_app.sh     # construit « Monitor Mac.app » (universel) et le signe
+./make_dmg.sh     # construit l'app, l'image disque, et les fait notariser
 swift test        # lance la suite de tests
 ```
+
+La signature utilise le certificat « Developer ID Application » du trousseau
+s'il existe (sinon une signature ad hoc, pour un usage personnel). La
+notarisation demande un profil enregistré une fois avec
+`xcrun notarytool store-credentials monitor-mac`.
 
 Après une reconstruction, macOS considère l'app comme nouvelle : il faut
 lui redonner l'accès complet au disque.
