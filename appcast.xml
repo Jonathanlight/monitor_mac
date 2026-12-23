@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Monitor Mac</title>
+    <link>https://github.com/Jonathanlight/monitor_mac</link>
+    <item>
+      <title>1.3</title>
+      <pubDate>Wed, 23 Dec 2026 22:51:10 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>Monitor Mac 1.3</h2>
+<ul>
+<li>Menu bar icon: CPU and status next to the clock. With the window closed, the app keeps a light watch (gauges every 5 seconds, no process list). / Icône dans la barre des menus : CPU et état à côté de l'horloge. Fenêtre fermée, l'app garde un œil léger (jauges toutes les 5 secondes, sans liste des processus).</li>
+<li>Automatic updates. / Mises à jour automatiques.</li>
+<li>Homebrew: <code>brew install --cask jonathanlight/tap/monitor-mac</code></li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Jonathanlight/monitor_mac/releases/download/v1.3/Monitor-Mac-1.3.dmg"
+                 type="application/octet-stream" sparkle:edSignature="ZTm8blFURE+fh2Han0xcss0at3+YBw7T45C8djk5t5jvo9TQ792/RsmDY67eDgpo+SWoxxUY9byZQeXvbMdPDw==" length="7464178"/>
+    </item>
+  </channel>
+</rss>
