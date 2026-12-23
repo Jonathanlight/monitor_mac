@@ -88,9 +88,17 @@ if [ "$explorateur" = 1 ]; then
   # L'affichage de la Surveillance est toujours suspendu sur cet onglet : on
   # juge la visibilite de la fenetre (lignes `fenetre: …`) et la duree.
   derniere_fenetre() { grep '^fenetre: ' "$journal" | tail -n 1 | sed 's/^fenetre: //'; }
-  attendre_ligne() { # motif, delai max en s
+  # Fenetre cachee ou recouverte a un moment quelconque de l'analyse.
+  # Sans tube : avec pipefail, `grep -q` qui sort tot ferait echouer le tube.
+  fenetre_cachee_pendant_analyse() {
+    awk '/^analyse: demarree$/ { a = 1 } a && /^fenetre: cachee$/ { t = 1 } END { exit !t }' "$journal"
+  }
+  attendre_ligne() { # motif, delai max en s, [1 : refuser des que la fenetre est cachee]
     local i
     for ((i = 0; i < $2 * 2; i++)); do
+      if [ "${3:-0}" = 1 ] && fenetre_cachee_pendant_analyse; then
+        refuser "fenêtre cachée ou recouverte pendant l'analyse"
+      fi
       grep -q "^$1\$" "$journal" && return 0
       kill -0 "$pid" 2>/dev/null || refuser "le processus $pid s'est arrêté pendant l'analyse"
       sleep 0.5
@@ -111,13 +119,13 @@ fi
 
 if [ "$explorateur" = 1 ]; then
   [ "$(derniere_fenetre)" = "visible" ] || refuser "fenêtre cachée après la mise au premier plan"
-  attendre_ligne 'analyse: terminee' 1200 || refuser "l'analyse n'a pas terminé en 20 min"
+  # Verifie a chaque tour : une fenetre cachee est refusee aussitot, pas
+  # au bout de l'attente.
+  attendre_ligne 'analyse: terminee' 1200 1 || refuser "l'analyse n'a pas terminé en 20 min"
   cpu_fin=$(cpu_s)
   duree=$((SECONDS - debut))
-  # Fenetre cachee ou recouverte a un moment quelconque de l'analyse.
-  if sed -n '/^analyse: demarree$/,$p' "$journal" | grep -q '^fenetre: cachee$'; then
-    refuser "fenêtre cachée ou recouverte pendant l'analyse"
-  fi
+  # Une ligne ecrite entre les deux lectures du dernier tour.
+  fenetre_cachee_pendant_analyse && refuser "fenêtre cachée ou recouverte pendant l'analyse"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   cpu=$(awk -v a="$cpu_debut" -v b="$cpu_fin" 'BEGIN { printf "%.2f", b - a }')
