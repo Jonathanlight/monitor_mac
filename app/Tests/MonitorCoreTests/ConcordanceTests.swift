@@ -80,6 +80,18 @@ final class ConcordanceTests: XCTestCase {
     /// une mesure absente, jamais une mesure a comparer de force (revue
     /// coordinateur, point 2 — symetrique du `XCTSkip` deja applique cote
     /// script).
+    ///
+    /// Ce saut (et celui, symetrique, sur `memory` dans
+    /// `testLesDeuxMoteursConcluentPareil`) n'ouvre pas de trou : la
+    /// disponibilite de ces memes mesures sur `NativeSource` est gardee
+    /// durement ailleurs, par `XCTUnwrap` sans skip, dans
+    /// `NativeSourceTests.testInstantaneComplet` (memoire, speedLimit) et
+    /// `NativeSourceTests.testCauseDuBridageDetermineeSurMachineBridee`
+    /// (cause, quand la machine est bridee). Si `NativeSource` cessait un
+    /// jour de les mesurer, ces tests-la rougiraient sans skip possible.
+    /// Cette garantie ne vaut que tant que ces tests existent : la
+    /// supprimer ouvrirait le trou sans que rien ici ne le signale (revue
+    /// coordinateur, point 4).
     private func tripletDeBridage(_ snap: Snapshot) -> TripletDeBridage? {
         guard let limit = snap.throttle.speedLimit,
               let cause = snap.throttle.cause else { return nil }
