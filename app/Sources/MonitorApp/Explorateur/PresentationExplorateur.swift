@@ -24,11 +24,24 @@ public struct PresentationExplorateur: Equatable, Sendable {
         public let explication: String
     }
 
+    /// Nature du texte de taille, pour l'habiller sans relire le texte.
+    public enum NatureTaille: Equatable, Sendable {
+        /// Mesuree en octets (« X » ou « ≥ X »).
+        case octets
+        /// « Mesure en cours… ».
+        case enMesure
+        /// « Accès refusé par macOS ».
+        case refusee
+        /// Ni nombre ni refus : « Taille inconnue », « Non mesuré », stockage en ligne.
+        case sansMesure
+    }
+
     public struct LigneNoeud: Equatable, Sendable, Identifiable {
         public let id: String
         public let genre: GenreNoeud
         public let nom: String
         public let taille: String
+        public let natureTaille: NatureTaille
         /// Marque « incomplet » a cote de la taille (jamais pour un element non mesure).
         public let incomplet: Bool
         /// Taille / plus gros enfant *mesure* ; nil si l'enfant n'est pas mesure en octets.
@@ -128,6 +141,7 @@ public struct PresentationExplorateur: Equatable, Sendable {
             return LigneNoeud(
                 id: enfant.id, genre: enfant.genre, nom: enfant.nom,
                 taille: AffichageTaille.texte(pour: enfant),
+                natureTaille: Self.nature(enfant),
                 incomplet: enfant.etat == .incomplet && !AffichageTaille.estNonMesure(enfant),
                 fractionBarre: mesure && plusGros > 0 && enfant.taille > 0
                     ? Double(enfant.taille) / Double(plusGros) : nil,
@@ -165,6 +179,15 @@ public struct PresentationExplorateur: Equatable, Sendable {
             titreToutConfirmation: AffichageTaille.titreTout(nombre: complets.count, octets: totalJetable),
             toutActif: !complets.isEmpty,
             message: messageNodeModules)
+    }
+
+    private static func nature(_ noeud: Noeud) -> NatureTaille {
+        switch noeud.etat {
+        case .enCours: return .enMesure
+        case .accesRefuse: return .refusee
+        case .illisible: return .sansMesure
+        case .complet, .incomplet: return estMesure(noeud) ? .octets : .sansMesure
+        }
     }
 
     /// Mesure en octets : ni en cours, ni refuse, ni illisible, ni nuage, ni jamais demarre.

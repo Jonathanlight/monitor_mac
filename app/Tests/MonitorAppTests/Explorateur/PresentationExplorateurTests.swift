@@ -54,6 +54,8 @@ final class PresentationExplorateurTests: XCTestCase {
         let par = Dictionary(uniqueKeysWithValues: p.lignes.map { ($0.nom, $0) })
         XCTAssertEqual(par["encours"]?.taille, "Mesure en cours…")
         XCTAssertNil(par["encours"]?.fractionBarre)
+        XCTAssertEqual(par["encours"]?.natureTaille, .enMesure)
+        XCTAssertEqual(par["gros"]?.natureTaille, .octets)
         XCTAssertEqual(par["gros"]?.fractionBarre, 1.0)
         XCTAssertEqual(par["moyen"]?.fractionBarre ?? 0, 0.25, accuracy: 1e-9)
     }
@@ -65,6 +67,7 @@ final class PresentationExplorateurTests: XCTestCase {
         XCTAssertEqual(l.taille, "≥ " + AffichageTaille.texte(octets: 2_000_000))
         XCTAssertTrue(l.incomplet)
         XCTAssertEqual(l.fractionBarre, 1.0)
+        XCTAssertEqual(l.natureTaille, .octets)
     }
 
     func testEtatsSansBarreNiMesure() {
@@ -82,6 +85,9 @@ final class PresentationExplorateurTests: XCTestCase {
         XCTAssertEqual(par["nuage"]?.taille, "Stockage en ligne — non analysé")
         for nom in ["nm", "refus", "illisible", "nuage"] { XCTAssertNil(par[nom]?.fractionBarre, nom) }
         XCTAssertEqual(par["ok"]?.fractionBarre, 1.0)
+        XCTAssertEqual(par["ok"]?.natureTaille, .octets)
+        XCTAssertEqual(par["refus"]?.natureTaille, .refusee)
+        for nom in ["nm", "illisible", "nuage"] { XCTAssertEqual(par[nom]?.natureTaille, .sansMesure, nom) }
     }
 
     func testNavigableEtMessage() {
