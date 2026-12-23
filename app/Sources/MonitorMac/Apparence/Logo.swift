@@ -120,8 +120,10 @@ struct EcranLancement: View {
         .accessibilityLabel("Monitor Mac")
         .onAppear {
             debut = Date()
+            // Trace acheve avant `Lancement.dureeMin` : l'onde est entiere
+            // avant le fondu.
             if !reduireAnimations {
-                withAnimation(.easeInOut(duration: 0.9)) { tracee = true }
+                withAnimation(.easeInOut(duration: 0.7)) { tracee = true }
             }
             evaluer()
         }
