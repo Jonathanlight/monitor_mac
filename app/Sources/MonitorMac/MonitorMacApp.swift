@@ -1,3 +1,4 @@
+import AppKit
 import MonitorApp
 import MonitorCore
 import SwiftUI
@@ -236,7 +237,14 @@ struct ContentView: View {
     /// du moment ou on l'avait quittee. Seul le changement d'onglet est
     /// anime (fondu et leger glissement) : la reprise de l'affichage reste
     /// hors de l'animation, les jauges n'ont pas a glisser pour autant.
+    ///
+    /// Un champ de texte de l'onglet quitte resterait sinon le premier
+    /// repondant : la frappe irait dans un filtre invisible et les fleches
+    /// de l'Explorateur resteraient bloquees.
     private func choisir(_ nouveau: Onglet) {
+        if nouveau != onglet, let fenetre = NSApp.keyWindow, fenetre.firstResponder is NSText {
+            fenetre.makeFirstResponder(nil)
+        }
         withAnimation(Mouvement.onglet(reduireAnimations)) {
             ouverts.insert(nouveau)
             onglet = nouveau

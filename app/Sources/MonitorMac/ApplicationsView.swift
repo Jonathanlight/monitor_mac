@@ -21,7 +21,11 @@ struct ApplicationsView: View {
     /// Premiere apparition seulement : changer d'onglet ne relance pas l'inventaire.
     @State private var aCharge = false
     @State private var filtre = ""
-    @State private var confirmer = false
+    /// App dont la desinstallation attend confirmation. La confirmation ne
+    /// vaut que pour elle : si la selection change (autre choix, ou un
+    /// `charger()` en vol qui la retire), elle tombe au lieu de se rouvrir
+    /// sur une autre app.
+    @State private var aDesinstaller: String?
 
     @Environment(\.reglagesApparence) private var reglages
     /// Faux quand l'onglet est masque : le clavier ne va qu'a l'onglet affiche.
@@ -36,7 +40,9 @@ struct ApplicationsView: View {
                 if modele.cochees.contains(id) { modele.cochees.remove(id) } else { modele.cochees.insert(id) }
             },
             relire: { Task { await modele.charger() } },
-            desinstaller: { if p.detail?.peutDesinstaller == true { confirmer = true } },
+            desinstaller: {
+                if p.detail?.peutDesinstaller == true { aDesinstaller = modele.selection }
+            },
             fermerIssue: { modele.fermerIssue() },
             ouvrirReglagesAcces: {
                 if let url = EspaceDisqueView.reglagesAccesComplet { NSWorkspace.shared.open(url) }
@@ -49,6 +55,7 @@ struct ApplicationsView: View {
             }
         }
         .background(ClavierListe(actif: actif && !p.enCours && !p.lignes.isEmpty) { toucher($0, p) })
+        .onChange(of: modele.selection) { _ in aDesinstaller = nil }
         .task {
             guard !aCharge else { return }
             aCharge = true
@@ -56,10 +63,16 @@ struct ApplicationsView: View {
         }
         .confirmationDialog(
             p.detail?.titreConfirmation ?? "",
-            isPresented: Binding(get: { confirmer && p.detail != nil }, set: { if !$0 { confirmer = false } }),
+            isPresented: Binding(
+                get: { aDesinstaller != nil && aDesinstaller == modele.selection && p.detail != nil },
+                set: { if !$0 { aDesinstaller = nil } }),
             titleVisibility: .visible
         ) {
+            // Lue au rendu : le dialogue peut remettre `aDesinstaller` a nil
+            // en se fermant avant que l'action du bouton ne s'execute.
+            let cible = aDesinstaller
             Button("Désinstaller", role: .destructive) {
+                guard let cible, modele.selection == cible else { return }
                 Task { await modele.desinstaller() }
             }
             Button("Annuler", role: .cancel) {}
@@ -163,7 +176,7 @@ struct CaseTrace<Dessin: View>: View {
         }
         .buttonStyle(StyleBoutonDessine())
         .accessibilityRepresentation {
-            Toggle(TextesApplications.libelleCase(chemin), isOn: Binding(get: { coche }, set: { _ in basculer() }))
+            Toggle(TextesApplications.libelleCase(chemin), isOn: Binding(get: { coche }, set: { if $0 != coche { basculer() } }))
         }
     }
 }
