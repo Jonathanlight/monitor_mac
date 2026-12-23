@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 public struct EspaceVolume: Equatable, Sendable {
     public let libre: Int64
@@ -92,15 +93,17 @@ public struct NettoyeurEspace: Sendable {
             let sortie = executeur.executer(commande)
             let rendu = renduMesure(avant: avant, apres: occupe(e))
             guard let sortie else {
-                return .echec(message: "\(commande.executable) est introuvable.", renduMesure: rendu)
+                return .echec(message: tr("\(commande.executable) est introuvable.", "\(commande.executable) was not found."), renduMesure: rendu)
             }
             let nom = ([commande.executable] + commande.arguments).joined(separator: " ")
             if sortie.delaiDepasse {
-                return .echec(message: "\(nom) n'a pas répondu à temps.", renduMesure: rendu)
+                return .echec(message: tr("\(nom) n'a pas répondu à temps.", "\(nom) did not respond in time."), renduMesure: rendu)
             }
             if sortie.statut != 0 {
                 let detail = sortie.erreur.isEmpty ? "" : " : \(sortie.erreur)"
-                return .echec(message: "\(nom) a échoué (statut \(sortie.statut))\(detail).", renduMesure: rendu)
+                let detailEn = sortie.erreur.isEmpty ? "" : ": \(sortie.erreur)"
+                return .echec(message: tr("\(nom) a échoué (statut \(sortie.statut))\(detail).",
+                                          "\(nom) failed (status \(sortie.statut))\(detailEn)."), renduMesure: rendu)
             }
             if commande == .dockerPrune {
                 return .renduParDocker(octets: SortiesOutils.rendParDocker(prune: sortie.sortie))

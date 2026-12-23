@@ -53,16 +53,16 @@ struct EspaceDisqueView: View {
             await modele.mesurerTout()
         }
         .confirmationDialog(
-            "Nettoyer « \(cible?.libelle ?? "") » ?",
+            tr("Nettoyer « \(cible?.libelle ?? "") » ?", "Clean “\(cible?.libelle ?? "")”?"),
             isPresented: Binding(get: { cible != nil }, set: { if !$0 { aNettoyer = nil } }),
             titleVisibility: .visible,
             presenting: cible
         ) { ligne in
-            Button("Nettoyer", role: .destructive) {
+            Button(tr("Nettoyer", "Clean"), role: .destructive) {
                 let id = ligne.id
                 Task { await modele.nettoyer(id) }
             }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler", "Cancel"), role: .cancel) {}
         } message: { ligne in
             Text(ligne.messageConfirmation)
         }

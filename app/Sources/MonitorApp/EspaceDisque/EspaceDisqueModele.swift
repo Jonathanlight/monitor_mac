@@ -43,8 +43,12 @@ public final class EspaceDisqueModele: ObservableObject {
     /// Fin du dernier `mesurerTout()` complet ; nil avant la premiere mesure.
     @Published public private(set) var mesureLe: Date?
 
-    nonisolated static let texteNoteVolume = "L'espace libre du disque a moins augmenté que l'espace libéré : "
-        + "macOS peut le retenir un moment (instantanés locaux, espace purgeable)."
+    nonisolated static var texteNoteVolume: String {
+        tr("L'espace libre du disque a moins augmenté que l'espace libéré : "
+            + "macOS peut le retenir un moment (instantanés locaux, espace purgeable).",
+           "Free disk space grew by less than the space freed: "
+            + "macOS may hold on to it for a while (local snapshots, purgeable space).")
+    }
 
     private let nettoyeur: NettoyeurEspace
     private let catalogue: [Emplacement]
@@ -181,21 +185,23 @@ public final class EspaceDisqueModele: ObservableObject {
         let statut: StatutNettoyage
         switch resultat {
         case .success(.rendu(let n)):
-            message = "\(Self.formater(n)) libérés."
+            message = tr("\(Self.formater(n)) libérés.", "\(Self.formater(n)) freed.")
             statut = .succes
         case .success(.renduParDocker(let n?)):
-            message = "\(Self.formater(n)) rendus à l'intérieur de Docker ; "
-                + "le fichier Docker.raw ne rétrécit pas tout de suite."
+            message = tr("\(Self.formater(n)) rendus à l'intérieur de Docker ; "
+                + "le fichier Docker.raw ne rétrécit pas tout de suite.",
+                         "\(Self.formater(n)) given back inside Docker; "
+                + "the Docker.raw file does not shrink right away.")
             statut = .succes
         case .success(.renduParDocker(nil)):
-            message = "Docker a terminé ; espace rendu non communiqué."
+            message = tr("Docker a terminé ; espace rendu non communiqué.", "Docker finished; the space given back was not reported.")
             statut = .succes
         case .success(.echec(let texte, let n)):
-            message = n > 0 ? "\(texte) — \(Self.formater(n)) ont quand même été libérés." : texte
+            message = n > 0 ? tr("\(texte) — \(Self.formater(n)) ont quand même été libérés.", "\(texte) — \(Self.formater(n)) were still freed.") : texte
             statut = n > 0 ? .succesPartiel : .echec
         case .failure(let erreur):
             // Rien n'est annonce : le montant, s'il y en a un, est inconnu.
-            message = "Échec du nettoyage : \(erreur.localizedDescription)"
+            message = tr("Échec du nettoyage : \(erreur.localizedDescription)", "Cleaning failed: \(erreur.localizedDescription)")
             statut = .echec
         }
 
