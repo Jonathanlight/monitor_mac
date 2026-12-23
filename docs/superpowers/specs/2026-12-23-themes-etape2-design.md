@@ -1,7 +1,7 @@
 # Thèmes, étape 2 : Espace disque, Explorateur, Applications — conception
 
 **Date** : 23 décembre 2026
-**État** : en relecture
+**État** : relue (contrôle du constructeur), en attente d'approbation
 **Précède** : `2026-12-22-themes-etape1-design.md` (fondations, enveloppes, Surveillance)
 **Maquettes** : `.superpowers/brainstorm/85291-1797979779/content/etape2-onglets.html`
 (trois onglets × trois thèmes, telles que montrées à l'utilisateur)
@@ -83,6 +83,31 @@ Surveillance : elle compare des emplacements entre eux, c'est le sens même de
 la liste, et la taille exacte est toujours écrite à côté. *Appel du
 concepteur*, fidèle aux maquettes et à la barre actuelle de l'Explorateur.
 
+### 4.1.1 Appels du concepteur (après le contrôle du constructeur)
+
+- **« Récupérable repéré »** (en-tête d'Espace disque) : somme des seules
+  quantités **connues exactement** — le contenu d'une entrée « supprimer le
+  contenu » mesurée en octets et non partielle (c'est ce qui partira), et le
+  `recuperable` mesuré à blanc des outils qui en ont un (simulateurs,
+  Docker). Les entrées « afficher dans le Finder » et en lecture seule n'y
+  entrent pas (elles ne libèrent rien). Si une entrée nettoyable n'a pas de
+  quantité connue (partielle, outil sans mesure à blanc, refus, illisible),
+  le total s'écrit « au moins X ». Tant qu'une entrée est en mesure : squelette,
+  pas de chiffre provisoire. Si rien n'est connu : pas de total.
+- **Ajouts en lecture seule aux modèles, autorisés** s'ils ne changent aucun
+  comportement : le statut du dernier nettoyage d'une ligne (succès, échec,
+  succès partiel) posé là où le message est construit, et la date de la
+  dernière mesure complète d'Espace disque (« mesuré il y a … »). Tests à
+  l'appui.
+- **Feuille node_modules, bilan de désinstallation, états vides** (accueil de
+  l'Explorateur, « Choisissez une application. ») : dans le style de chaque
+  thème, avec ses briques et sa palette. La feuille reste **une seule** vue
+  posée par le conteneur, habillée par la palette du thème courant (une
+  feuille modale n'a pas besoin de trois mises en page) ; le bilan et les
+  états vides font partie de chaque vue de thème.
+- **Base** : l'étape 2 part de `feature/actions-privileges` une fois le logo
+  (écran de lancement, marque) fusionné.
+
 ### 4.2 Conteneur par onglet (dans `MonitorMac`)
 
 `EspaceDisqueView`, `ExplorateurView` et `ApplicationsView` deviennent des
@@ -128,7 +153,10 @@ masqué ou « Réduire les animations ».
 ### 4.6 Performance (critère d'acceptation)
 
 Pendant une analyse de l'Explorateur, l'onglet affiché ne coûte pas plus que
-l'actuel (mesure avant/après, même dossier, même machine). Au repos, chaque
+l'actuel : temps CPU total de l'app sur une analyse complète du dossier
+personnel, onglet Explorateur visible, marge de 10 % pour le bruit, mesuré
+**avant tout changement** (référence, vue actuelle) puis dans chacun des trois
+thèmes. Le script `mesure-perf.sh` reçoit un mode pour cette mesure. Au repos, chaque
 onglet dans chaque thème ne fait aucun travail périodique. La Surveillance
 garde son critère de l'étape 1.
 
