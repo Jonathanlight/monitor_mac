@@ -39,6 +39,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key>           <string>1</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleExecutable</key>        <string>MonitorMac</string>
+    <key>CFBundleIconFile</key>          <string>AppIcon</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
     <key>LSMinimumSystemVersion</key>    <string>13.0</string>
     <key>LSApplicationCategoryType</key> <string>public.app-category.utilities</string>
@@ -48,6 +49,20 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+# Icone : le logo est reduit a chaque taille que macOS attend (@1x et @2x),
+# puis iconutil les assemble en .icns. Avant codesign, car les ressources
+# sont scellees par la signature. Le dossier temporaire est toujours nettoye.
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+trap 'rm -rf "$(dirname "$ICONSET")"' EXIT
+mkdir "$ICONSET"
+for TAILLE in 16 32 128 256 512; do
+    sips -z "$TAILLE" "$TAILLE" Ressources/logo.png \
+        --out "$ICONSET/icon_${TAILLE}x${TAILLE}.png" >/dev/null
+    sips -z "$((TAILLE * 2))" "$((TAILLE * 2))" Ressources/logo.png \
+        --out "$ICONSET/icon_${TAILLE}x${TAILLE}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$APP"
 
