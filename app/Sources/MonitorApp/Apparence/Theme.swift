@@ -15,7 +15,7 @@ public enum Theme: String, CaseIterable, Sendable {
         }
     }
 
-    public static let parDefaut = Theme.clairEpure
+    public static let parDefaut = Theme.cartesSombres
 }
 
 public enum AccentCartes: String, CaseIterable, Sendable {

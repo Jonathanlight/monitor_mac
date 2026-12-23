@@ -7,6 +7,13 @@
 # processus et imprime une ligne :
 #   <theme> CPU x.x %  RSS a->b Mo  registres n1->n2  empreinte f1->f2
 #
+# Mode Explorateur : scripts/mesure-perf.sh --explorateur <theme> [binaire]
+# Lance le binaire avec -theme <theme> -onglet explorateur
+# -analyseAuLancement YES -journalAffichage YES, attend la ligne
+# `analyse: terminee` (20 min au plus) et imprime :
+#   <theme> explorateur CPU total x.xx s  durée y s
+# Refusee si la fenetre a ete cachee ou si l'analyse ne termine pas.
+#
 # La mesure est refusee (code de sortie non nul, message explicite) quand
 # elle ne vaut rien : processus mort, heap muet ou sans la ligne des
 # registres, ou affichage suspendu (fenetre cachee ou recouverte : l'app
@@ -14,7 +21,12 @@
 # quelconque apres les 60 s de mise en route, ou jamais devenu actif.
 set -euo pipefail
 
-usage="usage (depuis app/) : scripts/mesure-perf.sh <theme> [binaire]"
+usage="usage (depuis app/) : scripts/mesure-perf.sh [--explorateur] <theme> [binaire]"
+explorateur=0
+if [ "${1:-}" = "--explorateur" ]; then
+  explorateur=1
+  shift
+fi
 theme="${1:?$usage}"
 binaire="${2:-.build/release/MonitorMac}"
 
@@ -63,15 +75,54 @@ etat_a() {
   grep '^affichage: ' "$journal" | head -n "$1" | tail -n 1 | sed 's/^affichage: //'
 }
 
-"$binaire" -theme "$theme" -journalAffichage YES >/dev/null 2>"$journal" &
+if [ "$explorateur" = 1 ]; then
+  "$binaire" -theme "$theme" -onglet explorateur -analyseAuLancement YES \
+    -journalAffichage YES >/dev/null 2>"$journal" &
+else
+  "$binaire" -theme "$theme" -journalAffichage YES >/dev/null 2>"$journal" &
+fi
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -f "$journal"' EXIT
+
+if [ "$explorateur" = 1 ]; then
+  # L'affichage de la Surveillance est toujours suspendu sur cet onglet : on
+  # juge la visibilite de la fenetre (lignes `fenetre: …`) et la duree.
+  derniere_fenetre() { grep '^fenetre: ' "$journal" | tail -n 1 | sed 's/^fenetre: //'; }
+  attendre_ligne() { # motif, delai max en s
+    local i
+    for ((i = 0; i < $2 * 2; i++)); do
+      grep -q "^$1\$" "$journal" && return 0
+      kill -0 "$pid" 2>/dev/null || refuser "le processus $pid s'est arrêté pendant l'analyse"
+      sleep 0.5
+    done
+    return 1
+  }
+  attendre_ligne 'analyse: demarree' 30 || refuser "l'analyse ne s'est pas lancée (argument non lu ?)"
+  cpu_debut=$(cpu_s)
+  debut=$SECONDS
+fi
 
 # Au premier plan : recouverte, la fenetre suspend son affichage.
 sleep 3
 vivant "mise au premier plan"
 if ! osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" >/dev/null 2>&1; then
   echo "mesure-perf : avertissement — impossible de mettre l'app au premier plan (autorisation System Events ?) ; gardez sa fenêtre visible." >&2
+fi
+
+if [ "$explorateur" = 1 ]; then
+  [ "$(derniere_fenetre)" = "visible" ] || refuser "fenêtre cachée après la mise au premier plan"
+  attendre_ligne 'analyse: terminee' 1200 || refuser "l'analyse n'a pas terminé en 20 min"
+  cpu_fin=$(cpu_s)
+  duree=$((SECONDS - debut))
+  # Fenetre cachee ou recouverte a un moment quelconque de l'analyse.
+  if sed -n '/^analyse: demarree$/,$p' "$journal" | grep -q '^fenetre: cachee$'; then
+    refuser "fenêtre cachée ou recouverte pendant l'analyse"
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  cpu=$(awk -v a="$cpu_debut" -v b="$cpu_fin" 'BEGIN { printf "%.2f", b - a }')
+  echo "$theme explorateur CPU total $cpu s  durée $duree s"
+  exit 0
 fi
 
 sleep 57

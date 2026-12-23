@@ -20,7 +20,7 @@ final class ReglagesApparenceTests: XCTestCase {
     func testVideDonneLesDefauts() {
         XCTAssertEqual(
             ReglagesApparence(lire: d),
-            ReglagesApparence(theme: .clairEpure, accent: .indigo, apparence: .auto, couleur: .vert))
+            ReglagesApparence(theme: .cartesSombres, accent: .indigo, apparence: .auto, couleur: .vert))
     }
 
     func testLitLesValeursEnregistrees() {
@@ -45,14 +45,14 @@ final class ReglagesApparenceTests: XCTestCase {
         d.set("rose", forKey: "theme")
         d.set(42, forKey: "variante.cartesSombres")
         let r = ReglagesApparence(lire: d)
-        XCTAssertEqual(r.theme, .clairEpure)
+        XCTAssertEqual(r.theme, .cartesSombres)
         XCTAssertEqual(r.accent, .indigo)
     }
 
     func testValeursBrutesMemesReglesQueLaLecture() {
         XCTAssertEqual(
             ReglagesApparence(theme: nil, accent: nil, apparence: nil, couleur: nil),
-            ReglagesApparence(theme: .clairEpure, accent: .indigo, apparence: .auto, couleur: .vert))
+            ReglagesApparence(theme: .cartesSombres, accent: .indigo, apparence: .auto, couleur: .vert))
         XCTAssertEqual(
             ReglagesApparence(theme: "cartesSombres", accent: "cyan", apparence: "rose", couleur: "bleu"),
             ReglagesApparence(theme: .cartesSombres, accent: .cyan, apparence: .auto, couleur: .bleu))
