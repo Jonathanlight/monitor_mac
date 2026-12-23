@@ -52,7 +52,7 @@ diagnostiquer un écart.
 | Charge 1/5/15 min | `getloadavg` | < 1 ms |
 | Bridage (`CPU_Speed_Limit`) | `IOPMCopyCPUPowerStatus` | 32 ms |
 | Batterie (charge, source) | `IOPSCopyPowerSourcesInfo` | 15 ms |
-| Liste des processus | `ps -Ao pid,pcpu,rss,comm` | 1035 ms |
+| Liste des processus | `ps -Ao pid,uid,time,rss,comm` | 1035 ms |
 | Santé batterie (cycles, condition) | `system_profiler` | 3 s, lu une fois |
 | Température, ventilateurs | `powermetrics` | privilèges requis, à la demande |
 
@@ -188,7 +188,9 @@ Chaque composant est testable seul : `Sampler` accepte n'importe quel
 > Le tri de la liste et l'âge des mesures sont précisés par l'amendement §16.2
 > et §16.3.
 
-Fenêtre unique, quatre zones de haut en bas :
+Fenêtre à quatre onglets : **Surveillance**, **Espace disque**, **Explorateur** et
+**Applications**.
+L'onglet Surveillance compte quatre zones, de haut en bas :
 
 1. **Jauges** — CPU (segments utilisateur/noyau distincts), LOAD, RAM, SWAP,
    THRM. Chacune avec sa sparkline des dernières minutes.
@@ -202,6 +204,63 @@ Fenêtre unique, quatre zones de haut en bas :
 La sémantique visuelle du terminal est conservée : un processus en surcharge est
 marqué, un processus protégé est identifiable, et les deux états se cumulent — un
 processus protégé peut parfaitement être celui qui pèse.
+
+L'onglet **Espace disque** affiche l'espace libre du volume en tête, puis les
+emplacements connus de l'utilisateur (caches, simulateurs, Docker, journaux…),
+triés par taille décroissante. Chaque ligne donne la place occupée, une
+explication, un niveau de risque et une action de nettoyage confirmée ; l'espace
+rendu est mesuré après coup, jamais estimé. Le catalogue compte aussi Gradle,
+Cargo, Pub, CocoaPods, Bun, les modules Go (vidés par `go clean -modcache`),
+Hugging Face (« à vérifier ») et DeviceSupport ; « Autres caches d'outils »
+exclut désormais Hugging Face.
+
+> Le catalogue, les actions, la mise en page et les autorisations macOS de cet
+> onglet sont décrits dans la conception du 22 décembre 2026
+> (`docs/superpowers/specs/2026-12-22-diagnostic-espace-disque-design.md`,
+> §4 à §8). Le bouton « Vider les caches » n'existe plus dans la barre
+> d'actions (même document, §8.3) : elle ne garde que « Libérer la mémoire »
+> et les autres actions du point 4.
+
+L'onglet **Explorateur** analyse le dossier personnel à la demande. Il affiche
+les éléments triés par taille décroissante, qu'on parcourt en descendant d'un
+niveau. Pour chaque élément, on peut l'afficher dans le Finder ou le mettre à la
+Corbeille, après confirmation. Les éléments protégés (dossiers standard de
+premier niveau, éléments cachés de premier niveau (`~/.ssh`, `~/.config`…),
+`~/Library` et son premier niveau) ne proposent que l'affichage dans le
+Finder. Le dossier personnel lui-même, les bibliothèques Apple (Photos,
+Musique, TV) et les emplacements du catalogue (avec le renvoi vers Espace
+disque) sont aussi protégés ; la Corbeille est désactivée pendant une analyse.
+L'explorateur reconnaît les données de certains outils (installations Rust,
+versions de Node, modèles Ollama, données Android, archives Xcode) et les
+explique sous leur ligne. Une vue « node_modules » liste les dépendances de
+projet trouvées, triées par taille, et permet de les mettre à la Corbeille une
+à une ou toutes ensemble ; un `node_modules` incomplet est exclu de « Tout ».
+
+> Le parcours, les actions et les règles de cet onglet sont décrits dans la
+> conception du 22 décembre 2026
+> (`docs/superpowers/specs/2026-12-22-explorateur-disque-design.md`). La
+> reconnaissance des données d'outils et la vue « node_modules » sont décrites
+> dans `docs/superpowers/specs/2026-12-22-catalogue-etendu-design.md` (chantier C,
+> §5 et §6).
+
+L'onglet **Applications** liste les applications installées par l'utilisateur
+(`/Applications` et `~/Applications`), triées par taille. Pour une app choisie,
+il cherche ses traces dans le compte (réglages, caches, données, agents de
+lancement) et dans `/Library`, puis les présente groupées sous « Votre compte »
+et « Système ».
+
+Une case n'est cochée d'avance que pour une trace du compte dont le nom est
+l'identifiant de l'app ou `group.<identifiant>` (ou commence par l'un d'eux
+suivi d'un point), et seulement si la signature de l'app est valide et ancrée
+chez Apple. Elle reste décochée si une autre copie de l'app reste installée, si
+le nom correspond à l'identifiant plus long d'une autre app, ou si l'identifiant
+est inhabituel (détail : spec de la désinstallation, §5 et §9). Les traces
+système ne sont jamais cochées d'avance. Après confirmation, tout part à la Corbeille. Les
+processus de l'app sont arrêtés d'abord, par `KillAction` ; un service système
+déjà lancé ne s'arrête qu'au redémarrage, que l'app recommande.
+
+Les règles de recherche, la désinstallation et le bilan sont décrits dans
+`docs/superpowers/specs/2026-12-22-desinstallation-design.md` (§2, §5, §6 et §9).
 
 ## 7. Privilèges
 
@@ -218,6 +277,13 @@ code. Aucune saisie utilisateur, aucun nom de processus, aucun PID n'est
 interpolé dans une chaîne passée à `osascript` — un nom de processus est une
 donnée non maîtrisée, et l'y injecter ouvrirait une exécution de commande
 arbitraire avec les droits administrateur.
+
+La désinstallation (onglet Applications) ne passe pas par `PrivilegedRunner`.
+Pour les éléments système, elle pilote le Finder par un `osascript` **non
+élevé** : le texte du script est une constante, et les chemins ne sont passés
+qu'en arguments (`on run argv`), jamais écrits dans le script. Le Finder lui-même
+demande le mot de passe. Ce n'est donc pas une élévation de privilèges par
+l'app, et aucune donnée du disque n'entre dans le texte d'un script ni dans une commande élevée.
 
 ## 8. Alertes
 
@@ -340,6 +406,28 @@ bridage) peuvent se rafraîchir bien plus vite que la liste des processus, et il
 serait dommage de les faire attendre — les deux cadences doivent être découplées.
 Et sur une machine non bridée, ces mesures sont environ cinq fois plus basses ;
 elles décrivent le pire cas, pas le cas courant.
+
+**Autorisation « Accès complet au disque » perdue à chaque reconstruction.**
+
+L'app est signée ad hoc par `make_app.sh`, et macOS lie l'autorisation « Accès
+complet au disque » à l'empreinte du binaire. **Chaque reconstruction la fait
+perdre** : il faut la réaccorder dans Réglages › Confidentialité › Accès complet
+au disque après chaque `make_app.sh`. Tant qu'elle manque, certaines entrées de
+l'onglet Espace disque (Docker, Corbeille, Téléchargements selon les cas)
+affichent « Accès refusé par macOS » au lieu d'une taille, avec un bouton qui
+ouvre le réglage. L'app ne demande pas cet accès au démarrage. Voir la
+conception du 22 décembre 2026
+(`docs/superpowers/specs/2026-12-22-diagnostic-espace-disque-design.md`, §8.4).
+
+**Autorisation Automatisation (piloter le Finder) perdue à chaque reconstruction.**
+
+La désinstallation d'une app qui a des éléments système demande à macOS
+l'autorisation de piloter le Finder (Réglages › Confidentialité et sécurité ›
+Automatisation). Elle est liée à la signature ad hoc, comme l'accès complet au
+disque : **chaque reconstruction la fait perdre**, et il faut la réaccorder
+après chaque `make_app.sh`. Si elle est refusée, le lot système échoue
+explicitement et les éléments du compte restent traités. Voir
+`docs/superpowers/specs/2026-12-22-desinstallation-design.md`, §9.3.
 
 ## 13. Découpage de l'implémentation
 
@@ -620,7 +708,7 @@ ne l'est pas — et c'est le quatrième qui décide de la conception de cette ba
 | Bouton | Mécanisme | Privilèges | Ce qu'il fait réellement |
 |---|---|---|---|
 | **Libérer la mémoire** | `purge` | `sudo` | Vide le cache disque et les pages inactives. Effet immédiat et mesurable sur `mem.pct`. |
-| **Vider les caches disque** | suppression dans `~/Library/Caches` | aucun | Libère de l'**espace disque**, pas de mémoire. Les deux sont couramment confondus, l'interface doit les distinguer. |
+| **Vider les caches disque** | suppression dans `~/Library/Caches` | aucun | Libère de l'**espace disque**, pas de mémoire. Les deux sont couramment confondus, l'interface doit les distinguer. *Retiré de la barre d'actions : voir le spec du 22 décembre 2026, §8.3.* |
 | **Arrêter un processus** | `SIGTERM` puis `SIGKILL` | aucun | Voir §16.5 pour les trois refus préalables. |
 
 **Le swap n'aura pas de bouton, et c'est un choix, pas un oubli.** macOS n'offre
@@ -646,3 +734,61 @@ caches modifient l'état de la machine, pas seulement son affichage :
   privilèges explicites ; le périmètre par défaut est le cache de l'utilisateur ;
 - la contrainte de sécurité de §7 s'applique sans exception : aucun chemin, aucun
   nom, aucun PID interpolé dans une chaîne passée à `osascript`.
+
+### 16.9 Propriété des processus et cycle de vie des capteurs
+
+*Décidé le 18 août 2026, à livrer au jalon 2.*
+
+**Un processus qui ne vous appartient pas affiche un cadenas, pas un bouton.**
+Arrêter un processus root ou d'un autre utilisateur exige des privilèges. La v1
+ne les élève jamais pour tuer : la liste lit désormais l'`uid` de chaque
+processus, le compare à `getuid()`, et ceux qui ne correspondent pas portent un
+cadenas avec sa raison — au même titre que les processus protégés, et
+cumulables avec eux.
+
+Le raisonnement est celui du refus dur de §16.5 : un `kill` élevé sur un PID lu
+dans une liste qui bouge est irréversible, et le PID peut avoir été recyclé
+entre l'affichage et le clic. La contrepartie est réelle et assumée : une boucle
+de crash tourne souvent sous un compte de service, et l'application la
+signalera sans pouvoir l'arrêter. Elle nommera alors la commande à taper.
+
+`ProcessSampler` lit donc `pid,uid,time,rss,comm` au lieu de `pid,time,rss,comm`
+(§3.1 : `time` et non `pcpu`, le taux étant calculé par différence entre deux
+relevés). L'`uid` numérique est comparé plutôt que le nom d'utilisateur : un nom
+peut être tronqué par `ps`, un uid non.
+
+**Décision abandonnée : « les capteurs sont alimentés par un seul processus
+privilégié qui diffuse ».** *Écartée le 18 août 2026, pendant le jalon 2. Ce
+qui suit décrit une conception qui n'a pas été retenue et ne doit pas servir de
+base au jalon 3.*
+
+L'idée était la suivante : `powermetrics` exige `sudo` à chaque invocation, et
+une invocation par échantillon redemanderait le mot de passe toutes les cinq
+minutes ; le clic sur « activer les capteurs » aurait donc déclenché une seule
+authentification lançant un `powermetrics` en mode continu, dont l'application
+aurait lu le flux au fil de l'eau.
+
+**Ce qui l'a tuée : §7.** `osascript … with administrator privileges` capture la
+sortie et ne la diffuse pas ; le flux doit donc transiter par un fichier, ce qui
+demande une redirection (`>`) et des arguments séparés par des espaces dans la
+ligne élevée. Or la contrainte de sécurité de §7 impose une liste blanche stricte
+(`^/[A-Za-z0-9/._-]+$`, chemin absolu sans espace ni métacaractère) sur toute
+commande passée à `osascript` — et ces métacaractères sont exactement ceux dont
+l'interdiction protège une exécution en root. Les portes de sortie ont toutes
+été examinées et rejetées : assouplir la liste blanche défait la garantie sur le
+composant le plus dangereux du projet ; écrire nous-mêmes un script à un chemin
+constant puis l'élever offre une escalade vers root à quiconque écrit sous le
+compte de l'utilisateur ; laisser `osascript` capturer sans redirection bloque
+une heure et n'affiche rien en direct. S'y ajoute une deuxième difficulté jamais
+résolue : un `powermetrics` lancé en root ne peut pas être arrêté par
+l'application, et lui survivrait — un processus root orphelin, exactement ce
+qu'un outil de surveillance ne doit pas produire.
+
+**Ce qui reste vrai.** Le mécanisme correct existe — assistant privilégié
+installé par `SMJobBless`, ou service XPC — mais il exige une identité de
+signature réelle, que ce projet n'a pas : le bundle est signé ad hoc (§10). Les
+capteurs sortent donc du jalon 2 et forment une étape à part entière, à concevoir
+quand la question de la signature sera posée. En attendant, `sensors.available`
+reste `false` et les trois valeurs nulles — le comportement déjà prévu par §4.2.
+L'essai jetable annoncé ici « avant toute autre tâche du jalon 2 » n'a pas lieu
+d'être : la question qu'il devait trancher l'a été par la contrainte de §7.

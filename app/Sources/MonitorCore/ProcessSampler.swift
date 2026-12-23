@@ -1,17 +1,36 @@
+import Darwin
 import Foundation
 
 public struct RawProcess: Sendable, Equatable {
     public let pid: Int32
+    public let uid: uid_t
     public let name: String
     public let cpuSeconds: Double
     public let rssMB: Int
+    /// `nil` si `ProcessSampler.startTimes()` n'a pas trouve ce PID (sysctl
+    /// echoue, ou processus disparu entre le `ps` et la lecture sysctl).
+    public let startedAt: Date?
+
+    public init(pid: Int32, uid: uid_t, name: String, cpuSeconds: Double,
+                rssMB: Int, startedAt: Date? = nil) {
+        self.pid = pid; self.uid = uid; self.name = name
+        self.cpuSeconds = cpuSeconds; self.rssMB = rssMB; self.startedAt = startedAt
+    }
 }
 
 public struct ProcessRate: Sendable, Equatable {
     public let pid: Int32
+    public let uid: uid_t
     public let name: String
     public let cpuPercent: Double
     public let memMB: Int
+    public let startedAt: Date?
+
+    public init(pid: Int32, uid: uid_t, name: String, cpuPercent: Double,
+                memMB: Int, startedAt: Date? = nil) {
+        self.pid = pid; self.uid = uid; self.name = name
+        self.cpuPercent = cpuPercent; self.memMB = memMB; self.startedAt = startedAt
+    }
 }
 
 /// Un releve de `ps`, et la seule chose qui distingue un releve mesure d'un
@@ -73,12 +92,143 @@ public final class ProcessSampler: @unchecked Sendable {
         // difference. La colonne `%cpu` de ps rapporte une moyenne depuis le
         // lancement du processus, ce qui masque un pic recent comme une
         // accalmie — elle est inutilisable pour un moniteur.
+        // `uid` s'insere entre `pid` et `time` : c'est l'uid numerique, jamais
+        // le nom d'utilisateur, que `ps` tronque et que deux comptes peuvent
+        // partager en prefixe.
         guard let data = GuardedProcess.run(executable: "/bin/ps",
-                                            arguments: ["-Ao", "pid,time,rss,comm"],
+                                            arguments: ["-Ao", "pid,uid,time,rss,comm"],
                                             softTimeout: Self.softTimeout,
                                             hardTimeout: Self.hardTimeout)
         else { throw PsIllisible() }
-        return Self.parse(String(decoding: data, as: UTF8.self))
+        let procs = Self.parse(String(decoding: data, as: UTF8.self))
+        // Deux appels distincts (le sous-processus `ps`, puis ce sysctl en
+        // processus) ne sont jamais rigoureusement au meme instant : un
+        // processus lance entre les deux n'a pas de date ici, un processus
+        // mort entre les deux n'apparait plus dans `starts`. Dans les deux
+        // cas `startedAt` reste `nil` plutot que d'inventer une date — voir
+        // le commentaire de `ProcessSample.startedAt`.
+        let starts = Self.startTimes()
+        return procs.map { p in
+            RawProcess(pid: p.pid, uid: p.uid, name: p.name,
+                      cpuSeconds: p.cpuSeconds, rssMB: p.rssMB,
+                      startedAt: starts[p.pid])
+        }
+    }
+
+    /// Date de lancement de chaque processus vivant, lue par sysctl
+    /// (`KERN_PROC_ALL`), en processus et sans fork.
+    ///
+    /// `ps -o lstart` rendrait la meme information sous forme de texte
+    /// destine a l'affichage (format et fuseau varient) : la regle qui
+    /// interdit de deriver une donnee d'une chaine d'affichage s'applique
+    /// ici precisement parce que la mesure existe ailleurs, via
+    /// `kinfo_proc.kp_proc.p_starttime` (meme raisonnement que
+    /// `PowerMetrics.thermalWarningRecorded`, pour la raison inverse : ici
+    /// la mesure structuree existe, donc on ne touche pas au texte).
+    ///
+    /// Rendu vide si l'appel sysctl echoue : les dates de lancement
+    /// deviennent alors indisponibles pour ce tour, pas une erreur fatale —
+    /// `raw()` continue de fonctionner sans elles, `startedAt` restant `nil`
+    /// pour chaque processus concerne.
+    ///
+    /// Deux appels sysctl successifs : le premier dimensionne, le second
+    /// remplit. Sans marge entre les deux, une machine qui lance des
+    /// processus en rafale — le cas d'usage meme de ce produit — peut faire
+    /// grandir la table pile entre les deux appels ; le noyau rend alors
+    /// `ENOMEM` et TOUTES les dates disparaissent pour ce tour, exactement
+    /// quand la garde de `KillAction` sert le plus (ronde de correction 2,
+    /// Ruling D). Une marge d'un huitieme absorbe une rafale ordinaire ; une
+    /// seule relance avec une taille fraichement mesuree couvre le reste.
+    public static func startTimes() -> [Int32: Date] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        for tentative in 1...2 {
+            var size = 0
+            guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0
+            else { return [:] }
+
+            let margin = size / 8
+            let requested = size + margin
+            var list = [kinfo_proc](repeating: kinfo_proc(),
+                                    count: requested / MemoryLayout<kinfo_proc>.stride)
+            // La longueur declaree a sysctl doit etre celle reellement
+            // allouee (`list.count * stride`), pas `requested` : les deux ne
+            // coincident que si `requested` est un multiple exact de
+            // `stride`, ce qui n'est pas garanti. Declarer une longueur
+            // superieure a l'allocation reelle, meme de quelques centaines
+            // d'octets, revient a autoriser le noyau a ecrire hors du
+            // tampon — un comportement indefini, dans du code qui existe
+            // precisement pour rendre le composant plus sur (ronde de
+            // correction 3).
+            var bufferSize = list.count * MemoryLayout<kinfo_proc>.stride
+            let status = list.withUnsafeMutableBytes { buf -> Int32 in
+                sysctl(&mib, u_int(mib.count), buf.baseAddress, &bufferSize, nil, 0)
+            }
+            if status == 0 {
+                let actual = bufferSize / MemoryLayout<kinfo_proc>.stride
+                var result: [Int32: Date] = [:]
+                for i in 0..<actual {
+                    let kp = list[i]
+                    let tv = kp.kp_proc.p_starttime
+                    guard tv.tv_sec > 0 else { continue }
+                    let seconds = TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000
+                    result[kp.kp_proc.p_pid] = Date(timeIntervalSince1970: seconds)
+                }
+                return result
+            }
+            guard errno == ENOMEM, tentative == 1 else { return [:] }
+            // ENOMEM malgre la marge : la rafale a continue pendant qu'on
+            // remplissait. Une seule relance, avec une taille fraichement
+            // mesuree au tour suivant de la boucle.
+        }
+        return [:]
+    }
+
+    /// Date de lancement d'un seul processus, par `KERN_PROC_PID`.
+    ///
+    /// `startTimes()` ci-dessus lit toute la table du noyau — de l'ordre de
+    /// 800 enregistrements et de plusieurs centaines de kilo-octets, plus le
+    /// dictionnaire construit par-dessus. `KillAction` n'a besoin que d'un
+    /// PID, jusqu'a deux fois par arret (avant `SIGTERM`, puis avant
+    /// `SIGKILL`) : `KERN_PROC_PID` rend ce seul enregistrement, sans
+    /// allocation proportionnelle a la charge de la machine — precisement
+    /// quand cette machine est saturee (Ruling 35).
+    ///
+    /// Rend `nil` si le PID n'existe pas ou si sysctl echoue. Le noyau repond
+    /// alors **avec succes** et une taille nulle, d'ou le controle explicite
+    /// sur la taille rendue : sans lui, un `kinfo_proc` jamais rempli passerait
+    /// pour une date valide.
+    public static func startTime(pid: Int32) -> Date? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var kp = kinfo_proc()
+        var taille = MemoryLayout<kinfo_proc>.stride
+        let statut = withUnsafeMutablePointer(to: &kp) { pointeur -> Int32 in
+            sysctl(&mib, u_int(mib.count), pointeur, &taille, nil, 0)
+        }
+        guard statut == 0, taille >= MemoryLayout<kinfo_proc>.size else { return nil }
+        let tv = kp.kp_proc.p_starttime
+        guard tv.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(tv.tv_sec)
+                                         + TimeInterval(tv.tv_usec) / 1_000_000)
+    }
+
+    /// Reduit un chemin d'executable a son dernier composant, ex.
+    /// "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ->
+    /// "Google Chrome".
+    ///
+    /// Fonction unique et partagee entre `parse` (ci-dessous) et
+    /// `KillAction.reelle()` : deux implementations de la meme regle
+    /// existaient, avec des replis deja divergents sur un chemin degenere
+    /// (ronde de correction 1, Ruling 21) — si l'une des deux avait ete
+    /// modifiee seule, tous les arrets auraient fini par accuser un
+    /// recyclage de PID a tort, avec une suite de tests restee verte
+    /// puisque rien ne couvrait `KillAction.reelle()`.
+    ///
+    /// Repli sur le chemin entier quand aucun "/" n'y figure (nom deja nu)
+    /// ou quand le chemin est degenere (ex. "/" seul, sans composant apres
+    /// le dernier separateur) : la fonction ne rend jamais une chaine vide
+    /// pour un chemin non vide.
+    public static func normalizedName(from path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
     }
 
     public static func parse(_ output: String) -> [RawProcess] {
@@ -94,21 +244,23 @@ public final class ProcessSampler: @unchecked Sendable {
         } ?? false
         let lines = firstLooksLikeHeader ? allLines.dropFirst() : allLines[...]
         for line in lines {
-            // Trois premiers champs numeriques, puis le reste est le chemin —
-            // qui peut contenir des espaces, d'ou le decoupage borne.
-            let parts = line.split(separator: " ", maxSplits: 3,
+            // Quatre premiers champs numeriques (pid, uid, time, rss), puis le
+            // reste est le chemin — qui peut contenir des espaces, d'ou le
+            // decoupage borne.
+            let parts = line.split(separator: " ", maxSplits: 4,
                                    omittingEmptySubsequences: true)
-            guard parts.count == 4,
+            guard parts.count == 5,
                   let pid = Int32(parts[0]),
-                  let rssKB = Int(parts[2]),
-                  let seconds = parseTime(String(parts[1]))
+                  let uid = uid_t(parts[1]),
+                  let rssKB = Int(parts[3]),
+                  let seconds = parseTime(String(parts[2]))
             else { continue }
 
-            let path = parts[3].trimmingCharacters(in: .whitespaces)
-            let name = path.split(separator: "/").last.map(String.init) ?? path
+            let path = parts[4].trimmingCharacters(in: .whitespaces)
+            let name = normalizedName(from: path)
             guard !name.isEmpty else { continue }
 
-            result.append(RawProcess(pid: pid, name: name,
+            result.append(RawProcess(pid: pid, uid: uid, name: name,
                                      cpuSeconds: seconds,
                                      rssMB: rssKB / 1024))
         }
@@ -167,13 +319,65 @@ public final class ProcessSampler: @unchecked Sendable {
         for p in procs {
             let percent = Self.computePercent(previous: previous[p.pid],
                                               current: p, elapsed: elapsed)
-            rates.append(ProcessRate(pid: p.pid, name: p.name,
-                                     cpuPercent: percent, memMB: p.rssMB))
+            rates.append(ProcessRate(pid: p.pid, uid: p.uid, name: p.name,
+                                     cpuPercent: percent, memMB: p.rssMB,
+                                     startedAt: p.startedAt))
         }
 
         previous = Dictionary(procs.map { ($0.pid, $0) },
                               uniquingKeysWith: { a, _ in a })
         previousDate = now
         return ProcessReleve(rates: rates, amorcage: amorcage)
+    }
+}
+
+// MARK: - Echantillon d'un seul PID
+
+extension ProcessSample {
+    /// Regle unique qui fait d'un taux mesure un `ProcessSample` : score,
+    /// culpabilite, protection et propriete. Partagee entre le releve complet
+    /// (`NativeSource.refreshProcesses`) et l'echantillon d'un seul PID
+    /// (`ProcessSampler.echantillon(pid:)`) : deux copies de la meme regle
+    /// finiraient par diverger, et c'est `isProtected`/`isOwned` qui
+    /// decident si `KillAction` frappe.
+    public init(releve r: ProcessRate, uidCourant: uid_t) {
+        let sc = Scoring.score(cpu: r.cpuPercent, memMB: r.memMB)
+        self.init(pid: r.pid, name: r.name, cpu: r.cpuPercent, memMB: r.memMB,
+                  score: sc,
+                  guilty: Scoring.isGuilty(score: sc, cpu: r.cpuPercent, memMB: r.memMB),
+                  isProtected: Scoring.isProtected(name: r.name, pid: r.pid),
+                  isOwned: r.uid == uidCourant,
+                  startedAt: r.startedAt)
+    }
+}
+
+extension ProcessSampler {
+    /// Echantillon d'un seul PID, lu comme le fait le releve complet : `ps`
+    /// au meme format, la meme analyse, la date de lancement par sysctl, et
+    /// la meme construction de `ProcessSample`.
+    ///
+    /// Une seule lecture ne donne aucun taux : `cpu` vaut zero et ne mesure
+    /// rien. Cet echantillon sert a `KillAction` (identite, protection,
+    /// propriete), jamais a l'affichage.
+    ///
+    /// `nil` si `ps` n'a pas repondu dans les temps ou si le PID n'existe
+    /// plus.
+    public static func echantillon(pid: Int32) -> ProcessSample? {
+        guard let data = GuardedProcess.run(executable: "/bin/ps",
+                                            arguments: ["-p", String(pid), "-o", "pid,uid,time,rss,comm"],
+                                            softTimeout: 2, hardTimeout: 3)
+        else { return nil }
+        return echantillon(pid: pid, sortiePs: String(decoding: data, as: UTF8.self),
+                           startedAt: startTime(pid: pid), uidCourant: getuid())
+    }
+
+    /// Partie pure de `echantillon(pid:)`, testable sur une sortie de `ps`
+    /// figee. Seule une ligne portant exactement ce PID est retenue.
+    public static func echantillon(pid: Int32, sortiePs: String, startedAt: Date?,
+                                   uidCourant: uid_t) -> ProcessSample? {
+        guard let p = parse(sortiePs).first(where: { $0.pid == pid }) else { return nil }
+        let taux = ProcessRate(pid: p.pid, uid: p.uid, name: p.name, cpuPercent: 0,
+                               memMB: p.rssMB, startedAt: startedAt)
+        return ProcessSample(releve: taux, uidCourant: uidCourant)
     }
 }

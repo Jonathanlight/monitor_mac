@@ -46,12 +46,31 @@ final class SystemMetricsTests: XCTestCase {
 
     // Tests d'integration : on ne verifie pas une valeur, mais qu'elle est
     // plausible. Le noyau est la source, on ne peut que constater sa coherence.
+    //
+    // `cpuSample` rend nil quand aucun tick n'a avance entre les deux releves
+    // (total == 0, voir sa documentation) : sur une machine bridee ou peu
+    // active, une fenetre fixe de 0.2 s peut ne rien voir bouger sans qu'aucun
+    // code ne soit en cause — meme motif que la revue de fiabilite des tests
+    // du 2026-08-18 (SamplerTests, ConcordanceTests). On sonde jusqu'a une
+    // echeance bornee, en allongeant la fenetre a chaque tentative plutot que
+    // de la repeter identique, et on echoue franchement si aucun tick n'a
+    // jamais ete mesure.
     func testLectureReelleDuCPU() throws {
         let m = SystemMetrics()
         let a = try XCTUnwrap(m.cpuTicks())
-        Thread.sleep(forTimeInterval: 0.2)
-        let b = try XCTUnwrap(m.cpuTicks())
-        let s = try XCTUnwrap(SystemMetrics.cpuSample(from: a, to: b))
+
+        var sample: CPUSample?
+        var attente: TimeInterval = 0.2
+        let echeance = Date().addingTimeInterval(5)
+        while sample == nil && Date() < echeance {
+            Thread.sleep(forTimeInterval: attente)
+            if let b = m.cpuTicks() {
+                sample = SystemMetrics.cpuSample(from: a, to: b)
+            }
+            attente = min(attente * 2, 1.0)
+        }
+
+        let s = try XCTUnwrap(sample, "aucun tick CPU mesure apres plusieurs tentatives")
         XCTAssertTrue(s.busy >= 0 && s.busy <= 100, "busy hors bornes : \(s.busy)")
         XCTAssertEqual(s.user + s.system + s.idle, 100, accuracy: 1.0)
     }

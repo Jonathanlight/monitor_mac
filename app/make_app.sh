@@ -19,6 +19,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BUILD_DIR/MonitorMac" "$APP/Contents/MacOS/MonitorMac"
 
+# La region de developpement et la liste des langues disent a AppKit que
+# l'application est en francais : sans elles, les menus qu'il fournit
+# (Reglages…, Quitter Monitor Mac) restaient en anglais.
+#
 # L'identifiant de bundle n'est pas cosmetique : les notifications du jalon 3
 # en dependent, et elles ne partent pas depuis un binaire nu.
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -29,18 +33,36 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleName</key>              <string>Monitor Mac</string>
     <key>CFBundleDisplayName</key>       <string>Monitor Mac</string>
+    <key>CFBundleDevelopmentRegion</key> <string>fr</string>
+    <key>CFBundleLocalizations</key>     <array><string>fr</string></array>
     <key>CFBundleIdentifier</key>        <string>local.monitormac</string>
     <key>CFBundleVersion</key>           <string>1</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleExecutable</key>        <string>MonitorMac</string>
+    <key>CFBundleIconFile</key>          <string>AppIcon</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
     <key>LSMinimumSystemVersion</key>    <string>13.0</string>
     <key>LSApplicationCategoryType</key> <string>public.app-category.utilities</string>
     <key>LSUIElement</key>               <false/>
     <key>NSHighResolutionCapable</key>   <true/>
+    <key>NSAppleEventsUsageDescription</key><string>Monitor Mac demande au Finder de mettre à la Corbeille les fichiers système d'une application que vous désinstallez.</string>
 </dict>
 </plist>
 PLIST
+
+# Icone : le logo est reduit a chaque taille que macOS attend (@1x et @2x),
+# puis iconutil les assemble en .icns. Avant codesign, car les ressources
+# sont scellees par la signature. Le dossier temporaire est toujours nettoye.
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+trap 'rm -rf "$(dirname "$ICONSET")"' EXIT
+mkdir "$ICONSET"
+for TAILLE in 16 32 128 256 512; do
+    sips -z "$TAILLE" "$TAILLE" Ressources/logo.png \
+        --out "$ICONSET/icon_${TAILLE}x${TAILLE}.png" >/dev/null
+    sips -z "$((TAILLE * 2))" "$((TAILLE * 2))" Ressources/logo.png \
+        --out "$ICONSET/icon_${TAILLE}x${TAILLE}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$APP"
 

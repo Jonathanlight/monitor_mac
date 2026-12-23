@@ -234,7 +234,7 @@ final class SnapshotTests: XCTestCase {
             let score = Double(100 - i)
             return ProcessSample(pid: Int32(1000 + i), name: "p\(i)",
                                  cpu: score, memMB: 100, score: score,
-                                 guilty: false, isProtected: false)
+                                 guilty: false, isProtected: false, isOwned: true)
         }
         let snap = Snapshot(
             timestamp: t, ncpu: 8, os: "14.5", arch: "arm64",
@@ -351,5 +351,101 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(back.memory?.totalMB, original.memory?.totalMB)
         XCTAssertEqual(back.sensors.available, original.sensors.available)
         XCTAssertEqual(back.procsAvailable, original.procsAvailable)
+    }
+
+    // --- started_at : ronde de correction 2, Ruling G -------------------
+    //
+    // C'etait le seul champ optionnel de ce fichier a n'avoir aucun test.
+    // Absent, il doit s'ecrire null comme toutes les autres mesures
+    // optionnelles de ce fichier (testLesAbsencesSEcriventNull couvre les
+    // champs de premier niveau ; celui-ci vit dans une entree de `procs`).
+    func testStartedAtAbsentSEcritNull() throws {
+        let p = ProcessSample(pid: 1, name: "x", cpu: 0, memMB: 0, score: 0,
+                              guilty: false, isProtected: false, isOwned: true)
+        let data = try JSONEncoder().encode(p)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(obj["started_at"] is NSNull)
+    }
+
+    // Ruling F : `started_at` s'ecrit en secondes decimales depuis l'epoque,
+    // pas en `Date` directement, precisement pour ne jamais dependre de la
+    // strategie de date de l'encodeur appelant.
+    func testStartedAtPresentSEncodeEnSecondesDepuisLEpoque() throws {
+        let date = Date(timeIntervalSince1970: 12_345.6789)
+        let p = ProcessSample(pid: 1, name: "x", cpu: 0, memMB: 0, score: 0,
+                              guilty: false, isProtected: false, isOwned: true,
+                              startedAt: date)
+        let data = try JSONEncoder().encode(p)
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let secondes = try XCTUnwrap(obj["started_at"] as? Double)
+        XCTAssertEqual(secondes, date.timeIntervalSince1970, accuracy: 0.0001)
+    }
+
+    // Le test qui aurait echoue avant Ruling F : `KillAction` compare cette
+    // date a la microseconde pres, mais `.iso8601` (la strategie utilisee
+    // ailleurs dans ce projet, cf. ConcordanceTests) n'ecrit aucune fraction
+    // de seconde. Si `started_at` empruntait la strategie de l'appelant
+    // comme les autres dates du contrat, ce round-trip perdrait assez de
+    // precision pour que toute comparaison ulterieure echoue
+    // systematiquement — transformant la garde de Ruling 20 en refus
+    // permanent, en silence.
+    func testStartedAtSurvitAuRoundTripMalgreUneStrategieDeDateISO8601() throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000.123456)
+        let p = ProcessSample(pid: 1, name: "x", cpu: 0, memMB: 0, score: 0,
+                              guilty: false, isProtected: false, isOwned: true,
+                              startedAt: date)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(p)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(ProcessSample.self, from: data)
+        XCTAssertEqual(decoded.startedAt?.timeIntervalSince1970 ?? -1,
+                       date.timeIntervalSince1970, accuracy: 0.0001,
+                       "started_at doit survivre a une strategie de date qui tronque a la seconde")
+    }
+
+    // --- owned : Ruling 33 ----------------------------------------------
+    //
+    // `owned` est propre au moteur natif — `monitor_mac.sh` ne l'emet pas, et
+    // `ConcordanceTests` le declare explicitement ainsi. Decode en dur, cette
+    // cle faisait echouer le decodage de TOUT document du script, et de toute
+    // ligne d'historique ecrite avant cette branche. `ConcordanceTests` ne
+    // pouvait pas le voir : il compare des documents sans jamais les decoder.
+    //
+    // Le defaut est `false` — pas de bouton d'arret — jamais `true` : un champ
+    // absent se lit « ne vous appartient pas », qui est le cote prudent.
+    func testOwnedAbsentSeDecodeEnNonPossede() throws {
+        let json = """
+        {"pid":42,"name":"x","cpu":1.5,"mem_mb":10,"power":null,"score":2,
+         "guilty":false,"protected":false}
+        """
+        let p = try JSONDecoder().decode(ProcessSample.self, from: Data(json.utf8))
+        XCTAssertFalse(p.isOwned, "un champ absent ne doit jamais valoir « a vous »")
+        XCTAssertNil(p.startedAt)
+    }
+
+    // Le cas reel : un document complet produit par le script, dont les
+    // entrees de `procs` n'ont ni `owned` ni `started_at`.
+    func testDocumentDuScriptSansOwnedSeDecode() throws {
+        let json = """
+        {"version":1,"timestamp":1000,"host":{"ncpu":8,"mem_total_mb":16384,
+         "os":"14.5","arch":"arm64"},
+         "cpu":{"busy":1,"usr":1,"sys":0,"idle":99},"load":null,"mem":null,
+         "swap":null,
+         "throttle":{"speed_limit":null,"level":null,"cause":null,
+                     "power_source":"secteur",
+                     "battery":{"pct":null,"condition":null,"cycles":null}},
+         "sensors":{"temp_c":null,"fan_rpm":null,"power_w":null,"available":false},
+         "verdict":{"level":0,"label":"SAIN"},
+         "procs":[{"pid":42,"name":"x","cpu":1.5,"mem_mb":10,"power":null,
+                   "score":2,"guilty":false,"protected":false}],
+         "diagnostics":[]}
+        """
+        let back = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(back.processes.count, 1)
+        XCTAssertFalse(back.processes[0].isOwned)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import MonitorApp
 import MonitorCore
 import SwiftUI
@@ -36,11 +37,25 @@ final class MonitorMacAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct MonitorMacApp: App {
     @StateObject private var sampler = Sampler(source: NativeSource())
+    @StateObject private var espaceDisque = EspaceDisqueModele(
+        catalogue: Catalogue.standard(home: URL(fileURLWithPath: NSHomeDirectory())))
+    @StateObject private var explorateur = ExplorateurModele()
+    @StateObject private var desinstallation = DesinstallationModele()
+    /// L'etat des actions de la Surveillance (tri, arret, purge) : cree ici,
+    /// il survit aux changements de theme et d'onglet.
+    @StateObject private var etatSurveillance = EtatSurveillance()
     @NSApplicationDelegateAdaptor(MonitorMacAppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("Monitor Mac") {
-            ContentView(sampler: sampler)
+        // `Window`, pas `WindowGroup` : une seule fenetre, garantie par la
+        // scene elle-meme (ni Cmd+N, ni onglets de fenetre, ni fusion). La
+        // pause d'affichage du `Sampler` est un seul etat ; une seconde
+        // fenetre visible aurait pu rester figee pendant que la premiere
+        // etait cachee.
+        Window("Monitor Mac", id: "principale") {
+            ContentView(sampler: sampler, etatSurveillance: etatSurveillance,
+                        espaceDisque: espaceDisque, explorateur: explorateur,
+                        desinstallation: desinstallation)
                 .frame(minWidth: 900, minHeight: 640)
                 .onAppear {
                     sampler.start()
@@ -59,39 +74,231 @@ struct MonitorMacApp: App {
         // propre outil (revue finale, C2). Cet utilitaire est a fenetre
         // unique ; le menu doit le dire.
         .commands { CommandGroup(replacing: .newItem) {} }
+
+        // Monitor Mac > Reglages… (Cmd+,), page Apparence.
+        Settings { ReglagesView() }
+    }
+}
+
+enum Onglet: Hashable, CaseIterable {
+    case surveillance, espaceDisque, explorateur, applications
+
+    var titre: String {
+        switch self {
+        case .surveillance: return "Surveillance"
+        case .espaceDisque: return "Espace disque"
+        case .explorateur: return "Explorateur"
+        case .applications: return "Applications"
+        }
+    }
+
+    var symbole: String {
+        switch self {
+        case .surveillance: return "gauge"
+        case .espaceDisque: return "internaldrive"
+        case .explorateur: return "folder"
+        case .applications: return "app.badge.checkmark"
+        }
     }
 }
 
 struct ContentView: View {
-    @ObservedObject var sampler: Sampler
+    // Ni le `Sampler` ni les modeles ne sont observes ici : chacun l'est par
+    // la vue de son onglet. Observes a ce niveau, chaque tour de jauge (une
+    // fois par seconde) recalculait la fenetre entiere, quatre onglets compris.
+    let sampler: Sampler
+    let etatSurveillance: EtatSurveillance
+    let espaceDisque: EspaceDisqueModele
+    let explorateur: ExplorateurModele
+    let desinstallation: DesinstallationModele
+    @State private var onglet: Onglet = .surveillance
+    /// Onglets deja ouverts : un onglet n'est cree qu'a sa premiere ouverture,
+    /// comme dans un `TabView` (Espace disque mesure tout le disque a ce
+    /// moment-la, pas au lancement).
+    @State private var ouverts: Set<Onglet> = [.surveillance]
+    @State private var fenetreVisible = true
+    /// L'ecran de lancement a fini : il quitte alors la hierarchie, avec la
+    /// seule observation du `Sampler` faite hors de ses onglets.
+    @State private var lancementFini = false
+    // Les reglages bruts, lus a chaque changement (y compris depuis la
+    // fenetre des Reglages) ; `ReglagesApparence` y applique les replis.
+    @AppStorage(ReglagesApparence.cleTheme) private var themeBrut: String?
+    @AppStorage(ReglagesApparence.cleAccent) private var accentBrut: String?
+    @AppStorage(ReglagesApparence.cleApparence) private var apparenceBrute: String?
+    @AppStorage(ReglagesApparence.cleCouleur) private var couleurBrute: String?
+    // L'apparence du systeme, pas celle de cette fenetre : celle-ci est
+    // imposee par le theme (voir `ApparenceSysteme`).
+    @ObservedObject private var apparenceSysteme = ApparenceSysteme.partagee
+    @Environment(\.accessibilityReduceMotion) private var reduireAnimations
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let snap = sampler.latest {
-                GaugesView(snapshot: snap,
-                           cpu: sampler.cpuHistory,
-                           mem: sampler.memHistory,
-                           load: sampler.loadHistory,
-                           swap: sampler.swapHistory,
-                           throttle: sampler.throttleHistory)
-                Divider()
-                DiagnosticView(verdict: snap.verdict, diagnostics: snap.diagnostics)
-                Divider()
-                ProcessListView(snapshot: snap)
-            } else {
-                // Premier instantane : les compteurs CPU ont besoin d'une
-                // reference precedente, il n'y a rien a montrer avant.
-                ProgressView("Première mesure…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            if let erreur = sampler.lastError {
-                Text("Dernière mesure en échec : \(erreur)")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal)
+        let reglages = ReglagesApparence(theme: themeBrut, accent: accentBrut,
+                                         apparence: apparenceBrute, couleur: couleurBrute)
+        let palette = Palette.pour(reglages, schema: apparenceSysteme.schema)
+        // Pas de `TabView` : sur macOS 26, chaque mise a jour du contenu d'un
+        // onglet y laissait des registres de suivi que SwiftUI ne liberait
+        // jamais (environ deux par seconde avec la Surveillance ouverte), et
+        // chaque rafraichissement coutait un peu plus que le precedent. Le
+        // meme contenu hors `TabView` n'en laisse aucun (mesure du 22
+        // decembre). Les quatre onglets restent vivants, comme dans un
+        // `TabView` : seuls les autres sont masques. Recreer un onglet a
+        // chaque retour relancerait son travail de premiere ouverture (la
+        // mesure de tout le disque, l'inventaire des apps) et annulerait celui
+        // en cours en le quittant.
+        //
+        // La navigation est l'enveloppe du theme, dessinee en SwiftUI, ni
+        // `.toolbar` ni `Picker` segmente : sous l'un ou l'autre, le
+        // selecteur d'onglets retombait dans la meme fuite que le `TabView`
+        // (registres de suivi jamais liberes a chaque rafraichissement de la
+        // fenetre ; mesure du 22 decembre).
+        Enveloppe(onglet: onglet, choisir: choisir) {
+            ZStack {
+                onglet(.surveillance) { SurveillanceView(sampler: sampler, etat: etatSurveillance) }
+                onglet(.espaceDisque) { EspaceDisqueView(modele: espaceDisque) }
+                onglet(.explorateur) {
+                    ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { choisir(.espaceDisque) })
+                }
+                onglet(.applications) { ApplicationsView(modele: desinstallation) }
             }
         }
-        .padding(.vertical)
+        // Le logo couvre la fenetre jusqu'a la premiere mesure (spec logo,
+        // decision 2), puis s'efface en fondu, sans fondu avec « Reduire les
+        // animations ».
+        .overlay {
+            if !lancementFini {
+                EcranLancement(sampler: sampler) {
+                    withAnimation(Mouvement.theme(reduireAnimations)) { lancementFini = true }
+                }
+                .transition(.opacity)
+            }
+        }
+        .environment(\.palette, palette)
+        .environment(\.reglagesApparence, reglages)
+        .environment(\.fenetreVisible, fenetreVisible)
+        .animation(Mouvement.theme(reduireAnimations), value: reglages)
+        .background(ObservateurVisibilite { fenetreVisible = $0 })
+        // A et C sont toujours sombres : la fenetre (barre de titre, champs
+        // et menus standard) l'est aussi. B impose sa variante, ou suit le
+        // systeme en Auto. Toujours une valeur, jamais `nil`, qui ne revenait
+        // pas toujours au systeme. Par SwiftUI et non `NSWindow.appearance`,
+        // que SwiftUI remettait a `nil` a chaque mise a jour de la scene : la
+        // barre de titre restait claire et le texte indicatif des champs
+        // sombre sur fond sombre (mesure du 23 decembre). Les Reglages
+        // imposent la leur (`ReglagesView`).
+        .preferredColorScheme(palette.schemaImpose ?? apparenceSysteme.schema)
+        .onChange(of: fenetreVisible) { visible in
+            JournalAffichage.noter(fenetreVisible: visible)
+            ajusterSuspension()
+        }
+        // Etat de depart, pour le journal de l'affichage (rien ne change
+        // sinon : l'affichage part actif).
+        .onAppear {
+            JournalAffichage.noter(fenetreVisible: fenetreVisible)
+            ajusterSuspension()
+            demarrerMesureExplorateur()
+        }
+        .onReceive(explorateur.$phase) { phase in
+            if case .termine = phase { JournalAffichage.noterAnalyseTerminee() }
+        }
+    }
+
+    /// Arguments de lancement de `scripts/mesure-perf.sh --explorateur` :
+    /// `-onglet explorateur` ouvre cet onglet (ou tout autre par son nom de
+    /// cas, `espaceDisque` par exemple, pour les captures), `-analyseAuLancement
+    /// YES` lance la meme analyse que le bouton. Sans eux, rien ne change.
+    private func demarrerMesureExplorateur() {
+        let defauts = UserDefaults.standard
+        if let nom = defauts.string(forKey: "onglet"),
+           let cible = Onglet.allCases.first(where: { "\($0)" == nom }) { choisir(cible) }
+        if defauts.bool(forKey: "analyseAuLancement") {
+            explorateur.analyser()
+            JournalAffichage.noterAnalyseDemarree()
+        }
+    }
+
+    /// Masque sans detruire : l'onglet garde son etat et ses taches, mais ne
+    /// recoit ni clic, ni clavier, ni lecture d'ecran.
+    @ViewBuilder
+    private func onglet<Contenu: View>(_ cible: Onglet,
+                                       @ViewBuilder contenu: () -> Contenu) -> some View {
+        if ouverts.contains(cible) {
+            let actif = onglet == cible
+            contenu()
+                .opacity(actif ? 1 : 0)
+                .offset(y: actif ? 0 : 6)
+                .allowsHitTesting(actif)
+                .accessibilityHidden(!actif)
+                .disabled(!actif)
+                // Un onglet masque n'est pas a l'ecran : ses animations
+                // continues (squelettes) s'arretent comme fenetre cachee.
+                .environment(\.fenetreVisible, fenetreVisible && actif)
+        }
+    }
+
+    /// Changer d'onglet, le creer s'il est nouveau et reprendre ou suspendre
+    /// l'affichage dans la meme transaction : fait apres coup (`onChange`),
+    /// un rendu montrait une zone vide, ou la Surveillance avec l'instantane
+    /// du moment ou on l'avait quittee. Seul le changement d'onglet est
+    /// anime (fondu et leger glissement) : la reprise de l'affichage reste
+    /// hors de l'animation, les jauges n'ont pas a glisser pour autant.
+    ///
+    /// Un champ de texte de l'onglet quitte resterait sinon le premier
+    /// repondant : la frappe irait dans un filtre invisible et les fleches
+    /// de l'Explorateur resteraient bloquees.
+    private func choisir(_ nouveau: Onglet) {
+        if nouveau != onglet, let fenetre = NSApp.keyWindow, fenetre.firstResponder is NSText {
+            fenetre.makeFirstResponder(nil)
+        }
+        withAnimation(Mouvement.onglet(reduireAnimations)) {
+            ouverts.insert(nouveau)
+            onglet = nouveau
+        }
+        ajusterSuspension()
+    }
+
+    /// La collecte continue toujours ; seule la mise a jour de l'ecran
+    /// s'arrete quand personne ne peut la voir.
+    private func ajusterSuspension() {
+        sampler.affichageSuspendu = !(fenetreVisible && onglet == .surveillance)
+        JournalAffichage.noter(suspendu: sampler.affichageSuspendu)
+    }
+}
+
+/// Avec l'argument `-journalAffichage YES`, ecrit sur la sortie d'erreur
+/// chaque changement de la pause d'affichage (`affichage: suspendu` ou
+/// `affichage: actif`). `scripts/mesure-perf.sh` s'en sert pour refuser une
+/// mesure prise fenetre cachee, ou la consommation tombe d'elle-meme.
+@MainActor
+enum JournalAffichage {
+    private static let actif = UserDefaults.standard.bool(forKey: "journalAffichage")
+    private static var dernier: Bool?
+
+    static func noter(suspendu: Bool) {
+        guard actif, suspendu != dernier else { return }
+        dernier = suspendu
+        ecrire("affichage: \(suspendu ? "suspendu" : "actif")")
+    }
+
+    /// `fenetre: cachee` / `fenetre: visible` : sur l'Explorateur,
+    /// l'affichage de la Surveillance est toujours suspendu ; c'est la
+    /// visibilite de la fenetre qui dit si la mesure vaut quelque chose.
+    static func noter(fenetreVisible: Bool) {
+        ecrire("fenetre: \(fenetreVisible ? "visible" : "cachee")")
+    }
+
+    /// `analyse: demarree`, quand `-analyseAuLancement YES` l'a lancee :
+    /// le script y releve le temps CPU de depart.
+    static func noterAnalyseDemarree() {
+        ecrire("analyse: demarree")
+    }
+
+    /// `analyse: terminee`, quand l'Explorateur a fini son parcours.
+    static func noterAnalyseTerminee() {
+        ecrire("analyse: terminee")
+    }
+
+    private static func ecrire(_ ligne: String) {
+        guard actif else { return }
+        FileHandle.standardError.write(Data((ligne + "\n").utf8))
     }
 }
