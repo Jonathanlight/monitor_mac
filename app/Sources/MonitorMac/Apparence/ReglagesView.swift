@@ -23,12 +23,18 @@ struct ReglagesView: View {
     var body: some View {
         let reglages = self.reglages
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Apparence")
-                    .font(.title2.weight(.semibold))
-                Text("Le thème s'applique tout de suite à la fenêtre principale.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 14) {
+                LogoMonitor()
+                    .frame(width: 44, height: 44)
+                    .shadow(color: .black.opacity(0.15), radius: 3, y: 1.5)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Apparence")
+                        .font(.title2.weight(.semibold))
+                    Text("Le thème s'applique tout de suite à la fenêtre principale.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             VStack(alignment: .leading, spacing: 10) {

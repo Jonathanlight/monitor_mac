@@ -116,6 +116,9 @@ struct ContentView: View {
     /// moment-la, pas au lancement).
     @State private var ouverts: Set<Onglet> = [.surveillance]
     @State private var fenetreVisible = true
+    /// L'ecran de lancement a fini : il quitte alors la hierarchie, avec la
+    /// seule observation du `Sampler` faite hors de ses onglets.
+    @State private var lancementFini = false
     // Les reglages bruts, lus a chaque changement (y compris depuis la
     // fenetre des Reglages) ; `ReglagesApparence` y applique les replis.
     @AppStorage(ReglagesApparence.cleTheme) private var themeBrut: String?
@@ -155,6 +158,17 @@ struct ContentView: View {
                     ExplorateurView(modele: explorateur, ouvrirEspaceDisque: { choisir(.espaceDisque) })
                 }
                 onglet(.applications) { ApplicationsView(modele: desinstallation) }
+            }
+        }
+        // Le logo couvre la fenetre jusqu'a la premiere mesure (spec logo,
+        // decision 2), puis s'efface en fondu, sans fondu avec « Reduire les
+        // animations ».
+        .overlay {
+            if !lancementFini {
+                EcranLancement(sampler: sampler) {
+                    withAnimation(Mouvement.theme(reduireAnimations)) { lancementFini = true }
+                }
+                .transition(.opacity)
             }
         }
         .environment(\.palette, palette)

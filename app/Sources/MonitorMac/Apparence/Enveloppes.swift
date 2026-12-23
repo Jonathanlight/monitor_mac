@@ -129,14 +129,9 @@ private struct BarreLaterale: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(LinearGradient(colors: palette.degrade,
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 26, height: 26)
-                    .overlay(Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white))
-                    .shadow(color: palette.degrade[0].opacity(0.45), radius: 6, y: 2)
+                LogoMonitor()
+                    .frame(width: 24, height: 24)
+                    .shadow(color: .black.opacity(0.35), radius: 4, y: 1.5)
                 Text("Monitor")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.texte)
@@ -274,6 +269,14 @@ private struct OngletsCapsule: View {
         .padding(3)
         .background(Capsule().fill(palette.creux))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Le logo a gauche, hors de la mise en page : la capsule reste
+        // centree sur la fenetre.
+        .overlay(alignment: .leading) {
+            LogoMonitor()
+                .frame(width: 18, height: 18)
+                .padding(.leading, 14)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -288,6 +291,10 @@ private struct OngletsConsole: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                LogoMonitor()
+                    .frame(width: 18, height: 18)
+                    .padding(.trailing, 2)
+                    .accessibilityHidden(true)
                 Text("monitor@mac:~$")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(palette.secondaire)
