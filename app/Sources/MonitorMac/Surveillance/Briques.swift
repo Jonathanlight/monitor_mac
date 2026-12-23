@@ -538,7 +538,9 @@ struct SelecteurSegments<V: Hashable>: View {
     private func couleurTexte(_ actif: Bool) -> Color {
         guard actif else { return palette.secondaire }
         switch reglages.theme {
-        case .cartesSombres: return .white
+        // Le fond sur le degrade d'accent : le blanc y tombe sous 4,5:1 avec
+        // les trois accents (2,4:1 sur le cyan).
+        case .cartesSombres: return palette.fond
         case .clairEpure: return palette.texte
         case .consoleNeon: return palette.fond
         }
