@@ -198,11 +198,13 @@ struct ContentView: View {
     }
 
     /// Arguments de lancement de `scripts/mesure-perf.sh --explorateur` :
-    /// `-onglet explorateur` ouvre cet onglet, `-analyseAuLancement YES`
-    /// lance la meme analyse que le bouton. Sans eux, rien ne change.
+    /// `-onglet explorateur` ouvre cet onglet (ou tout autre par son nom de
+    /// cas, `espaceDisque` par exemple, pour les captures), `-analyseAuLancement
+    /// YES` lance la meme analyse que le bouton. Sans eux, rien ne change.
     private func demarrerMesureExplorateur() {
         let defauts = UserDefaults.standard
-        if defauts.string(forKey: "onglet") == "explorateur" { choisir(.explorateur) }
+        if let nom = defauts.string(forKey: "onglet"),
+           let cible = Onglet.allCases.first(where: { "\($0)" == nom }) { choisir(cible) }
         if defauts.bool(forKey: "analyseAuLancement") {
             explorateur.analyser()
             JournalAffichage.noterAnalyseDemarree()

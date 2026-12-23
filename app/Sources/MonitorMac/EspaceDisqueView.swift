@@ -2,46 +2,57 @@ import AppKit
 import MonitorApp
 import SwiftUI
 
-/// Onglet Espace disque : le volume en tete, puis une ligne par emplacement.
+/// Onglet Espace disque : la seule vue qui observe le modele.
 ///
-/// Une mesure manquante ne s'affiche jamais 0 : `nil` = indicateur, `.absent`
-/// = « Plus rien », `.accesRefuse` et `.illisible` disent leur cause. Chaque
-/// nettoyage se confirme en reprenant l'explication de l'entree et le montant
-/// recuperable connu.
+/// Elle construit la presentation (le volume en tete, puis une ligne par
+/// emplacement) et la passe, en valeur, a la vue du theme. Elle garde ce qui
+/// doit survivre a un changement de theme (« a mesure », la ligne a
+/// confirmer) et pose une seule fois le dialogue de nettoyage, que chaque
+/// theme declenche avec son propre bouton (spec étape 2 §4.2).
+///
+/// Une mesure manquante ne s'affiche jamais 0 : la presentation le dit
+/// (squelette, « Plus rien », refus, illisible). Chaque nettoyage se confirme
+/// en reprenant l'explication de l'entree et le montant recuperable connu.
 struct EspaceDisqueView: View {
     @ObservedObject var modele: EspaceDisqueModele
     /// Premiere apparition seulement : changer d'onglet ne relance pas la mesure.
     @State private var aMesure = false
-    @State private var aNettoyer: EspaceDisqueModele.Ligne?
+    @State private var aNettoyer: Emplacement.ID?
+
+    @Environment(\.reglagesApparence) private var reglages
 
     static let reglagesAccesComplet =
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
 
-    private static let nomVolume: String = {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        return (try? home.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "Disque"
-    }()
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            entete
-            List(modele.lignes) { ligne in
-                LigneView(ligne: ligne, modele: modele, demander: { aNettoyer = $0 })
+        let presentation = PresentationEspaceDisque(
+            lignes: modele.lignes, volume: modele.volume, noteVolume: modele.noteVolume,
+            mesureLe: modele.mesureLe, peutNettoyer: modele.peutNettoyer, maintenant: Date())
+        let actions = ActionsEspaceDisque(
+            mesurer: { Task { await modele.mesurerTout() } },
+            nettoyer: { aNettoyer = $0 },
+            afficher: afficher,
+            ouvrirReglages: {
+                if let url = Self.reglagesAccesComplet { NSWorkspace.shared.open(url) }
+            })
+        let cible = aNettoyer.flatMap { id in presentation.lignes.first { $0.id == id } }
+        Group {
+            switch reglages.theme {
+            case .cartesSombres: EspaceDisqueCartes(p: presentation, actions: actions)
+            case .clairEpure: EspaceDisqueClair(p: presentation, actions: actions)
+            case .consoleNeon: EspaceDisqueConsole(p: presentation, actions: actions)
             }
-            // Le fond du theme, pas celui, opaque, de la liste systeme (spec §5.8).
-            .scrollContentBackground(.hidden)
         }
-        .padding(.vertical)
         .task {
             guard !aMesure else { return }
             aMesure = true
             await modele.mesurerTout()
         }
         .confirmationDialog(
-            "Nettoyer « \(aNettoyer?.emplacement.libelle ?? "") » ?",
-            isPresented: Binding(get: { aNettoyer != nil }, set: { if !$0 { aNettoyer = nil } }),
+            "Nettoyer « \(cible?.libelle ?? "") » ?",
+            isPresented: Binding(get: { cible != nil }, set: { if !$0 { aNettoyer = nil } }),
             titleVisibility: .visible,
-            presenting: aNettoyer
+            presenting: cible
         ) { ligne in
             Button("Nettoyer", role: .destructive) {
                 let id = ligne.id
@@ -49,131 +60,77 @@ struct EspaceDisqueView: View {
             }
             Button("Annuler", role: .cancel) {}
         } message: { ligne in
-            Text(Self.texteConfirmation(ligne))
+            Text(ligne.messageConfirmation)
         }
     }
 
-    static func texteConfirmation(_ ligne: EspaceDisqueModele.Ligne) -> String {
-        var texte = ligne.emplacement.explication
-        if ligne.emplacement.action == .supprimerContenu {
-            // Recuperable = occupe pour ces entrees (spec 8.1) ; pas de mesure, pas de montant.
-            if case .octets(let n) = ligne.occupe { texte += " Espace libéré : \(formater(n))." }
-        } else if let r = ligne.recuperable {
-            let montant = formater(r)
-            texte += ligne.emplacement.partiel
-                ? " Récupérable : une partie de \(montant)."
-                : " Récupérable : \(montant)."
-        } else if ligne.emplacement.partiel {
-            texte += " Une partie seulement sera récupérée."
-        }
-        return texte
+    private func afficher(_ id: Emplacement.ID) {
+        guard let ligne = modele.lignes.first(where: { $0.id == id }) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(ligne.emplacement.racines)
     }
+}
 
-    private var entete: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(Self.nomVolume).font(.headline)
-                Spacer()
-                Button("Mesurer à nouveau") { Task { await modele.mesurerTout() } }
-            }
-            if let v = modele.volume, v.total > 0 {
-                ProgressView(value: Double(v.total - v.libre), total: Double(v.total))
-                Text("\(formater(v.libre)) libres sur \(formater(v.total))")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text("Espace du volume inconnu").font(.caption).foregroundStyle(.secondary)
-            }
-            if let note = modele.noteVolume {
-                Text(note).font(.caption).foregroundStyle(.orange)
-            }
-        }
-        .padding(.horizontal)
+/// Ce que les vues de theme peuvent declencher ; la logique et les textes
+/// des dialogues restent dans le conteneur.
+struct ActionsEspaceDisque {
+    let mesurer: () -> Void
+    /// Demande la confirmation du nettoyage de cette ligne.
+    let nettoyer: (Emplacement.ID) -> Void
+    let afficher: (Emplacement.ID) -> Void
+    let ouvrirReglages: () -> Void
+}
+
+// MARK: Mise en forme commune aux trois themes
+
+extension PresentationEspaceDisque.EnteteVolume {
+    /// Pourcentage occupe, arrondi par defaut (un disque plein a 99,6 % ne
+    /// s'ecrit pas « 100 % ») ; nil si le total est inconnu.
+    var pourcentage: String? {
+        fraction.map { "\(Int((max(0, min(1, $0)) * 100).rounded(.down))) %" }
     }
+}
 
-    private struct LigneView: View {
-        let ligne: EspaceDisqueModele.Ligne
-        let modele: EspaceDisqueModele
-        let demander: (EspaceDisqueModele.Ligne) -> Void
-
-        var body: some View {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ligne.emplacement.libelle)
-                    Text(ligne.emplacement.explication)
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let message = ligne.message {
-                        Text(message).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    taille
-                    if let r = ligne.recuperable, case .octets? = ligne.occupe {
-                        Text("récupérable : \(formater(r))")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if ligne.emplacement.partiel {
-                        Text("une partie seulement").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                pastille
-                bouton
-            }
-            .padding(.vertical, 2)
-        }
-
-        @ViewBuilder private var taille: some View {
-            switch ligne.occupe {
-            case nil:
-                ProgressView().controlSize(.small)
-            case .octets(let n)?:
-                Text(formater(n)).monospacedDigit()
-            case .absent?:
-                Text("Plus rien à cet emplacement").font(.caption).foregroundStyle(.secondary)
-            case .accesRefuse?:
-                Text("Accès refusé par macOS").font(.caption).foregroundStyle(.orange)
-            case .illisible?:
-                Text("Taille inconnue").font(.caption).foregroundStyle(.orange)
-            }
-        }
-
-        private var pastille: some View {
-            let (texte, couleur): (String, Color) = switch ligne.emplacement.risque {
-            case .sur: ("sûr", .green)
-            case .aVerifier: ("à vérifier", .orange)
-            case .lectureSeule: ("lecture seule", .gray)
-            }
-            return Text(texte)
-                .font(.caption2)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(couleur.opacity(0.2), in: Capsule())
-        }
-
-        @ViewBuilder private var bouton: some View {
-            if ligne.emplacement.action == .afficherDansFinder {
-                Button("Afficher") {
-                    NSWorkspace.shared.activateFileViewerSelecting(ligne.emplacement.racines)
-                }
-            } else if ligne.occupe == .accesRefuse {
-                Button("Réglages…") {
-                    if let url = EspaceDisqueView.reglagesAccesComplet { NSWorkspace.shared.open(url) }
-                }
-            } else if ligne.occupe == .absent {
-                EmptyView()
-            } else if ligne.actionEnCours {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Nettoyer") { demander(ligne) }
-                    .disabled(!modele.peutNettoyer(ligne.id))
-            }
+extension PresentationEspaceDisque.TotalRecuperable {
+    /// Le montant tel qu'il s'ecrit apres « Récupérable repéré » ; nil sans
+    /// total (rien de connu) ou pendant la mesure (squelette, pas de chiffre).
+    var montant: String? {
+        switch self {
+        case .aucun, .enMesure: return nil
+        case .exact(let t): return t
+        case .auMoins(let t): return "au moins \(t)"
         }
     }
 }
 
-/// Meme rendu que les messages du modele (unites decimales, jamais « Zero »).
-private func formater(_ octets: Int64) -> String {
-    let f = ByteCountFormatter()
-    f.countStyle = .file
-    f.allowsNonnumericFormatting = false
-    return f.string(fromByteCount: octets)
+extension Palette {
+    /// Couleur du message d'un nettoyage selon son issue ; secondaire sans
+    /// statut. Les trois tiennent 4,5:1 sur le fond et la surface.
+    func couleur(_ statut: StatutNettoyage?) -> Color {
+        switch statut {
+        case nil: return secondaire
+        case .succes: return normal
+        case .succesPartiel: return attention
+        case .echec: return critique
+        }
+    }
+
+    /// Couleur de la pastille de risque.
+    func couleur(_ risque: PresentationEspaceDisque.RisqueAffiche) -> Color {
+        switch risque {
+        case .sur: return normal
+        case .aVerifier: return tendu
+        case .lectureSeule: return secondaire
+        }
+    }
+}
+
+extension StatutNettoyage {
+    /// Symbole devant le message d'un nettoyage (A et B).
+    var symbole: String {
+        switch self {
+        case .succes: return "checkmark.circle.fill"
+        case .succesPartiel: return "exclamationmark.triangle.fill"
+        case .echec: return "xmark.octagon.fill"
+        }
+    }
 }

@@ -77,8 +77,11 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         public let message: String?
         public let statut: StatutNettoyage?
         public let taille: TexteTaille
-        /// « récupérable : X », seulement si l'occupe est mesure en octets.
-        public let recuperable: String?
+        /// Montant recuperable seul (« X »), seulement si l'occupe est mesure
+        /// en octets : la colonne RECUP. de la console l'ecrit sans libelle.
+        public let montantRecuperable: String?
+        /// « récupérable : X », dans les memes conditions.
+        public var recuperable: String? { montantRecuperable.map { "récupérable : \($0)" } }
         /// « une partie seulement ».
         public let partiel: Bool
         public let risque: RisqueAffiche
@@ -111,7 +114,7 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
                 message: l.message,
                 statut: l.statut,
                 taille: Self.taille(l.occupe),
-                recuperable: Self.texteRecuperable(l),
+                montantRecuperable: Self.montantRecuperable(l),
                 partiel: l.emplacement.partiel,
                 risque: Self.risque(l.emplacement.risque),
                 fractionBarre: fraction,
@@ -183,9 +186,9 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         }
     }
 
-    private static func texteRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
+    private static func montantRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
         guard let r = l.recuperable, case .octets? = l.occupe else { return nil }
-        return "récupérable : \(EspaceDisqueModele.formater(r))"
+        return EspaceDisqueModele.formater(r)
     }
 
     private static func risque(_ r: Risque) -> RisqueAffiche {

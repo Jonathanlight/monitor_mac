@@ -149,12 +149,14 @@ final class PresentationEspaceDisqueTests: XCTestCase {
             ligne(emplacement("d"), occupe: .octets(go)),
         ])
         XCTAssertEqual(p.lignes[0].recuperable, "récupérable : \(EspaceDisqueModele.formater(go))")
+        XCTAssertEqual(p.lignes[0].montantRecuperable, EspaceDisqueModele.formater(go))
         XCTAssertTrue(p.lignes[0].partiel)
         XCTAssertEqual(p.lignes[0].risque, .aVerifier)
         XCTAssertEqual(p.lignes[1].risque, .lectureSeule)
         XCTAssertEqual(p.lignes[2].risque, .sur)
         // Pas de montant si l'occupe n'est pas mesure en octets.
         XCTAssertNil(p.lignes[2].recuperable)
+        XCTAssertNil(p.lignes[2].montantRecuperable)
         XCTAssertNil(p.lignes[3].recuperable)
         XCTAssertFalse(p.lignes[3].partiel)
     }
