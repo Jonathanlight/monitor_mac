@@ -16,6 +16,8 @@ traces.
 ![Aucune dépendance](https://img.shields.io/badge/d%C3%A9pendances-aucune-3DDC97)
 ![Tests](https://img.shields.io/badge/tests-581-3DDC97)
 
+[**⬇ Télécharger Monitor Mac 1.0**](https://github.com/Jonathanlight/monitor_mac/releases/latest)
+
 <img src="docs/captures/cartesSombres-surveillance.jpg" width="820" alt="Onglet Surveillance, thème Cartes sombres">
 
 </div>
@@ -126,7 +128,8 @@ clignotant) s'arrêtent d'elles-mêmes quand la fenêtre est cachée ou quand
 
 ## Installation
 
-1. Télécharger `Monitor-Mac-1.0.dmg` (ou le construire, voir plus bas).
+1. Télécharger **[Monitor-Mac-1.0.dmg](https://github.com/Jonathanlight/monitor_mac/releases/latest)**
+   depuis la dernière release (ou le construire, voir plus bas).
 2. Ouvrir l'image disque et glisser **Monitor Mac** sur **Applications**.
 3. Au premier lancement, faire **clic droit sur l'app → Ouvrir → Ouvrir**.
 
