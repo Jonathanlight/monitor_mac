@@ -1,3 +1,4 @@
+import AppKit
 import MonitorApp
 import MonitorCore
 import SwiftUI
@@ -181,10 +182,34 @@ struct ContentView: View {
         // `.preferredColorScheme`, qui s'etendait aux Reglages et ne revenait
         // pas toujours au systeme une fois remis a `nil`.
         .background(ObservateurVisibilite(apparence: palette.schemaImpose) { fenetreVisible = $0 })
-        .onChange(of: fenetreVisible) { _ in ajusterSuspension() }
+        .onChange(of: fenetreVisible) { visible in
+            JournalAffichage.noter(fenetreVisible: visible)
+            ajusterSuspension()
+        }
         // Etat de depart, pour le journal de l'affichage (rien ne change
         // sinon : l'affichage part actif).
-        .onAppear { ajusterSuspension() }
+        .onAppear {
+            JournalAffichage.noter(fenetreVisible: fenetreVisible)
+            ajusterSuspension()
+            demarrerMesureExplorateur()
+        }
+        .onReceive(explorateur.$phase) { phase in
+            if case .termine = phase { JournalAffichage.noterAnalyseTerminee() }
+        }
+    }
+
+    /// Arguments de lancement de `scripts/mesure-perf.sh --explorateur` :
+    /// `-onglet explorateur` ouvre cet onglet (ou tout autre par son nom de
+    /// cas, `espaceDisque` par exemple, pour les captures), `-analyseAuLancement
+    /// YES` lance la meme analyse que le bouton. Sans eux, rien ne change.
+    private func demarrerMesureExplorateur() {
+        let defauts = UserDefaults.standard
+        if let nom = defauts.string(forKey: "onglet"),
+           let cible = Onglet.allCases.first(where: { "\($0)" == nom }) { choisir(cible) }
+        if defauts.bool(forKey: "analyseAuLancement") {
+            explorateur.analyser()
+            JournalAffichage.noterAnalyseDemarree()
+        }
     }
 
     /// Masque sans detruire : l'onglet garde son etat et ses taches, mais ne
@@ -212,7 +237,14 @@ struct ContentView: View {
     /// du moment ou on l'avait quittee. Seul le changement d'onglet est
     /// anime (fondu et leger glissement) : la reprise de l'affichage reste
     /// hors de l'animation, les jauges n'ont pas a glisser pour autant.
+    ///
+    /// Un champ de texte de l'onglet quitte resterait sinon le premier
+    /// repondant : la frappe irait dans un filtre invisible et les fleches
+    /// de l'Explorateur resteraient bloquees.
     private func choisir(_ nouveau: Onglet) {
+        if nouveau != onglet, let fenetre = NSApp.keyWindow, fenetre.firstResponder is NSText {
+            fenetre.makeFirstResponder(nil)
+        }
         withAnimation(Mouvement.onglet(reduireAnimations)) {
             ouverts.insert(nouveau)
             onglet = nouveau
@@ -240,6 +272,29 @@ enum JournalAffichage {
     static func noter(suspendu: Bool) {
         guard actif, suspendu != dernier else { return }
         dernier = suspendu
-        FileHandle.standardError.write(Data("affichage: \(suspendu ? "suspendu" : "actif")\n".utf8))
+        ecrire("affichage: \(suspendu ? "suspendu" : "actif")")
+    }
+
+    /// `fenetre: cachee` / `fenetre: visible` : sur l'Explorateur,
+    /// l'affichage de la Surveillance est toujours suspendu ; c'est la
+    /// visibilite de la fenetre qui dit si la mesure vaut quelque chose.
+    static func noter(fenetreVisible: Bool) {
+        ecrire("fenetre: \(fenetreVisible ? "visible" : "cachee")")
+    }
+
+    /// `analyse: demarree`, quand `-analyseAuLancement YES` l'a lancee :
+    /// le script y releve le temps CPU de depart.
+    static func noterAnalyseDemarree() {
+        ecrire("analyse: demarree")
+    }
+
+    /// `analyse: terminee`, quand l'Explorateur a fini son parcours.
+    static func noterAnalyseTerminee() {
+        ecrire("analyse: terminee")
+    }
+
+    private static func ecrire(_ ligne: String) {
+        guard actif else { return }
+        FileHandle.standardError.write(Data((ligne + "\n").utf8))
     }
 }

@@ -97,7 +97,7 @@ concepteur*, fidèle aux maquettes et à la barre actuelle de l'Explorateur.
 - **Ajouts en lecture seule aux modèles, autorisés** s'ils ne changent aucun
   comportement : le statut du dernier nettoyage d'une ligne (succès, échec,
   succès partiel) posé là où le message est construit, et la date de la
-  dernière mesure complète d'Espace disque (« mesuré il y a … »). Tests à
+  dernière mesure complète d'Espace disque, affichée comme une heure (« mesuré à 14 h 32 ») : un âge relatif demanderait une horloge, interdite au repos (§4.6), ou deviendrait faux (décision de la revue finale). Tests à
   l'appui.
 - **Feuille node_modules, bilan de désinstallation, états vides** (accueil de
   l'Explorateur, « Choisissez une application. ») : dans le style de chaque
