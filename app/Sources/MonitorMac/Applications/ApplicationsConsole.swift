@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Applications du theme C, « Console néon » (maquette C, spec étape 2
@@ -43,13 +44,13 @@ private struct ColonneListe: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text("filtre>")
+                Text(tr("filtre>", "filter>"))
                     .foregroundStyle(palette.secondaire)
                     .accessibilityHidden(true)
                 TextField(TextesApplications.rechercher, text: filtre)
                     .textFieldStyle(.plain)
                     .foregroundStyle(palette.texte)
-                BoutonConsole(titre: "[relire]", libelle: TextesApplications.relire, principal: false,
+                BoutonConsole(titre: tr("[relire]", "[reload]"), libelle: TextesApplications.relire, principal: false,
                               action: actions.relire)
                     .help(TextesApplications.relire)
                     .disabled(p.enCours)
@@ -281,7 +282,7 @@ private struct CorpsConsole: View {
                         .accessibilityElement(children: .combine)
                     }
                     if d.boutonAccesComplet {
-                        BoutonConsole(titre: "[accès complet au disque…]", libelle: TextesApplications.accesComplet,
+                        BoutonConsole(titre: tr("[accès complet au disque…]", "[full disk access…]"), libelle: TextesApplications.accesComplet,
                                       principal: false, action: actions.ouvrirReglagesAcces)
                             .padding(.top, 2)
                     }
@@ -420,7 +421,7 @@ private struct PiedConsole: View {
                         .foregroundStyle(palette.texte)
                 }
                 Spacer(minLength: 8)
-                BoutonConsole(titre: "[désinstaller…]", libelle: TextesApplications.desinstaller,
+                BoutonConsole(titre: tr("[désinstaller…]", "[uninstall…]"), libelle: TextesApplications.desinstaller,
                               principal: true, couleur: palette.critique, action: actions.desinstaller)
                     .disabled(!d.peutDesinstaller)
             }

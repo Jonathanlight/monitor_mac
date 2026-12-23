@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Espace disque du theme A, « Cartes sombres » (maquette A, spec étape 2
@@ -63,11 +64,11 @@ private struct CarteVolume: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(palette.secondaire)
                     } else {
-                        Text("\(volume.libre) libres")
+                        Text(tr("\(volume.libre) libres", "\(volume.libre) free"))
                             .font(.system(size: 22, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(palette.texte)
-                        Text("sur \(volume.total) · \(volume.occupe) occupés")
+                        Text(tr("sur \(volume.total) · \(volume.occupe) occupés", "of \(volume.total) · \(volume.occupe) used"))
                             .font(.system(size: 11.5))
                             .monospacedDigit()
                             .foregroundStyle(palette.secondaire)
@@ -101,13 +102,13 @@ private struct LigneRecuperable: View {
     var body: some View {
         if recuperable == .enMesure {
             HStack(spacing: 6) {
-                Text("Récupérable repéré :")
+                Text(tr("Récupérable repéré :", "Reclaimable found:"))
                 Squelette(style: .reflet).frame(width: 64, height: 11)
             }
             .font(.system(size: 11.5))
             .foregroundStyle(palette.secondaire)
         } else if let montant = recuperable.montant {
-            (Text("Récupérable repéré : ") + Text(montant).bold().foregroundColor(palette.texte))
+            (Text(tr("Récupérable repéré : ", "Reclaimable found: ")) + Text(montant).bold().foregroundColor(palette.texte))
                 .font(.system(size: 11.5))
                 .monospacedDigit()
                 .foregroundStyle(palette.secondaire)
@@ -123,7 +124,7 @@ private struct CarteMesure: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BoutonCartes(titre: "Mesurer à nouveau", principal: true, action: mesurer)
+            BoutonCartes(titre: tr("Mesurer à nouveau", "Measure Again"), principal: true, action: mesurer)
             // Heure absolue de la mesure : juste sans horloge, sans travail
             // periodique au repos (ruling E10).
             if let heure {
@@ -183,7 +184,7 @@ private struct LigneCartes: View {
                         Text(r).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(palette.secondaire)
                     }
                     if ligne.partiel {
-                        Text("une partie seulement").font(.system(size: 10.5)).foregroundStyle(palette.secondaire)
+                        Text(tr("une partie seulement", "only part of it")).font(.system(size: 10.5)).foregroundStyle(palette.secondaire)
                     }
                 }
                 .multilineTextAlignment(.trailing)
@@ -281,9 +282,9 @@ private struct ActionCartes: View {
     var body: some View {
         switch ligne.action {
         case .afficher:
-            BoutonCartes(titre: "Afficher", principal: false) { actions.afficher(ligne.id) }
+            BoutonCartes(titre: tr("Afficher", "Show"), principal: false) { actions.afficher(ligne.id) }
         case .reglages:
-            BoutonCartes(titre: "Réglages…", principal: false, action: actions.ouvrirReglages)
+            BoutonCartes(titre: tr("Réglages…", "Settings…"), principal: false, action: actions.ouvrirReglages)
         case .aucune:
             Color.clear.frame(height: 1)
         case .enCours:
@@ -291,7 +292,7 @@ private struct ActionCartes: View {
         case .nettoyer(let actif):
             // Suppression definitive, sans Corbeille : teinte critique comme
             // les autres actions destructrices (rulings E8, E9).
-            BoutonCartes(titre: "Nettoyer", principal: false, destructif: true) { actions.nettoyer(ligne.id) }
+            BoutonCartes(titre: tr("Nettoyer", "Clean"), principal: false, destructif: true) { actions.nettoyer(ligne.id) }
                 .disabled(!actif)
         }
     }

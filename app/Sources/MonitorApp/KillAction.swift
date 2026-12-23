@@ -374,30 +374,39 @@ extension KillAction.Refus {
             // l'instantane lui est passe par le sampler, a sa propre cadence :
             // annoncer un rafraichissement au passe compose etait le meme
             // defaut, une phrase plus forte que ce qui s'est produit.
-            return "Ce PID a été réattribué à un autre processus depuis l'affichage. "
-                 + "Rien n'a été arrêté ; la liste se remettra à jour au prochain relevé."
+            return tr("Ce PID a été réattribué à un autre processus depuis l'affichage. "
+                    + "Rien n'a été arrêté ; la liste se remettra à jour au prochain relevé.",
+                      "This PID has been reassigned to another process since it was displayed. "
+                    + "Nothing was stopped; the list will update at the next measurement.")
         case .disparu:
-            return "Ce processus s'est déjà terminé."
+            return tr("Ce processus s'est déjà terminé.", "This process has already ended.")
         case .protege:
-            return "Processus protégé : son arrêt casserait la session ou le système."
+            return tr("Processus protégé : son arrêt casserait la session ou le système.",
+                      "Protected process: stopping it would break your session or the system.")
         case .nonPossede:
             // Seul chemin : le controle `isOwned`, avant tout signal, sur une
             // identite verifiee juste avant. Le PID est donc encore le bon, et
             // le conseil est sain — c'est meme le seul recours utile.
-            return "Ce processus ne vous appartient pas. "
-                 + "Pour l'arrêter depuis un terminal : sudo kill \(pid)"
+            return tr("Ce processus ne vous appartient pas. "
+                    + "Pour l'arrêter depuis un terminal : sudo kill \(pid)",
+                      "This process doesn’t belong to you. "
+                    + "To stop it from a terminal: sudo kill \(pid)")
         case .refuseParLeNoyau:
             // Ici, surtout pas `sudo kill` : la cause probable de l'EPERM est
             // un PID reattribue a un processus root, et elever les privileges
             // ferait reussir a la main ce que ce refus vient d'empecher. La
             // phrase ne revendique aucune issue non plus : sur le chemin
             // SIGKILL, notre SIGTERM est deja parti.
-            return "Le système a refusé le signal : ce PID n'est plus à votre portée "
-                 + "et a pu être réattribué à un autre processus. "
-                 + "L'issue de l'arrêt est inconnue. "
-                 + "Vérifiez d'abord à qui appartient ce PID : ps -p \(pid)"
+            return tr("Le système a refusé le signal : ce PID n'est plus à votre portée "
+                    + "et a pu être réattribué à un autre processus. "
+                    + "L'issue de l'arrêt est inconnue. "
+                    + "Vérifiez d'abord à qui appartient ce PID : ps -p \(pid)",
+                      "The system refused the signal: this PID is no longer within your reach "
+                    + "and may have been reassigned to another process. "
+                    + "The outcome of the stop is unknown. "
+                    + "First check who owns this PID: ps -p \(pid)")
         case .soiMeme:
-            return "C'est le processus de cette application."
+            return tr("C'est le processus de cette application.", "This is the app’s own process.")
         case .verificationImpossible:
             // Ce refus a quatre sites de retour, et un seul est anterieur a
             // tout signal. Sur les trois autres — `kill` qui rend une erreur
@@ -408,9 +417,12 @@ extension KillAction.Refus {
             // La phrase ci-dessous reste vraie que le signal soit parti ou
             // non : elle ne revendique aucune issue, ce qui est exactement ce
             // que ce refus signifie.
-            return "Impossible de vérifier l'identité de ce processus : "
-                 + "l'arrêt a été interrompu et son issue est inconnue. "
-                 + "Vérifiez la liste au prochain relevé."
+            return tr("Impossible de vérifier l'identité de ce processus : "
+                    + "l'arrêt a été interrompu et son issue est inconnue. "
+                    + "Vérifiez la liste au prochain relevé.",
+                      "Can’t verify the identity of this process: "
+                    + "the stop was interrupted and its outcome is unknown. "
+                    + "Check the list at the next measurement.")
         }
     }
 }

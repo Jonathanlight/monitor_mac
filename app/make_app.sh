@@ -22,8 +22,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BUILD_DIR/MonitorMac" "$APP/Contents/MacOS/MonitorMac"
 
 # La region de developpement et la liste des langues disent a AppKit que
-# l'application est en francais : sans elles, les menus qu'il fournit
-# (Reglages…, Quitter Monitor Mac) restaient en anglais.
+# l'application existe en francais et en anglais : il fournit ses menus
+# (Reglages…, Quitter Monitor Mac) dans celle des deux que retient macOS.
 #
 # L'identifiant de bundle n'est pas cosmetique : les notifications du jalon 3
 # en dependent, et elles ne partent pas depuis un binaire nu.
@@ -36,10 +36,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key>              <string>Monitor Mac</string>
     <key>CFBundleDisplayName</key>       <string>Monitor Mac</string>
     <key>CFBundleDevelopmentRegion</key> <string>fr</string>
-    <key>CFBundleLocalizations</key>     <array><string>fr</string></array>
+    <key>CFBundleLocalizations</key>     <array><string>fr</string><string>en</string></array>
     <key>CFBundleIdentifier</key>        <string>local.monitormac</string>
-    <key>CFBundleVersion</key>           <string>2</string>
-    <key>CFBundleShortVersionString</key><string>1.1</string>
+    <key>CFBundleVersion</key>           <string>3</string>
+    <key>CFBundleShortVersionString</key><string>1.2</string>
     <key>CFBundleExecutable</key>        <string>MonitorMac</string>
     <key>CFBundleIconFile</key>          <string>AppIcon</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
@@ -51,6 +51,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+# Message d'autorisation d'acces au Finder dans chaque langue : macOS le
+# prend dans le dossier .lproj de la langue retenue pour l'app.
+mkdir -p "$APP/Contents/Resources/fr.lproj" "$APP/Contents/Resources/en.lproj"
+cat > "$APP/Contents/Resources/fr.lproj/InfoPlist.strings" <<'STRINGS'
+"NSAppleEventsUsageDescription" = "Monitor Mac demande au Finder de mettre à la Corbeille les fichiers système d'une application que vous désinstallez.";
+STRINGS
+cat > "$APP/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
+"NSAppleEventsUsageDescription" = "Monitor Mac asks the Finder to move to the Trash the system files of an app you uninstall.";
+STRINGS
 
 # Icone : le logo est reduit a chaque taille que macOS attend (@1x et @2x),
 # puis iconutil les assemble en .icns. Avant codesign, car les ressources

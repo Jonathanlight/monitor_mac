@@ -1,5 +1,6 @@
 import AppKit
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Onglet Explorateur : la seule vue qui observe le modele.
@@ -24,6 +25,7 @@ struct ExplorateurView: View {
     @State private var feuilleNodeModules = false
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
     @Environment(\.palette) private var palette
     /// Faux quand l'onglet est masque : le clavier ne va qu'a l'onglet affiche.
     @Environment(\.isEnabled) private var actif
@@ -50,6 +52,8 @@ struct ExplorateurView: View {
             case .consoleNeon: ExplorateurConsole(p: p, selection: selection, actions: actions)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .background(ClavierListe(actif: actif && p.phase != .accueil) { toucher($0, p) })
         .confirmationDialog(
             titreDialogue,
@@ -57,16 +61,17 @@ struct ExplorateurView: View {
             titleVisibility: .visible,
             presenting: aJeter
         ) { id in
-            Button("Mettre à la Corbeille", role: .destructive) {
+            Button(tr("Mettre à la Corbeille", "Move to Trash"), role: .destructive) {
                 Task {
                     await modele.jeter(id)
                     // Retire de l'arbre : la selection ne doit pas rester sur une ligne disparue.
                     if modele.courant?.enfants.contains(where: { $0.id == id }) != true { selection = nil }
                 }
             }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler", "Cancel"), role: .cancel) {}
         } message: { _ in
-            Text("L'espace ne sera libéré qu'en vidant la Corbeille.")
+            Text(tr("L'espace ne sera libéré qu'en vidant la Corbeille.",
+                    "The space is only freed once you empty the Trash."))
         }
         .onChange(of: modele.courant?.id) { _ in selection = nil }
         .sheet(isPresented: $feuilleNodeModules) {
@@ -193,23 +198,31 @@ struct ActionsExplorateur {
 // MARK: Textes communs aux trois themes
 
 enum TextesExplorateur {
-    static let titreAccueil = "Explorateur de disque"
-    static let texteAccueil = "Le parcours de votre dossier personnel peut durer plusieurs minutes. "
+    static var titreAccueil: String { tr("Explorateur de disque", "Disk Explorer") }
+    static var texteAccueil: String {
+        tr("Le parcours de votre dossier personnel peut durer plusieurs minutes. "
         + "macOS peut vous demander l'accès au Bureau, aux Documents et aux Téléchargements, "
-        + "ou aux données d'autres apps."
-    static let analyserDossier = "Analyser mon dossier personnel"
-    static let accesComplet = "Accès complet au disque…"
-    static let arreter = "Arrêter"
-    static let analyserANouveau = "Analyser à nouveau"
-    static let interrompue = "Analyse interrompue : les tailles affichées sont partielles."
-    static let selectionnez = "Sélectionnez un élément."
-    static let afficherFinder = "Afficher dans le Finder"
-    static let corbeille = "Mettre à la Corbeille"
-    static let gere = "Géré dans Espace disque"
-    static let ouvrirEspaceDisque = "Ouvrir Espace disque"
-    static let incomplet = "incomplet"
+        + "ou aux données d'autres apps.",
+           "Scanning your home folder can take several minutes. "
+        + "macOS may ask for access to your Desktop, Documents and Downloads, "
+        + "or to other apps’ data.")
+    }
+    static var analyserDossier: String { tr("Analyser mon dossier personnel", "Scan My Home Folder") }
+    static var accesComplet: String { tr("Accès complet au disque…", "Full Disk Access…") }
+    static var arreter: String { tr("Arrêter", "Stop") }
+    static var analyserANouveau: String { tr("Analyser à nouveau", "Scan Again") }
+    static var interrompue: String {
+        tr("Analyse interrompue : les tailles affichées sont partielles.",
+           "Scan interrupted: the sizes shown are partial.")
+    }
+    static var selectionnez: String { tr("Sélectionnez un élément.", "Select an item.") }
+    static var afficherFinder: String { tr("Afficher dans le Finder", "Show in Finder") }
+    static var corbeille: String { tr("Mettre à la Corbeille", "Move to Trash") }
+    static var gere: String { tr("Géré dans Espace disque", "Managed in Disk Space") }
+    static var ouvrirEspaceDisque: String { tr("Ouvrir Espace disque", "Open Disk Space") }
+    static var incomplet: String { tr("incomplet", "incomplete") }
     /// Libelle VoiceOver du bouton qui descend dans un dossier.
-    static let ouvrir = "Ouvrir"
+    static var ouvrir: String { tr("Ouvrir", "Open") }
 }
 
 extension PresentationExplorateur.Phase {
@@ -269,8 +282,10 @@ private struct NodeModulesSheet: View {
             Text("node_modules")
                 .font(police(20, .bold))
                 .foregroundStyle(palette.texte)
-            Text("Dépendances de vos projets, retéléchargées par npm install (ou yarn, pnpm, bun). "
-                 + "Les node_modules des outils installés ne sont pas listés.")
+            Text(tr("Dépendances de vos projets, retéléchargées par npm install (ou yarn, pnpm, bun). "
+                    + "Les node_modules des outils installés ne sont pas listés.",
+                    "Your projects’ dependencies, re-downloaded by npm install (or yarn, pnpm, bun). "
+                    + "node_modules folders of installed tools aren’t listed."))
                 .font(police(12))
                 .foregroundStyle(palette.secondaire)
                 .fixedSize(horizontal: false, vertical: true)
@@ -290,8 +305,8 @@ private struct NodeModulesSheet: View {
                                     .foregroundStyle(palette.texte)
                             }
                             .accessibilityElement(children: .combine)
-                            BoutonFeuille(titre: "Afficher", role: .secondaire) { afficher(ligne.id) }
-                            BoutonFeuille(titre: "Mettre à la Corbeille", role: .destructif) {
+                            BoutonFeuille(titre: tr("Afficher", "Show"), role: .secondaire) { afficher(ligne.id) }
+                            BoutonFeuille(titre: tr("Mettre à la Corbeille", "Move to Trash"), role: .destructif) {
                                 titreDialogue = ligne.titreConfirmation
                                 demande = .un(ligne.id)
                             }
@@ -318,13 +333,13 @@ private struct NodeModulesSheet: View {
             }
             HStack(spacing: 8) {
                 if enCours { ProgressView().controlSize(.small) }
-                BoutonFeuille(titre: "Tout mettre à la Corbeille", role: .destructif) {
+                BoutonFeuille(titre: tr("Tout mettre à la Corbeille", "Move All to Trash"), role: .destructif) {
                     titreDialogue = f.titreToutConfirmation
                     demande = .tout
                 }
                 .disabled(enCours || !f.toutActif)
                 Spacer()
-                BoutonFeuille(titre: "Fermer", role: .principal, action: fermer)
+                BoutonFeuille(titre: tr("Fermer", "Close"), role: .principal, action: fermer)
                     .keyboardShortcut(.cancelAction)
                     .disabled(enCours)
             }
@@ -339,7 +354,8 @@ private struct NodeModulesSheet: View {
             titleVisibility: .visible,
             presenting: demande
         ) { demande in
-            Button(demande == .tout ? "Tout mettre à la Corbeille" : "Mettre à la Corbeille", role: .destructive) {
+            Button(demande == .tout ? tr("Tout mettre à la Corbeille", "Move All to Trash")
+                                 : tr("Mettre à la Corbeille", "Move to Trash"), role: .destructive) {
                 enCours = true
                 Task {
                     switch demande {
@@ -349,9 +365,10 @@ private struct NodeModulesSheet: View {
                     enCours = false
                 }
             }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler", "Cancel"), role: .cancel) {}
         } message: { _ in
-            Text("L'espace ne sera libéré qu'en vidant la Corbeille.")
+            Text(tr("L'espace ne sera libéré qu'en vidant la Corbeille.",
+                    "The space is only freed once you empty the Trash."))
         }
     }
 

@@ -23,6 +23,7 @@ struct SurveillanceView: View {
     @ObservedObject var etat: EtatSurveillance
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
 
     var body: some View {
         // `nil` avant le premier instantane : les compteurs CPU ont besoin
@@ -46,8 +47,10 @@ struct SurveillanceView: View {
                 SurveillanceConsole(presentation: presentation, echecSansMesure: echecSansMesure, etat: etat)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .confirmationDialog(
-            "Arrêter ce processus ?",
+            tr("Arrêter ce processus ?", "Stop this process?"),
             isPresented: Binding(
                 get: { etat.cibleArret != nil },
                 set: { present in if !present { etat.cibleArret = nil } }
@@ -55,13 +58,16 @@ struct SurveillanceView: View {
             titleVisibility: .visible,
             presenting: etat.cibleArret
         ) { cible in
-            Button("Arrêter \(cible.name) (PID \(cible.pid))", role: .destructive) {
+            Button(tr("Arrêter \(cible.name) (PID \(cible.pid))", "Stop \(cible.name) (PID \(cible.pid))"),
+                   role: .destructive) {
                 Task { await etat.lancerArret(cible) }
             }
-            Button("Annuler", role: .cancel) { etat.cibleArret = nil }
+            Button(tr("Annuler", "Cancel"), role: .cancel) { etat.cibleArret = nil }
         } message: { cible in
-            Text("Envoie un signal d'arrêt à \(cible.name) (PID \(cible.pid)). "
-                 + "Si le processus ne répond pas sous 3 secondes, l'arrêt est forcé.")
+            Text(tr("Envoie un signal d'arrêt à \(cible.name) (PID \(cible.pid)). "
+                    + "Si le processus ne répond pas sous 3 secondes, l'arrêt est forcé.",
+                    "Sends a stop signal to \(cible.name) (PID \(cible.pid)). "
+                    + "If the process doesn’t respond within 3 seconds, it is force-stopped."))
         }
         // Second dialogue sur une autre vue : deux `confirmationDialog`
         // enchaines sur la meme vue ne sont pas garantis de s'ouvrir tous
@@ -69,12 +75,12 @@ struct SurveillanceView: View {
         .background {
             Color.clear
                 .confirmationDialog(
-                    "Libérer la mémoire ?",
+                    tr("Libérer la mémoire ?", "Free up memory?"),
                     isPresented: $etat.confirmationPurge,
                     titleVisibility: .visible
                 ) {
-                    Button("Libérer") { Task { await etat.lancerPurge() } }
-                    Button("Annuler", role: .cancel) {}
+                    Button(tr("Libérer", "Free Up")) { Task { await etat.lancerPurge() } }
+                    Button(tr("Annuler", "Cancel"), role: .cancel) {}
                 } message: {
                     Text(PrivilegedRunner.Commande.purge.explication)
                 }

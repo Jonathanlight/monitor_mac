@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Explorateur du theme A, « Cartes sombres » (maquette A, spec étape 2
@@ -334,7 +335,7 @@ private struct PanneauSelection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("SÉLECTION")
+            Text(tr("SÉLECTION", "SELECTION"))
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.7)
                 .foregroundStyle(palette.secondaire)

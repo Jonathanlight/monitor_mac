@@ -85,10 +85,10 @@ enum Onglet: Hashable, CaseIterable {
 
     var titre: String {
         switch self {
-        case .surveillance: return "Surveillance"
-        case .espaceDisque: return "Espace disque"
-        case .explorateur: return "Explorateur"
-        case .applications: return "Applications"
+        case .surveillance: return tr("Surveillance", "Monitoring")
+        case .espaceDisque: return tr("Espace disque", "Disk Space")
+        case .explorateur: return tr("Explorateur", "Explorer")
+        case .applications: return tr("Applications", "Apps")
         }
     }
 
@@ -126,6 +126,8 @@ struct ContentView: View {
     @AppStorage(ReglagesApparence.cleAccent) private var accentBrut: String?
     @AppStorage(ReglagesApparence.cleApparence) private var apparenceBrute: String?
     @AppStorage(ReglagesApparence.cleCouleur) private var couleurBrute: String?
+    /// « fr », « en », ou absente pour suivre la langue du systeme.
+    @AppStorage(Langue.cle) private var langueBrute: String?
     // L'apparence du systeme, pas celle de cette fenetre : celle-ci est
     // imposee par le theme (voir `ApparenceSysteme`).
     @ObservedObject private var apparenceSysteme = ApparenceSysteme.partagee
@@ -135,6 +137,9 @@ struct ContentView: View {
         let reglages = ReglagesApparence(theme: themeBrut, accent: accentBrut,
                                          apparence: apparenceBrute, couleur: couleurBrute)
         let palette = Palette.pour(reglages, schema: apparenceSysteme.schema)
+        // Avant tout texte de cette passe : les presentations et les vues des
+        // themes construisent leurs textes avec `tr`, qui lit `courante`.
+        let langue = Langue.appliquer(reglage: langueBrute)
         // Pas de `TabView` : sur macOS 26, chaque mise a jour du contenu d'un
         // onglet y laissait des registres de suivi que SwiftUI ne liberait
         // jamais (environ deux par seconde avec la Surveillance ouverte), et
@@ -174,6 +179,7 @@ struct ContentView: View {
         }
         .environment(\.palette, palette)
         .environment(\.reglagesApparence, reglages)
+        .environment(\.langue, langue)
         .environment(\.fenetreVisible, fenetreVisible)
         .animation(Mouvement.theme(reduireAnimations), value: reglages)
         .background(ObservateurVisibilite { fenetreVisible = $0 })

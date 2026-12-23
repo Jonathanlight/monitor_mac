@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Racine d'une trace : le compte (`~`) ou le systeme (`/`).
 public enum Portee: Equatable, Sendable { case compte, systeme }
@@ -93,12 +94,17 @@ public struct RechercheTraces: Sendable {
     static let groupContainers = "Library/Group Containers"
     static let emplacementsServices: Set<String> = ["Library/LaunchAgents", "Library/LaunchDaemons"]
 
-    static let raisonMemeNom = "même nom que l'app"
-    static let raisonEditeur = "conteneur partagé par l'éditeur"
-    static let raisonAutreCopie = "une autre copie de cette app reste installée ; ses réglages sont partagés"
-    static let raisonIdentifiantInhabituel = "identifiant inhabituel"
-    static let raisonSignature = "signature de l'app non vérifiée"
-    static func raisonImbrique(_ nom: String) -> String { "appartient peut-être à \(nom)" }
+    static var raisonMemeNom: String { tr("même nom que l'app", "same name as the app") }
+    static var raisonEditeur: String { tr("conteneur partagé par l'éditeur", "container shared by the publisher") }
+    static var raisonAutreCopie: String {
+        tr("une autre copie de cette app reste installée ; ses réglages sont partagés",
+           "another copy of this app stays installed; its settings are shared")
+    }
+    static var raisonIdentifiantInhabituel: String { tr("identifiant inhabituel", "unusual identifier") }
+    static var raisonSignature: String { tr("signature de l'app non vérifiée", "app signature not verified") }
+    static func raisonImbrique(_ nom: String) -> String {
+        tr("appartient peut-être à \(nom)", "may belong to \(nom)")
+    }
 
     private let racineCompte: URL
     private let racineSysteme: URL

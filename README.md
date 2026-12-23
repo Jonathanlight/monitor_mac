@@ -16,12 +16,12 @@ without breaking anything.**
 
 [**⬇ Download Monitor Mac**](https://github.com/Jonathanlight/monitor_mac/releases/latest)
 
-<img src="docs/captures/cartesSombres-surveillance.jpg" width="820" alt="Monitor Mac main screen">
+<img src="docs/captures/en/cartesSombres-surveillance.jpg" width="820" alt="Monitor Mac main screen">
 
 </div>
 
-> **Note:** the app itself is in French. This page explains everything in
-> English, including what each screen shows.
+> The app speaks **English and French**. It follows your Mac's language;
+> you can change it anytime in the app's settings (**⌘ ,** → Language).
 
 ---
 
@@ -58,69 +58,69 @@ You don't need to be technical to use it.
 
 The app has four tabs.
 
-### 📊 Monitoring (« Surveillance »)
+### 📊 Monitoring
 
 At the top, a simple status tells you how your Mac is doing:
 
 | Status | Meaning |
 |---|---|
-| **NORMAL** | Everything is fine. |
-| **ATTENTION** | Something is starting to work hard. |
-| **TENDU** (tense) | Your Mac is under pressure; you may feel it slow down. |
-| **CRITIQUE** (critical) | Your Mac is overloaded. |
+| **HEALTHY** | Everything is fine. |
+| **OK** | Something is starting to work hard. |
+| **STRAINED** | Your Mac is under pressure; you may feel it slow down. |
+| **OVERLOADED** | Your Mac is overloaded. |
 
-The reason is always written next to it, in one sentence.
+The reason is always written next to it, in plain sentences.
 
 Below that, five gauges:
 
 - **CPU**: how busy the processor (the "brain") is.
-- **Load** (« Charge »): how many tasks are waiting their turn.
-- **Memory** (« Mémoire »): how full the RAM (short-term memory) is.
+- **Load**: how many tasks are waiting their turn.
+- **Memory**: how full the RAM (short-term memory) is.
 - **Swap**: when memory is full, your Mac borrows space from the disk,
   which is much slower. A high number here explains a slow Mac.
-- **Throttling** (« Bridage »): whether your Mac is slowing its own
+- **Throttling**: whether your Mac is slowing its own
   processor down, for example because of heat or a worn-out battery.
 
 Then a list of running programs, with the heaviest first. A **Stop**
-button (« Arrêter ») closes a program that misbehaves. Programs that macOS
+button closes a program that misbehaves. Programs that macOS
 needs are protected and can't be stopped by mistake.
 
-There is also a **Free up memory** button (« Libérer la mémoire »). It asks
-for your Mac password each time.
+There is also a **Free Up Memory** button. It asks for your Mac password
+each time.
 
-### 💽 Disk space (« Espace disque »)
+### 💽 Disk Space
 
 Shows how full your disk is, then lists the places that quietly grow over
 time, biggest first:
 
 - **Caches**: copies of files that apps keep to go faster. They are
   recreated when needed, so they are usually safe to delete.
-- **Logs** (« Journaux »): old activity records.
-- **Trash** (« Corbeille ») and **Downloads** (« Téléchargements »).
+- **Logs**: old activity records.
+- **Trash** and **Downloads**.
 - **Developer tools** (Docker, Xcode, npm and others), if you have them.
 
 Every line has a label:
 
 | Label | Meaning |
 |---|---|
-| **sûr** (safe) | Safe to clean. It will come back on its own if needed. |
-| **à vérifier** (check first) | Read the explanation before cleaning. |
-| **lecture seule** (view only) | The app only shows it to you; you decide in the Finder. |
+| **safe** | Safe to clean. It will come back on its own if needed. |
+| **check first** | Read the explanation before cleaning. |
+| **read-only** | The app only shows it to you; you decide in the Finder. |
 
 Each line explains in one or two sentences what will be removed and what
 happens afterwards. Nothing is cleaned until you click.
 
-<img src="docs/captures/cartesSombres-espaceDisque.jpg" width="820" alt="Disk space tab">
+<img src="docs/captures/en/cartesSombres-espaceDisque.jpg" width="820" alt="Disk space tab">
 
-### 🗂️ Explorer (« Explorateur »)
+### 🗂️ Explorer
 
 Scans your personal folder and shows the biggest folders first, while it
 works. Click a folder to look inside. Found something big you don't need?
 Select it and move it to the Trash.
 
-<img src="docs/captures/cartesSombres-explorateur.jpg" width="820" alt="Explorer tab during a scan">
+<img src="docs/captures/en/cartesSombres-explorateur.jpg" width="820" alt="Explorer tab during a scan">
 
-### 🧹 Apps (« Applications »)
+### 🧹 Apps
 
 Lists your apps, biggest first. Pick one, and Monitor Mac finds everything
 it left on your Mac: settings, caches, support files, background helpers.
@@ -133,7 +133,7 @@ it left on your Mac: settings, caches, support files, background helpers.
   Trash.
 - At the end, a short summary says what was removed and what couldn't be.
 
-<img src="docs/captures/cartesSombres-applications.jpg" width="820" alt="Apps tab">
+<img src="docs/captures/en/cartesSombres-applications.jpg" width="820" alt="Apps tab">
 
 ---
 
@@ -144,14 +144,14 @@ a full design, not just a different color.
 
 <table>
 <tr>
-<td align="center" width="33%"><b>Dark cards</b><br><sub>« Cartes sombres » · the default</sub></td>
-<td align="center" width="33%"><b>Clean light</b><br><sub>« Clair épuré » · light, dark or automatic</sub></td>
-<td align="center" width="33%"><b>Neon console</b><br><sub>« Console néon » · retro terminal style</sub></td>
+<td align="center" width="33%"><b>Dark Cards</b><br><sub>the default</sub></td>
+<td align="center" width="33%"><b>Clean Light</b><br><sub>light, dark or automatic</sub></td>
+<td align="center" width="33%"><b>Neon Console</b><br><sub>retro terminal style</sub></td>
 </tr>
 <tr>
-<td><img src="docs/captures/cartesSombres-surveillance.jpg" alt="Dark cards look"></td>
-<td><img src="docs/captures/clairEpure-surveillance.jpg" alt="Clean light look"></td>
-<td><img src="docs/captures/consoleNeon-surveillance.jpg" alt="Neon console look"></td>
+<td><img src="docs/captures/en/cartesSombres-surveillance.jpg" alt="Dark cards look"></td>
+<td><img src="docs/captures/en/clairEpure-surveillance.jpg" alt="Clean light look"></td>
+<td><img src="docs/captures/en/consoleNeon-surveillance.jpg" alt="Neon console look"></td>
 </tr>
 </table>
 
@@ -218,7 +218,8 @@ Monitor Mac is built around a few simple promises:
 Yes.
 
 **Is it available in English?**
-Not yet: the app is in French. The labels are translated on this page.
+Yes, in English and French. It follows your Mac's language, and you can
+switch anytime in the app's settings (**⌘ ,** → Language).
 
 **Why does it ask for Full Disk Access?**
 macOS hides some folders (like other apps' caches) unless you allow it.
@@ -246,7 +247,7 @@ No dependencies, no Xcode project: Swift Package Manager is enough
 cd app
 ./make_app.sh     # builds "Monitor Mac.app" (universal) and signs it
 ./make_dmg.sh     # builds the app and the disk image, then notarizes both
-swift test        # runs the test suite (581 tests)
+swift test        # runs the test suite (589 tests)
 ```
 
 Signing uses the "Developer ID Application" certificate from your keychain

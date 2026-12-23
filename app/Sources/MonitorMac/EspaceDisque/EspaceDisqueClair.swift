@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Espace disque du theme B, « Clair épuré » (maquette B, spec étape 2
@@ -62,7 +63,7 @@ private struct CarteVolume: View {
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(palette.texte)
-                    Text("libres sur \(volume.total)")
+                    Text(tr("libres sur \(volume.total)", "free of \(volume.total)"))
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(palette.secondaire)
@@ -77,7 +78,7 @@ private struct CarteVolume: View {
             }
             HStack(alignment: .center, spacing: 12) {
                 if !volume.inconnu {
-                    Text("\(volume.occupe) occupés")
+                    Text(tr("\(volume.occupe) occupés", "\(volume.occupe) used"))
                         .monospacedDigit()
                 }
                 Spacer(minLength: 0)
@@ -109,11 +110,11 @@ private struct LigneRecuperable: View {
     var body: some View {
         if recuperable == .enMesure {
             HStack(spacing: 6) {
-                Text("Récupérable repéré :")
+                Text(tr("Récupérable repéré :", "Reclaimable found:"))
                 Squelette(style: .pulsation).frame(width: 60, height: 10)
             }
         } else if let montant = recuperable.montant {
-            (Text("Récupérable repéré : ") + Text(montant).bold().foregroundColor(palette.texte))
+            (Text(tr("Récupérable repéré : ", "Reclaimable found: ")) + Text(montant).bold().foregroundColor(palette.texte))
                 .monospacedDigit()
         }
     }
@@ -127,7 +128,7 @@ private struct CarteMesure: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BoutonClair(titre: "Mesurer à nouveau", principal: true, action: mesurer)
+            BoutonClair(titre: tr("Mesurer à nouveau", "Measure Again"), principal: true, action: mesurer)
             // Heure absolue de la mesure : juste sans horloge, sans travail
             // periodique au repos (ruling E10).
             if let heure {
@@ -186,7 +187,7 @@ private struct LigneClair: View {
                         Text(r).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(palette.secondaire)
                     }
                     if ligne.partiel {
-                        Text("une partie seulement").font(.system(size: 10.5)).foregroundStyle(palette.secondaire)
+                        Text(tr("une partie seulement", "only part of it")).font(.system(size: 10.5)).foregroundStyle(palette.secondaire)
                     }
                 }
                 .multilineTextAlignment(.trailing)
@@ -270,9 +271,9 @@ private struct ActionClair: View {
     var body: some View {
         switch ligne.action {
         case .afficher:
-            BoutonClair(titre: "Afficher", principal: false) { actions.afficher(ligne.id) }
+            BoutonClair(titre: tr("Afficher", "Show"), principal: false) { actions.afficher(ligne.id) }
         case .reglages:
-            BoutonClair(titre: "Réglages…", principal: false, action: actions.ouvrirReglages)
+            BoutonClair(titre: tr("Réglages…", "Settings…"), principal: false, action: actions.ouvrirReglages)
         case .aucune:
             Color.clear.frame(height: 1)
         case .enCours:
@@ -280,7 +281,7 @@ private struct ActionClair: View {
         case .nettoyer(let actif):
             // Suppression definitive, sans Corbeille : teinte critique comme
             // les autres actions destructrices (rulings E8, E9).
-            BoutonClair(titre: "Nettoyer", principal: false, destructif: true) { actions.nettoyer(ligne.id) }
+            BoutonClair(titre: tr("Nettoyer", "Clean"), principal: false, destructif: true) { actions.nettoyer(ligne.id) }
                 .disabled(!actif)
         }
     }

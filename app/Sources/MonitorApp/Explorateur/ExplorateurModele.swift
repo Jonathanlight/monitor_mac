@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Modele de l'onglet Explorateur de disque.
 ///
@@ -209,12 +210,14 @@ public final class ExplorateurModele: ObservableObject {
                 tronquerChemin()
             }
             if let parentId {
-                messages[parentId] = "« \(noeud.nom) » déplacé dans la Corbeille — "
-                    + "l'espace sera libéré quand vous la viderez."
+                messages[parentId] = tr("« \(noeud.nom) » déplacé dans la Corbeille — "
+                    + "l'espace sera libéré quand vous la viderez.",
+                    "“\(noeud.nom)” moved to the Trash — the space will be freed when you empty it.")
             }
             messages[id] = nil
         case .failure(let erreur):
-            messages[id] = "Impossible de mettre à la Corbeille : \(erreur.localizedDescription)"
+            messages[id] = tr("Impossible de mettre à la Corbeille : \(erreur.localizedDescription)",
+                              "Couldn’t move to the Trash: \(erreur.localizedDescription)")
         }
     }
 
@@ -257,10 +260,12 @@ public final class ExplorateurModele: ObservableObject {
         guard gen == generation else { return (try? ok?.get()) != nil }
         switch ok {
         case .success:
-            messageNodeModules = "node_modules déplacé dans la Corbeille — "
-                + "l'espace sera libéré quand vous la viderez."
+            messageNodeModules = tr("node_modules déplacé dans la Corbeille — "
+                + "l'espace sera libéré quand vous la viderez.",
+                "node_modules moved to the Trash — the space will be freed when you empty it.")
         case .failure(let erreur):
-            messageNodeModules = "Impossible de mettre à la Corbeille : \(erreur.localizedDescription)"
+            messageNodeModules = tr("Impossible de mettre à la Corbeille : \(erreur.localizedDescription)",
+                                    "Couldn’t move to the Trash: \(erreur.localizedDescription)")
         case nil:
             break
         }
@@ -293,11 +298,17 @@ public final class ExplorateurModele: ObservableObject {
     /// « 1 dossier déplacé… », « n dossiers déplacés… », « , 1 échec » / « , m échecs » (omis a 0) ;
     /// rien de deplace : « Aucun dossier déplacé, m échec(s). », sans la phrase sur la Corbeille.
     static func message(_ bilan: BilanCorbeille) -> String {
+        let echecsEn = bilan.echecs == 1 ? "1 failure" : "\(bilan.echecs) failures"
         let echecs = bilan.echecs == 1 ? "1 échec" : "\(bilan.echecs) échecs"
-        guard bilan.deplaces > 0 else { return "Aucun dossier déplacé, \(echecs)." }
+        guard bilan.deplaces > 0 else {
+            return tr("Aucun dossier déplacé, \(echecs).", "No folders moved, \(echecsEn).")
+        }
+        let deplacesEn = bilan.deplaces == 1 ? "1 folder moved" : "\(bilan.deplaces) folders moved"
         let deplaces = bilan.deplaces == 1 ? "1 dossier déplacé" : "\(bilan.deplaces) dossiers déplacés"
-        return deplaces + " dans la Corbeille" + (bilan.echecs > 0 ? ", " + echecs : "")
-            + " — l'espace sera libéré quand vous la viderez."
+        return tr(deplaces + " dans la Corbeille" + (bilan.echecs > 0 ? ", " + echecs : "")
+            + " — l'espace sera libéré quand vous la viderez.",
+                  deplacesEn + " to the Trash" + (bilan.echecs > 0 ? ", " + echecsEn : "")
+            + " — the space will be freed when you empty it.")
     }
 
     /// nil : refuse avant tout envoi (parcours en cours, inconnu, deja en cours, hors racine, lien).

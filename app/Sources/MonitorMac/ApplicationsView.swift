@@ -1,5 +1,6 @@
 import AppKit
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Onglet Applications : la seule vue qui observe le modele.
@@ -28,6 +29,7 @@ struct ApplicationsView: View {
     @State private var aDesinstaller: String?
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
     /// Faux quand l'onglet est masque : le clavier ne va qu'a l'onglet affiche.
     @Environment(\.isEnabled) private var actif
 
@@ -54,6 +56,8 @@ struct ApplicationsView: View {
             case .consoleNeon: ApplicationsConsole(p: p, filtre: $filtre, actions: actions)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .background(ClavierListe(actif: actif && !p.enCours && !p.lignes.isEmpty) { toucher($0, p) })
         .onChange(of: modele.selection) { _ in aDesinstaller = nil }
         .task {
@@ -71,11 +75,11 @@ struct ApplicationsView: View {
             // Lue au rendu : le dialogue peut remettre `aDesinstaller` a nil
             // en se fermant avant que l'action du bouton ne s'execute.
             let cible = aDesinstaller
-            Button("Désinstaller", role: .destructive) {
+            Button(tr("Désinstaller", "Uninstall"), role: .destructive) {
                 guard let cible, modele.selection == cible else { return }
                 Task { await modele.desinstaller() }
             }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler", "Cancel"), role: .cancel) {}
         } message: {
             Text(p.detail?.messageConfirmation ?? "")
         }
@@ -127,23 +131,23 @@ struct ActionsApplications {
 
 /// Textes de la vue d'avant, mot pour mot, que la presentation ne porte pas.
 enum TextesApplications {
-    static let rechercher = "Rechercher par nom"
-    static let relire = "Relire la liste des applications"
-    static let lecture = "Lecture des applications…"
-    static let rechercheTraces = "Recherche des traces…"
-    static let compte = "Votre compte"
-    static let systeme = "Système"
-    static let enCours = "Désinstallation en cours…"
-    static let desinstaller = "Désinstaller…"
+    static var rechercher: String { tr("Rechercher par nom", "Search by name") }
+    static var relire: String { tr("Relire la liste des applications", "Reload the list of apps") }
+    static var lecture: String { tr("Lecture des applications…", "Reading apps…") }
+    static var rechercheTraces: String { tr("Recherche des traces…", "Looking for leftovers…") }
+    static var compte: String { tr("Votre compte", "Your account") }
+    static var systeme: String { tr("Système", "System") }
+    static var enCours: String { tr("Désinstallation en cours…", "Uninstalling…") }
+    static var desinstaller: String { tr("Désinstaller…", "Uninstall…") }
     static let ok = "OK"
-    static let accesComplet = "Accès complet au disque…"
-    static let choisissez = "Choisissez une application."
-    static let service = "service"
-    static let lien = "lien"
+    static var accesComplet: String { tr("Accès complet au disque…", "Full Disk Access…") }
+    static var choisissez: String { tr("Choisissez une application.", "Choose an app.") }
+    static var service: String { tr("service", "service") }
+    static var lien: String { tr("lien", "link") }
 
     /// Libelle VoiceOver de la case d'une trace.
     static func libelleCase(_ chemin: String) -> String {
-        "Mettre à la Corbeille \(chemin)"
+        tr("Mettre à la Corbeille \(chemin)", "Move \(chemin) to the Trash")
     }
 }
 

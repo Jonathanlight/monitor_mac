@@ -87,7 +87,7 @@ private struct Chargement: View {
             Squelette(style: .pulsation)
                 .frame(width: 92, height: 24)
                 .clipShape(Capsule())
-            Text("Première mesure…")
+            Text(tr("Première mesure…", "First measurement…"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(palette.secondaire)
             Spacer(minLength: 0)
@@ -130,7 +130,7 @@ private struct BandeauVerdict: View {
     var body: some View {
         let couleur = palette.couleurVerdict(niveau)
         HStack(alignment: .top, spacing: 14) {
-            Label(verdict.rawValue, systemImage: niveau.symbole)
+            Label(verdict.libelle, systemImage: niveau.symbole)
                 .font(.system(size: 12.5, weight: .bold))
                 .tracking(0.4)
                 .foregroundStyle(palette.surAplat)
@@ -339,10 +339,10 @@ private struct EnteteProcessus: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TitreCarte(texte: "PROCESSUS")
-            SelecteurSegments(options: CleTri.allCases.map { ($0, $0.rawValue) }, selection: $etat.tri)
+            TitreCarte(texte: tr("PROCESSUS", "PROCESSES"))
+            SelecteurSegments(options: CleTri.allCases.map { ($0, $0.libelle) }, selection: $etat.tri)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Trier par")
+                .accessibilityLabel(tr("Trier par", "Sort by"))
             Spacer(minLength: 8)
             // L'age s'affiche en permanence, sans seuil : un seuil creerait
             // deux regimes d'affichage dont l'un mentirait par omission.
@@ -365,10 +365,10 @@ private struct EnteteColonnes: View {
     var body: some View {
         HStack(spacing: Colonne.espace) {
             titre("PID", largeur: Colonne.pid, actif: false)
-            Text("Processus")
+            Text(tr("Processus", "Process"))
                 .frame(maxWidth: .infinity, alignment: .leading)
             titre("CPU", largeur: Colonne.cpu, actif: tri == .cpu)
-            titre("Mémoire", largeur: Colonne.memoire, actif: tri == .memoire)
+            titre(tr("Mémoire", "Memory"), largeur: Colonne.memoire, actif: tri == .memoire)
             titre("Score", largeur: Colonne.score, actif: tri == .score)
             Color.clear.frame(width: Colonne.action, height: 1)
         }
@@ -455,7 +455,7 @@ private struct LigneClair: View {
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
                 }
                 Button(action: arreter) {
-                    Text("Arrêter")
+                    Text(tr("Arrêter", "Stop"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.critique)
                         .padding(.horizontal, 10)
@@ -515,7 +515,7 @@ private struct BarrePurge: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { etat.confirmationPurge = true } label: {
-                Label("Libérer la mémoire", systemImage: "memorychip")
+                Label(tr("Libérer la mémoire", "Free Up Memory"), systemImage: "memorychip")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(palette.boutonTexte)
                     .padding(.horizontal, 14)

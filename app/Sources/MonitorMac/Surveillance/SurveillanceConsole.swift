@@ -102,7 +102,7 @@ private struct Chargement: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text("[..] Première mesure…")
+            Text(tr("[..] Première mesure…", "[..] First measurement…"))
                 .font(mono(13, .bold))
                 .foregroundStyle(palette.accent)
             Curseur(couleur: palette.accent)
@@ -120,7 +120,7 @@ private struct Chargement: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TitreCellule(texte: mesure.titre)
                     Squelette(style: .curseur).frame(width: 70, height: 24)
-                    Text("mesure en cours…")
+                    Text(tr("mesure en cours…", "measuring…"))
                         .font(mono(10))
                         .foregroundStyle(palette.secondaire)
                         .lineLimit(1)
@@ -184,10 +184,10 @@ private struct LigneVerdict: View {
     /// toujours un diagnostic pour le justifier, le plus grave est cite.
     private var texte: String {
         let prefixe = niveau.prefixeConsole
-        guard niveau > .normal else { return "\(prefixe) \(verdict.rawValue)" }
+        guard niveau > .normal else { return "\(prefixe) \(verdict.libelle)" }
         let plusGrave = diagnostics.first { d in !diagnostics.contains { $0.niveau > d.niveau } }
-        guard let plusGrave else { return "\(prefixe) \(verdict.rawValue)" }
-        return "\(prefixe) \(verdict.rawValue) — \(plusGrave.message)"
+        guard let plusGrave else { return "\(prefixe) \(verdict.libelle)" }
+        return "\(prefixe) \(verdict.libelle) — \(plusGrave.message)"
     }
 }
 
@@ -364,11 +364,11 @@ private struct EnteteCourbe: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            TitreSection(texte: "historique")
+            TitreSection(texte: tr("historique", "history"))
             SelecteurSegments(options: MesureJauge.allCases.map { ($0, $0.titre) },
                               selection: $etat.mesureCourbe)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Mesure de la courbe")
+                .accessibilityLabel(tr("Mesure de la courbe", "Chart measurement"))
             Spacer(minLength: 8)
             if let jauge {
                 let couleur = palette.couleur(jauge.niveau)
@@ -505,10 +505,10 @@ private struct EnteteProcessus: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TitreSection(texte: "processus")
-            SelecteurSegments(options: CleTri.allCases.map { ($0, $0.rawValue) }, selection: $etat.tri)
+            TitreSection(texte: tr("processus", "processes"))
+            SelecteurSegments(options: CleTri.allCases.map { ($0, $0.libelle) }, selection: $etat.tri)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Trier par")
+                .accessibilityLabel(tr("Trier par", "Sort by"))
             Spacer(minLength: 8)
             // L'age s'affiche en permanence, sans seuil : un seuil creerait
             // deux regimes d'affichage dont l'un mentirait par omission.
@@ -530,10 +530,10 @@ private struct EnteteColonnes: View {
     var body: some View {
         HStack(spacing: Colonne.espace) {
             titre("PID", largeur: Colonne.pid, actif: false)
-            Text("NOM")
+            Text(tr("NOM", "NAME"))
                 .frame(maxWidth: .infinity, alignment: .leading)
             titre("CPU", largeur: Colonne.cpu, actif: tri == .cpu)
-            titre("MÉM", largeur: Colonne.memoire, actif: tri == .memoire)
+            titre(tr("MÉM", "MEM"), largeur: Colonne.memoire, actif: tri == .memoire)
             titre("SCORE", largeur: Colonne.score, actif: tri == .score)
             Color.clear.frame(width: Colonne.action, height: 1)
         }
@@ -622,7 +622,7 @@ private struct LigneConsole: View {
                         .frame(width: 6, height: 12)
                 }
                 Button(action: arreter) {
-                    Text("[arrêter]")
+                    Text(tr("[arrêter]", "[stop]"))
                         .font(mono(11, .semibold))
                         .foregroundStyle(palette.critique)
                         .padding(.horizontal, 4)
@@ -633,7 +633,7 @@ private struct LigneConsole: View {
                 }
                 .buttonStyle(StyleBoutonDessine())
                 .disabled(enCours)
-                .accessibilityLabel("Arrêter")
+                .accessibilityLabel(tr("Arrêter", "Stop"))
             }
         } else {
             // Une cellule vide mais presente : sans elle, la ligne perdait la
@@ -699,7 +699,7 @@ private struct BarrePurge: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { etat.confirmationPurge = true } label: {
-                Text("[libérer la mémoire]")
+                Text(tr("[libérer la mémoire]", "[free up memory]"))
                     .font(mono(12, .bold))
                     .foregroundStyle(survol ? palette.fond : palette.accent)
                     .padding(.horizontal, 12)
@@ -712,11 +712,11 @@ private struct BarrePurge: View {
             .buttonStyle(StyleBoutonDessine())
             .disabled(etat.purgeEnCours)
             .onHover { survol = $0 }
-            .accessibilityLabel("Libérer la mémoire")
+            .accessibilityLabel(tr("Libérer la mémoire", "Free Up Memory"))
 
             if etat.purgeEnCours {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("purge en cours")
+                    Text(tr("purge en cours", "purge in progress"))
                         .font(mono(11))
                         .foregroundStyle(palette.secondaire)
                     Curseur(couleur: palette.accent)

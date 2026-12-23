@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Explorateur du theme C, « Console néon » (maquette C, spec étape 2
@@ -57,9 +58,9 @@ private struct AccueilConsole: View {
                 .foregroundStyle(palette.secondaire)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 14) {
-                BoutonConsole(titre: "[analyser mon dossier personnel]", libelle: TextesExplorateur.analyserDossier,
+                BoutonConsole(titre: tr("[analyser mon dossier personnel]", "[scan my home folder]"), libelle: TextesExplorateur.analyserDossier,
                               principal: true, action: actions.analyser)
-                BoutonConsole(titre: "[accès complet au disque…]", libelle: TextesExplorateur.accesComplet,
+                BoutonConsole(titre: tr("[accès complet au disque…]", "[full disk access…]"), libelle: TextesExplorateur.accesComplet,
                               principal: false, action: actions.ouvrirReglagesAcces)
             }
             .padding(.top, 4)
@@ -85,7 +86,7 @@ private struct Invite: View {
                 Text("$ du ").foregroundStyle(palette.secondaire).accessibilityHidden(true)
                 Chemin(elements: p.filAriane, remonter: actions.remonter)
                 if case let .enCours(avancement, _) = p.phase {
-                    Text(" · analyse \(avancement) ")
+                    Text(tr(" · analyse \(avancement) ", " · scan \(avancement) "))
                         .foregroundStyle(palette.secondaire)
                         .lineLimit(1).truncationMode(.middle)
                     Curseur(couleur: palette.accent).frame(width: 7, height: 13)
@@ -97,10 +98,10 @@ private struct Invite: View {
                         .padding(.trailing, 8)
                 }
                 if p.phase.enCours {
-                    BoutonConsole(titre: "[arrêter]", libelle: TextesExplorateur.arreter, principal: true,
+                    BoutonConsole(titre: tr("[arrêter]", "[stop]"), libelle: TextesExplorateur.arreter, principal: true,
                                   action: actions.arreter)
                 } else {
-                    BoutonConsole(titre: "[analyser à nouveau]", libelle: TextesExplorateur.analyserANouveau,
+                    BoutonConsole(titre: tr("[analyser à nouveau]", "[scan again]"), libelle: TextesExplorateur.analyserANouveau,
                                   principal: true, action: actions.analyser)
                 }
             }
@@ -167,9 +168,9 @@ private struct TableauConsole: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Colonne.espace) {
-                Text("NOM").frame(maxWidth: .infinity, alignment: .leading)
-                Text("PART").frame(width: Colonne.part, alignment: .leading)
-                Text("TAILLE").frame(width: Colonne.taille, alignment: .trailing)
+                Text(tr("NOM", "NAME")).frame(maxWidth: .infinity, alignment: .leading)
+                Text(tr("PART", "SHARE")).frame(width: Colonne.part, alignment: .leading)
+                Text(tr("TAILLE", "SIZE")).frame(width: Colonne.taille, alignment: .trailing)
             }
             .font(mono(10.5, .semibold))
             .foregroundStyle(palette.secondaire)
@@ -342,7 +343,7 @@ private struct LigneSelection: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let s = selection {
-                (Text("sélection : ").foregroundColor(palette.secondaire)
+                (Text(tr("sélection : ", "selection: ")).foregroundColor(palette.secondaire)
                  + Text(s.nom).foregroundColor(palette.texte).bold()
                  + Text(" \(s.taille)")
                     .font(mono(s.natureTaille == .octets ? 11.5 : 10.5))
@@ -351,13 +352,13 @@ private struct LigneSelection: View {
                 switch s.politique {
                 case .corbeille:
                     Spacer(minLength: 8)
-                    BoutonConsole(titre: "[mettre à la Corbeille]", libelle: TextesExplorateur.corbeille,
+                    BoutonConsole(titre: tr("[mettre à la Corbeille]", "[move to Trash]"), libelle: TextesExplorateur.corbeille,
                                   principal: true, couleur: palette.critique,
                                   action: actions.mettreALaCorbeille)
                 case .gereParCatalogue:
                     Text("— \(TextesExplorateur.gere)").foregroundStyle(palette.secondaire)
                     Spacer(minLength: 8)
-                    BoutonConsole(titre: "[ouvrir Espace disque]", libelle: TextesExplorateur.ouvrirEspaceDisque,
+                    BoutonConsole(titre: tr("[ouvrir Espace disque]", "[open Disk Space]"), libelle: TextesExplorateur.ouvrirEspaceDisque,
                                   principal: true, action: actions.ouvrirEspaceDisque)
                 case .afficherSeulement(let raison):
                     Text("— \(raison)")
@@ -365,11 +366,11 @@ private struct LigneSelection: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     // Critique attenue par l'etat desactive, comme dans A et B.
-                    BoutonConsole(titre: "[mettre à la Corbeille]", libelle: TextesExplorateur.corbeille,
+                    BoutonConsole(titre: tr("[mettre à la Corbeille]", "[move to Trash]"), libelle: TextesExplorateur.corbeille,
                                   principal: true, couleur: palette.critique, action: {})
                         .disabled(true)
                 }
-                BoutonConsole(titre: "[afficher dans le Finder]", libelle: TextesExplorateur.afficherFinder,
+                BoutonConsole(titre: tr("[afficher dans le Finder]", "[show in Finder]"), libelle: TextesExplorateur.afficherFinder,
                               principal: false, action: actions.afficherDansFinder)
             } else {
                 Text(TextesExplorateur.selectionnez).foregroundStyle(palette.secondaire)

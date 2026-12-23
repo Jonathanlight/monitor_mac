@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Ce que les trois themes affichent de l'onglet Espace disque, deja mis en
 /// forme : textes, etats et priorites ecrits une fois ici. Pure : ne lit que ses
@@ -17,7 +18,7 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         public let note: String?
 
         /// « X libres sur Y » ; nil si le volume est inconnu.
-        public var resume: String? { inconnu ? nil : "\(libre) libres sur \(total)" }
+        public var resume: String? { inconnu ? nil : tr("\(libre) libres sur \(total)", "\(libre) free of \(total)") }
         /// Pourcentage occupe, arrondi par defaut (un disque plein a 99,6 %
         /// ne s'ecrit pas « 100 % »), « < 1 % » pour une occupation non nulle
         /// sous 1 % (jamais un zero pour un disque qui n'est pas vide) ; nil
@@ -30,7 +31,7 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
             if entier == 0 && f > 0 { return "< 1 %" }
             return "\(entier) %"
         }
-        public static let texteInconnu = "Espace du volume inconnu"
+        public static var texteInconnu: String { tr("Espace du volume inconnu", "Volume space unknown") }
     }
 
     /// Total que le nettoyage des entrees sures liberera, tel que connu.
@@ -48,7 +49,7 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
             switch self {
             case .aucun, .enMesure: return nil
             case .exact(let t): return t
-            case .auMoins(let t): return "au moins \(t)"
+            case .auMoins(let t): return tr("au moins \(t)", "at least \(t)")
             }
         }
     }
@@ -65,9 +66,9 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
             switch self {
             case .enMesure: return nil
             case .octets(let t): return t
-            case .absent: return "Plus rien à cet emplacement"
-            case .refuse: return "Accès refusé par macOS"
-            case .illisible: return "Taille inconnue"
+            case .absent: return tr("Plus rien à cet emplacement", "Nothing left at this location")
+            case .refuse: return tr("Accès refusé par macOS", "Access denied by macOS")
+            case .illisible: return tr("Taille inconnue", "Size unknown")
             }
         }
     }
@@ -77,9 +78,9 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
 
         public var texte: String {
             switch self {
-            case .sur: return "sûr"
-            case .aVerifier: return "à vérifier"
-            case .lectureSeule: return "lecture seule"
+            case .sur: return tr("sûr", "safe")
+            case .aVerifier: return tr("à vérifier", "check first")
+            case .lectureSeule: return tr("lecture seule", "read-only")
             }
         }
     }
@@ -151,10 +152,11 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
 
     // MARK: - Volume
 
-    private static let nomVolume: String = {
+    private static let nomVolumeSysteme: String? = {
         let home = URL(fileURLWithPath: NSHomeDirectory())
-        return (try? home.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "Disque"
+        return (try? home.resourceValues(forKeys: [.volumeNameKey]))?.volumeName
     }()
+    private static var nomVolume: String { nomVolumeSysteme ?? tr("Disque", "Disk") }
 
     private static func entete(_ v: EspaceVolume?, note: String?) -> EnteteVolume {
         guard let v, v.total > 0 else {
@@ -176,7 +178,7 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
     private static func heure(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.hour, .minute], from: date)
         func deux(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
-        return "mesuré à \(deux(c.hour)) h \(deux(c.minute))"
+        return tr("mesuré à \(deux(c.hour)) h \(deux(c.minute))", "measured at \(deux(c.hour)):\(deux(c.minute))")
     }
 
     // MARK: - Recuperable
@@ -218,7 +220,7 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
 
     private static func texteRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
         guard let r = l.recuperable, case .octets? = l.occupe else { return nil }
-        return "récupérable : \(EspaceDisqueModele.formater(r))"
+        return tr("récupérable : \(EspaceDisqueModele.formater(r))", "reclaimable: \(EspaceDisqueModele.formater(r))")
     }
 
     private static func colonneRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
@@ -251,14 +253,14 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         var texte = l.emplacement.explication
         if l.emplacement.action == .supprimerContenu {
             // Recuperable = occupe pour ces entrees (spec 8.1) ; pas de mesure, pas de montant.
-            if case .octets(let n) = l.occupe { texte += " Espace libéré : \(EspaceDisqueModele.formater(n))." }
+            if case .octets(let n) = l.occupe { texte += tr(" Espace libéré : \(EspaceDisqueModele.formater(n)).", " Space freed: \(EspaceDisqueModele.formater(n)).") }
         } else if let r = l.recuperable {
             let montant = EspaceDisqueModele.formater(r)
             texte += l.emplacement.partiel
-                ? " Récupérable : une partie de \(montant)."
-                : " Récupérable : \(montant)."
+                ? tr(" Récupérable : une partie de \(montant).", " Reclaimable: part of \(montant).")
+                : tr(" Récupérable : \(montant).", " Reclaimable: \(montant).")
         } else if l.emplacement.partiel {
-            texte += " Une partie seulement sera récupérée."
+            texte += tr(" Une partie seulement sera récupérée.", " Only part of it will be reclaimed.")
         }
         return texte
     }

@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Etiquette et explication affichees sous un noeud reconnu.
 public struct Reconnaissance: Equatable, Sendable {
@@ -13,32 +14,32 @@ public struct ReconnaisseurExplorateur: Sendable {
         let reconnaissance: Reconnaissance
     }
 
-    private static let reglesChemin: [RegleChemin] = [
+    private static var reglesChemin: [RegleChemin] { [
         RegleChemin(composants: [".rustup"],
                     reconnaissance: Reconnaissance(
-                        etiquette: "Installations Rust",
-                        explication: "Versions de Rust installées ; à retirer avec `rustup toolchain uninstall`.")),
+                        etiquette: tr("Installations Rust", "Rust installations"),
+                        explication: tr("Versions de Rust installées ; à retirer avec `rustup toolchain uninstall`.", "Installed Rust versions; remove with `rustup toolchain uninstall`."))),
         RegleChemin(composants: [".nvm", "versions"],
                     reconnaissance: Reconnaissance(
-                        etiquette: "Versions de Node",
-                        explication: "Versions de Node installées par nvm ; à retirer avec `nvm uninstall`.")),
+                        etiquette: tr("Versions de Node", "Node versions"),
+                        explication: tr("Versions de Node installées par nvm ; à retirer avec `nvm uninstall`.", "Node versions installed by nvm; remove with `nvm uninstall`."))),
         RegleChemin(composants: [".ollama", "models"],
                     reconnaissance: Reconnaissance(
-                        etiquette: "Modèles Ollama",
-                        explication: "Modèles téléchargés ; à retirer avec `ollama rm`.")),
+                        etiquette: tr("Modèles Ollama", "Ollama models"),
+                        explication: tr("Modèles téléchargés ; à retirer avec `ollama rm`.", "Downloaded models; remove with `ollama rm`."))),
         RegleChemin(composants: [".android"],
                     reconnaissance: Reconnaissance(
-                        etiquette: "Données Android",
-                        explication: "Émulateurs et réglages d'Android Studio ; à gérer depuis son gestionnaire d'appareils.")),
+                        etiquette: tr("Données Android", "Android data"),
+                        explication: tr("Émulateurs et réglages d'Android Studio ; à gérer depuis son gestionnaire d'appareils.", "Android Studio emulators and settings; manage them from its device manager."))),
         RegleChemin(composants: ["Library", "Developer", "Xcode", "Archives"],
                     reconnaissance: Reconnaissance(
-                        etiquette: "Archives Xcode",
-                        explication: "Versions publiées de vos apps ; utiles pour lire les rapports de plantage.")),
-    ]
+                        etiquette: tr("Archives Xcode", "Xcode archives"),
+                        explication: tr("Versions publiées de vos apps ; utiles pour lire les rapports de plantage.", "Published versions of your apps; useful for reading crash reports."))),
+    ] }
 
-    private static let nodeModules = Reconnaissance(
-        etiquette: "Dépendances npm",
-        explication: "Retéléchargées par `npm install` (ou yarn, pnpm, bun).")
+    private static var nodeModules: Reconnaissance { Reconnaissance(
+        etiquette: tr("Dépendances npm", "npm dependencies"),
+        explication: tr("Retéléchargées par `npm install` (ou yarn, pnpm, bun).", "Re-downloaded by `npm install` (or yarn, pnpm, bun).")) }
 
     private let racine: String
     private let racineLexicale: String

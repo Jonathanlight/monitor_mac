@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Fenetre des Reglages, page Apparence : le theme en vignettes, puis la
@@ -11,6 +12,8 @@ struct ReglagesView: View {
     @AppStorage(ReglagesApparence.cleAccent) private var accent: String?
     @AppStorage(ReglagesApparence.cleApparence) private var apparence: String?
     @AppStorage(ReglagesApparence.cleCouleur) private var couleur: String?
+    /// « fr », « en », ou absente pour suivre la langue du systeme.
+    @AppStorage(Langue.cle) private var langue: String?
     // L'apparence du systeme : « B Auto » se montre tel qu'il s'afficherait,
     // quelle que soit celle imposee a la fenetre principale.
     @ObservedObject private var apparenceSysteme = ApparenceSysteme.partagee
@@ -22,6 +25,9 @@ struct ReglagesView: View {
 
     var body: some View {
         let reglages = self.reglages
+        // Cette fenetre peut se redessiner avant la principale : elle pose
+        // aussi la langue avant ses propres textes.
+        let langueEnVigueur = Langue.appliquer(reglage: langue)
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 14) {
                 LogoMonitor()
@@ -29,16 +35,17 @@ struct ReglagesView: View {
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 1.5)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Apparence")
+                    Text(tr("Apparence", "Appearance"))
                         .font(.title2.weight(.semibold))
-                    Text("Le thème s'applique tout de suite à la fenêtre principale.")
+                    Text(tr("Le thème s'applique tout de suite à la fenêtre principale.",
+                            "The theme applies right away to the main window."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Thème").font(.headline)
+                Text(tr("Thème", "Theme")).font(.headline)
                 HStack(spacing: 16) {
                     ForEach(Theme.allCases, id: \.self) { t in
                         Vignette(theme: t, palette: Palette.pour(reglages.avec { $0.theme = t }, schema: schema),
@@ -50,7 +57,14 @@ struct ReglagesView: View {
             Divider()
 
             variante(reglages)
+
+            Divider()
+
+            choixLangue
         }
+        // Les vignettes et selecteurs ne changent pas d'entrees : recrees
+        // pour reprendre leurs noms dans la nouvelle langue.
+        .id(langueEnVigueur)
         .padding(24)
         .frame(width: 560, alignment: .leading)
         // Celle du systeme, explicitement : sans elle, la fenetre des
@@ -58,22 +72,54 @@ struct ReglagesView: View {
         .preferredColorScheme(schema)
     }
 
+    /// Systeme, Francais ou English. Les menus d'AppKit (Fichier, Edition…)
+    /// suivent la langue de l'app au lancement suivant : macOS les choisit
+    /// une fois, d'apres `AppleLanguages`.
+    private var choixLangue: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(tr("Langue", "Language")).font(.headline)
+            Picker(tr("Langue", "Language"), selection: Binding(
+                get: { langue ?? "" },
+                set: { choisirLangue($0.isEmpty ? nil : $0) })
+            ) {
+                Text(tr("Langue du Mac", "Mac language")).tag("")
+                ForEach(Langue.allCases, id: \.self) { l in Text(l.nom).tag(l.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 360)
+            Text(tr("Les menus de la barre des menus changent au prochain lancement.",
+                    "The menu bar menus change the next time you open the app."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func choisirLangue(_ code: String?) {
+        langue = code
+        if let code {
+            UserDefaults.standard.set([code], forKey: "AppleLanguages")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+        }
+    }
+
     @ViewBuilder
     private func variante(_ r: ReglagesApparence) -> some View {
         switch r.theme {
         case .cartesSombres:
-            SelecteurVariante(titre: "Couleur d'accent", options: AccentCartes.allCases,
+            SelecteurVariante(titre: tr("Couleur d'accent", "Accent color"), options: AccentCartes.allCases,
                               choisie: r.accent, nom: \.nom, choisir: { accent = $0.rawValue }) { a in
                 Circle().fill(LinearGradient(colors: Palette.pour(r.avec { $0.accent = a }, schema: schema).degrade,
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
             }
         case .clairEpure:
-            SelecteurVariante(titre: "Apparence", options: ApparenceClair.allCases,
+            SelecteurVariante(titre: tr("Apparence", "Appearance"), options: ApparenceClair.allCases,
                               choisie: r.apparence, nom: \.nom, choisir: { apparence = $0.rawValue }) { a in
                 PastilleApparence(apparence: a)
             }
         case .consoleNeon:
-            SelecteurVariante(titre: "Couleur", options: CouleurConsole.allCases,
+            SelecteurVariante(titre: tr("Couleur", "Color"), options: CouleurConsole.allCases,
                               choisie: r.couleur, nom: \.nom, choisir: { couleur = $0.rawValue }) { c in
                 let p = Palette.pour(r.avec { $0.couleur = c }, schema: schema)
                 Circle().fill(p.fond)

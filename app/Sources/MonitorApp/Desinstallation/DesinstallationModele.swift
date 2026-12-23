@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Modele de l'onglet Applications (spec 4, 6, 7). Tout ce qui touche au
 /// disque (inventaire, tailles, recherche, desinstallation) passe hors du fil
@@ -275,16 +276,19 @@ public final class DesinstallationModele: ObservableObject {
     // MARK: - Textes
 
     public static func titreConfirmation(nom: String) -> String {
-        "Désinstaller « \(nom) » ?"
+        tr("Désinstaller « \(nom) » ?", "Uninstall “\(nom)”?")
     }
 
     /// Les chemins systeme suivent le texte, un par ligne (Ruling 8).
     public static func texteConfirmation(nombre: Int, taille: String, complete: Bool,
                                          cheminsSysteme: [String] = []) -> String {
-        let montant = complete ? taille : "au moins \(taille)"
-        let sujet = nombre > 1 ? "\(nombre) éléments (\(montant)) iront" : "\(nombre) élément (\(montant)) ira"
-        let texte = "\(sujet) à la Corbeille. Les éléments système demandent votre mot de passe ; "
-            + "les services restent actifs jusqu'au redémarrage."
+        let montant = complete ? taille : tr("au moins \(taille)", "at least \(taille)")
+        let sujet = tr(nombre > 1 ? "\(nombre) éléments (\(montant)) iront" : "\(nombre) élément (\(montant)) ira",
+                       nombre > 1 ? "\(nombre) items (\(montant)) will go" : "\(nombre) item (\(montant)) will go")
+        let texte = tr("\(sujet) à la Corbeille. Les éléments système demandent votre mot de passe ; "
+                       + "les services restent actifs jusqu'au redémarrage.",
+                       "\(sujet) to the Trash. System items ask for your password; "
+                       + "services stay active until you restart.")
         guard !cheminsSysteme.isEmpty else { return texte }
         return texte + "\n\n" + cheminsSysteme.joined(separator: "\n")
     }
@@ -292,8 +296,10 @@ public final class DesinstallationModele: ObservableObject {
     /// « desinstallee » seulement si le bilan est complet.
     public static func titre(issue: IssueDesinstallation, nom: String) -> String {
         switch issue {
-        case .arretRefuse: return "Désinstallation annulée"
-        case .bilan(let b): return b.complete ? "« \(nom) » a été désinstallée." : "Désinstallation incomplète"
+        case .arretRefuse: return tr("Désinstallation annulée", "Uninstall cancelled")
+        case .bilan(let b):
+            return b.complete ? tr("« \(nom) » a été désinstallée.", "“\(nom)” was uninstalled.")
+                              : tr("Désinstallation incomplète", "Uninstall incomplete")
         }
     }
 

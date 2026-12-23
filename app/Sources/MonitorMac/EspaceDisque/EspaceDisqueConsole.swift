@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Espace disque du theme C, « Console néon » (maquette C, spec étape 2
@@ -68,7 +69,7 @@ private struct CadreVolume: View {
                         .font(mono(15, .bold))
                         .foregroundStyle(palette.accent)
                         .shadow(color: palette.lueur ? palette.accent.opacity(0.55) : .clear, radius: 6)
-                    Text(" · \(volume.occupe) occupés")
+                    Text(tr(" · \(volume.occupe) occupés", " · \(volume.occupe) used"))
                         .foregroundStyle(palette.secondaire)
                 } else {
                     Text("  \(PresentationEspaceDisque.EnteteVolume.texteInconnu)")
@@ -92,7 +93,7 @@ private struct CadreVolume: View {
 
             HStack(alignment: .center, spacing: 10) {
                 LigneRecuperable(recuperable: recuperable)
-                BoutonConsole(titre: "[mesurer à nouveau]", libelle: "Mesurer à nouveau",
+                BoutonConsole(titre: tr("[mesurer à nouveau]", "[measure again]"), libelle: tr("Mesurer à nouveau", "Measure Again"),
                               principal: true, action: mesurer)
                 Spacer(minLength: 0)
                 // Heure absolue de la mesure : juste sans horloge (ruling E10).
@@ -144,13 +145,13 @@ private struct LigneRecuperable: View {
     var body: some View {
         if recuperable == .enMesure {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("récupérable repéré").foregroundStyle(palette.secondaire)
+                Text(tr("récupérable repéré", "reclaimable found")).foregroundStyle(palette.secondaire)
                 Squelette(style: .curseur).frame(width: 48, height: 14)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             }
             .font(mono(11))
         } else if let montant = recuperable.montant {
-            (Text("récupérable repéré ").foregroundColor(palette.secondaire)
+            (Text(tr("récupérable repéré ", "reclaimable found ")).foregroundColor(palette.secondaire)
              + Text(montant).foregroundColor(palette.accent).bold())
                 .font(mono(11))
         }
@@ -174,10 +175,10 @@ private struct EnteteColonnes: View {
 
     var body: some View {
         HStack(spacing: Colonne.espace) {
-            Text("EMPLACEMENT").frame(maxWidth: .infinity, alignment: .leading)
-            Text("RISQUE").frame(width: Colonne.risque, alignment: .leading)
-            Text("TAILLE").frame(width: Colonne.taille, alignment: .trailing)
-            Text("RÉCUP.").frame(width: Colonne.recup, alignment: .trailing)
+            Text(tr("EMPLACEMENT", "LOCATION")).frame(maxWidth: .infinity, alignment: .leading)
+            Text(tr("RISQUE", "RISK")).frame(width: Colonne.risque, alignment: .leading)
+            Text(tr("TAILLE", "SIZE")).frame(width: Colonne.taille, alignment: .trailing)
+            Text(tr("RÉCUP.", "RECLAIM")).frame(width: Colonne.recup, alignment: .trailing)
             Color.clear.frame(width: Colonne.action, height: 1)
         }
         .font(mono(10.5, .semibold))
@@ -209,7 +210,7 @@ private struct LigneConsole: View {
                         .foregroundStyle(palette.secondaire)
                         .fixedSize(horizontal: false, vertical: true)
                     if ligne.partiel {
-                        Text("une partie seulement")
+                        Text(tr("une partie seulement", "only part of it"))
                             .font(mono(10.5))
                             .foregroundStyle(palette.secondaire)
                     }
@@ -304,11 +305,11 @@ private struct ActionConsole: View {
     var body: some View {
         switch ligne.action {
         case .afficher:
-            BoutonConsole(titre: "[afficher]", libelle: "Afficher", principal: false) {
+            BoutonConsole(titre: tr("[afficher]", "[show]"), libelle: tr("Afficher", "Show"), principal: false) {
                 actions.afficher(ligne.id)
             }
         case .reglages:
-            BoutonConsole(titre: "[réglages…]", libelle: "Réglages…", principal: false,
+            BoutonConsole(titre: tr("[réglages…]", "[settings…]"), libelle: tr("Réglages…", "Settings…"), principal: false,
                           action: actions.ouvrirReglages)
         case .aucune:
             Color.clear.frame(height: 1)
@@ -317,7 +318,7 @@ private struct ActionConsole: View {
         case .nettoyer(let actif):
             // Suppression definitive, sans Corbeille : teinte critique comme
             // les autres actions destructrices (rulings E8, E9).
-            BoutonConsole(titre: "[nettoyer]", libelle: "Nettoyer", principal: true,
+            BoutonConsole(titre: tr("[nettoyer]", "[clean]"), libelle: tr("Nettoyer", "Clean"), principal: true,
                           couleur: palette.critique) {
                 actions.nettoyer(ligne.id)
             }

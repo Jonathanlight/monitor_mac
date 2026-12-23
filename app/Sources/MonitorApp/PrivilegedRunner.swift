@@ -36,9 +36,12 @@ public struct PrivilegedRunner: Sendable {
         public var explication: String {
             switch self {
             case .purge:
-                return "Libère la mémoire retenue par le cache disque et les pages inactives. "
-                     + "Sans effet sur l'espace disque disponible. "
-                     + "Demande votre mot de passe administrateur."
+                return tr("Libère la mémoire retenue par le cache disque et les pages inactives. "
+                        + "Sans effet sur l'espace disque disponible. "
+                        + "Demande votre mot de passe administrateur.",
+                          "Frees memory held by the disk cache and inactive pages. "
+                        + "Has no effect on available disk space. "
+                        + "Asks for your administrator password.")
             }
         }
 

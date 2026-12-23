@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Supprime le contenu (pas la racine) de dossiers, en epargnant les
 /// exclusions. Ne suit jamais un lien symbolique, racine comprise : le lien
@@ -83,9 +84,9 @@ extension SuppresseurContenu.Echec: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .racineLienSymbolique(let chemin):
-            return "« \(chemin) » est un lien symbolique : rien n'a été supprimé."
+            return tr("« \(chemin) » est un lien symbolique : rien n'a été supprimé.", "“\(chemin)” is a symbolic link: nothing was deleted.")
         case .mesureImpossible:
-            return "le contenu a peut-être été supprimé, mais l'espace libéré n'a pas pu être mesuré."
+            return tr("le contenu a peut-être été supprimé, mais l'espace libéré n'a pas pu être mesuré.", "the contents may have been deleted, but the space freed could not be measured.")
         }
     }
 }

@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Explorateur du theme B, « Clair épuré » (maquette B, spec étape 2 §4.3) :
@@ -125,7 +126,7 @@ private struct CarteAvancement: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Analyse")
+            Text(tr("Analyse", "Scan"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(palette.secondaire)
             // Total encore inconnu : une pulsation, pas une barre a zero.

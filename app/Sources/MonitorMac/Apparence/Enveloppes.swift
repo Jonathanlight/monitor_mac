@@ -1,5 +1,6 @@
 import AppKit
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// La navigation de chaque theme autour du contenu des onglets.
@@ -27,6 +28,7 @@ struct Enveloppe<Contenu: View>: View {
 
     @Environment(\.palette) private var palette
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
     /// Theme dont le contenu suit la mise en page, mis a jour hors
     /// animation. Pose des l'apparition : laisse a `nil` jusqu'au premier
     /// changement, la mise en page suivait le nouveau theme dans la
@@ -42,14 +44,19 @@ struct Enveloppe<Contenu: View>: View {
                 .padding(.leading, mise == .cartesSombres ? Dimensions.largeurBarreLaterale : 0)
                 .padding(.top, mise == .cartesSombres ? 0 : Dimensions.hauteurBarreHaut)
 
-            BarreLaterale(onglet: onglet, choisir: choisir)
-                .visible(theme == .cartesSombres)
-            OngletsCapsule(onglet: onglet, choisir: choisir)
-                .frame(height: Dimensions.hauteurBarreHaut)
-                .visible(theme == .clairEpure)
-            OngletsConsole(onglet: onglet, choisir: choisir)
-                .frame(height: Dimensions.hauteurBarreHaut)
-                .visible(theme == .consoleNeon)
+            // Recreees au changement de langue : leurs entrees ne changent
+            // pas, SwiftUI ne redessinerait pas les noms des onglets.
+            Group {
+                BarreLaterale(onglet: onglet, choisir: choisir)
+                    .visible(theme == .cartesSombres)
+                OngletsCapsule(onglet: onglet, choisir: choisir)
+                    .frame(height: Dimensions.hauteurBarreHaut)
+                    .visible(theme == .clairEpure)
+                OngletsConsole(onglet: onglet, choisir: choisir)
+                    .frame(height: Dimensions.hauteurBarreHaut)
+                    .visible(theme == .consoleNeon)
+            }
+            .id(langue)
         }
         .onAppear { disposition = theme }
         .onChange(of: theme) { nouveau in
@@ -154,7 +161,7 @@ private struct BarreLaterale: View {
                         .font(.system(size: 12))
                         .foregroundStyle(palette.accent)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Thème")
+                        Text(tr("Thème", "Theme"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(palette.secondaire)
                         Text(reglages.theme.nom)
@@ -171,8 +178,8 @@ private struct BarreLaterale: View {
                     .strokeBorder(palette.bordure, lineWidth: 1))
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel("Thème : \(reglages.theme.nom)")
-            .accessibilityHint("Ouvre les Réglages")
+            .accessibilityLabel(tr("Thème : \(reglages.theme.nom)", "Theme: \(reglages.theme.nom)"))
+            .accessibilityHint(tr("Ouvre les Réglages", "Opens Settings"))
         }
         .padding(10)
         .frame(width: Dimensions.largeurBarreLaterale)

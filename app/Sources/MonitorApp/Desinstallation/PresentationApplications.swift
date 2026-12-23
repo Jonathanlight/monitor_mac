@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Ce que les trois themes affichent de l'onglet Applications, deja mis en
 /// forme : textes, etats et regles ecrits une fois ici, mot pour mot comme la
@@ -95,7 +96,7 @@ public struct PresentationApplications: Equatable, Sendable {
     public init(modele: DesinstallationModele, filtre: String) {
         lignes = modele.applicationsAffichees(filtre: filtre).map { app in
             let t = Self.taille(modele.tailles[app.id])
-            let sousTitre = app.identifiant == nil ? "identifiant illisible" : app.version
+            let sousTitre = app.identifiant == nil ? tr("identifiant illisible", "unreadable identifier") : app.version
             return LigneApplication(
                 id: app.id, url: app.url, nom: app.nom, sousTitre: sousTitre,
                 dossierParent: modele.aPlusieursCopies(app)
@@ -122,7 +123,8 @@ public struct PresentationApplications: Equatable, Sendable {
 
     /// « N élément(s), [au moins ]X ».
     public static func recapitulatif(nombre: Int, taille: String, complete: Bool) -> String {
-        "\(nombre) \(nombre > 1 ? "éléments" : "élément"), " + (complete ? "" : "au moins ") + taille
+        tr("\(nombre) \(nombre > 1 ? "éléments" : "élément"), " + (complete ? "" : "au moins ") + taille,
+           "\(nombre) \(nombre > 1 ? "items" : "item"), " + (complete ? "" : "at least ") + taille)
     }
 
     private struct TailleAffichee {
@@ -136,9 +138,9 @@ public struct PresentationApplications: Equatable, Sendable {
         switch mesure {
         case nil: return TailleAffichee(texte: "", enCours: true, alerte: false)
         case .octets(let n)?: return TailleAffichee(texte: AffichageTaille.texte(octets: n), enCours: false, alerte: false)
-        case .absent?: return TailleAffichee(texte: "absent", enCours: false, alerte: false)
-        case .accesRefuse?: return TailleAffichee(texte: "accès refusé", enCours: false, alerte: true)
-        case .illisible?: return TailleAffichee(texte: "taille inconnue", enCours: false, alerte: true)
+        case .absent?: return TailleAffichee(texte: tr("absent", "missing"), enCours: false, alerte: false)
+        case .accesRefuse?: return TailleAffichee(texte: tr("accès refusé", "access denied"), enCours: false, alerte: true)
+        case .illisible?: return TailleAffichee(texte: tr("taille inconnue", "unknown size"), enCours: false, alerte: true)
         }
     }
 
@@ -156,7 +158,7 @@ public struct PresentationApplications: Equatable, Sendable {
 
         let recap: String?
         if app.identifiant == nil {
-            recap = "identifiant illisible"
+            recap = tr("identifiant illisible", "unreadable identifier")
         } else if recherche != nil {
             recap = recapitulatif(nombre: nombre, taille: tailleCochee, complete: modele.tailleCocheeComplete)
         } else {
@@ -165,23 +167,26 @@ public struct PresentationApplications: Equatable, Sendable {
 
         return DetailApplication(
             id: app.id, url: app.url, nom: app.nom,
-            ligneIdentite: [app.version, app.identifiant ?? "identifiant illisible"]
+            ligneIdentite: [app.version, app.identifiant ?? tr("identifiant illisible", "unreadable identifier")]
                 .compactMap { $0 }.joined(separator: " — "),
             chemin: app.url.path,
             taille: t.texte, tailleEnCours: t.enCours, tailleAlerte: t.alerte,
             rechercheEnCours: enCoursRecherche,
             avertissementAutreCopie: !enCoursRecherche && recherche?.autreCopieInstallee == true
-                ? "Une autre copie de cette app reste installée ; ses réglages sont partagés. "
-                  + "Aucune trace n'est cochée."
+                ? tr("Une autre copie de cette app reste installée ; ses réglages sont partagés. "
+                     + "Aucune trace n'est cochée.",
+                     "Another copy of this app stays installed; its settings are shared. "
+                     + "No leftovers are checked.")
                 : nil,
             sansTrace: !enCoursRecherche && recherche != nil && traces.isEmpty
-                ? "Aucune trace trouvée : seule l'application ira à la Corbeille." : nil,
+                ? tr("Aucune trace trouvée : seule l'application ira à la Corbeille.",
+                     "No leftovers found: only the app will go to the Trash.") : nil,
             compte: enCoursRecherche ? [] : traces.filter { $0.portee == .compte }.map { ligne($0, modele: modele) },
             systeme: enCoursRecherche ? [] : traces.filter { $0.portee == .systeme }.map { ligne($0, modele: modele) },
-            titreIllisibles: illisibles.count > 1 ? "Emplacements illisibles" : "Emplacement illisible",
-            noteIllisibles: "Des traces peuvent s'y trouver sans être listées.",
+            titreIllisibles: illisibles.count > 1 ? tr("Emplacements illisibles", "Unreadable locations") : tr("Emplacement illisible", "Unreadable location"),
+            noteIllisibles: tr("Des traces peuvent s'y trouver sans être listées.", "Leftovers may be there without being listed."),
             illisibles: enCoursRecherche ? [] : illisibles.map {
-                LigneIllisible(chemin: $0.chemin, raison: $0.accesRefuse ? "accès refusé par macOS" : "lien non suivi")
+                LigneIllisible(chemin: $0.chemin, raison: $0.accesRefuse ? tr("accès refusé par macOS", "access denied by macOS") : tr("lien non suivi", "link not followed"))
             },
             boutonAccesComplet: !enCoursRecherche && illisibles.contains(where: \.accesRefuse),
             recapitulatif: enCoursRecherche ? nil : recap,
@@ -197,7 +202,7 @@ public struct PresentationApplications: Equatable, Sendable {
         let t = taille(modele.taillesTraces[trace.id])
         let prefixe = trace.portee == .compte ? "~/" : "/"
         let verifier: String?
-        if case .aVerifier(let raison) = trace.confiance { verifier = "À vérifier : \(raison)" } else { verifier = nil }
+        if case .aVerifier(let raison) = trace.confiance { verifier = tr("À vérifier : \(raison)", "Check first: \(raison)") } else { verifier = nil }
         return LigneTrace(
             id: trace.id,
             chemin: prefixe + trace.emplacement + "/" + trace.url.lastPathComponent,
@@ -214,12 +219,12 @@ public struct PresentationApplications: Equatable, Sendable {
         let titre = DesinstallationModele.titre(issue: issue, nom: nom)
         switch issue {
         case .arretRefuse(let message):
-            return BilanPresente(titre: titre, messages: [message, "Rien n'a été déplacé."],
+            return BilanPresente(titre: titre, messages: [message, tr("Rien n'a été déplacé.", "Nothing was moved.")],
                                  refus: true, titreEchecs: "", echecs: [])
         case .bilan(let bilan):
             return BilanPresente(
                 titre: titre, messages: [bilan.message], refus: false,
-                titreEchecs: bilan.echecs.isEmpty ? "" : (bilan.echecs.count > 1 ? "Échecs" : "Échec"),
+                titreEchecs: bilan.echecs.isEmpty ? "" : (bilan.echecs.count > 1 ? tr("Échecs", "Failures") : tr("Échec", "Failure")),
                 echecs: bilan.echecs)
         }
     }
