@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Pourquoi un element ne peut pas etre jete depuis l'explorateur.
 public enum RaisonProtection: Equatable, Sendable {
@@ -6,15 +7,24 @@ public enum RaisonProtection: Equatable, Sendable {
 
     public var explication: String {
         switch self {
-        case .racine: return "Votre dossier personnel : ouvrez-le pour choisir ce qu'il contient."
-        case .dossierStandard: return "Dossier système de votre compte : videz-en le contenu."
-        case .library: return "Dossier de réglages et de données des applications : supprimez plutôt un élément précis à l'intérieur."
-        case .elementCache: return "Élément caché de votre compte (clés, réglages) : il n'est pas supprimable depuis cette fenêtre."
-        case .bibliotheque: return "Bibliothèque d'une application (Photos, Musique, TV) : gérez-la depuis l'application."
-        case .regroupement: return "Regroupement de petits éléments : ouvrez le dossier parent pour les voir un par un."
-        case .nuage: return "Fichier stocké dans le nuage : il n'occupe pas d'espace local."
-        case .parcoursEnCours: return "Mesure en cours : patientez avant de supprimer."
-        case .horsRacine: return "Hors de votre dossier personnel."
+        case .racine: return tr("Votre dossier personnel : ouvrez-le pour choisir ce qu'il contient.",
+               "Your home folder: open it to choose what to remove.")
+        case .dossierStandard: return tr("Dossier système de votre compte : videz-en le contenu.",
+               "A standard folder in your account: empty its contents instead.")
+        case .library: return tr("Dossier de réglages et de données des applications : supprimez plutôt un élément précis à l'intérieur.",
+               "Settings and data folder for your apps: remove a specific item inside it instead.")
+        case .elementCache: return tr("Élément caché de votre compte (clés, réglages) : il n'est pas supprimable depuis cette fenêtre.",
+               "Hidden item in your account (keys, settings): it can’t be removed from this window.")
+        case .bibliotheque: return tr("Bibliothèque d'une application (Photos, Musique, TV) : gérez-la depuis l'application.",
+               "An app library (Photos, Music, TV): manage it from the app.")
+        case .regroupement: return tr("Regroupement de petits éléments : ouvrez le dossier parent pour les voir un par un.",
+               "A group of small items: open the parent folder to see them one by one.")
+        case .nuage: return tr("Fichier stocké dans le nuage : il n'occupe pas d'espace local.",
+               "File stored in the cloud: it doesn’t use local space.")
+        case .parcoursEnCours: return tr("Mesure en cours : patientez avant de supprimer.",
+               "Measuring: wait before deleting.")
+        case .horsRacine: return tr("Hors de votre dossier personnel.",
+               "Outside your home folder.")
         }
     }
 }

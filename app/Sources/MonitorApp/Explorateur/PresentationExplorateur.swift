@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Ce que les trois themes affichent de l'onglet Explorateur, deja mis en forme :
 /// textes, etats et regles ecrits une fois ici. Copie ses valeurs hors du modele
@@ -160,11 +161,12 @@ public struct PresentationExplorateur: Equatable, Sendable {
             case .gereParCatalogue: politique = .gereParCatalogue
             case .afficherSeulement(let raison): politique = .afficherSeulement(raison: raison.explication)
             }
-            let detail = AffichageTaille.estNonMesure(choisi) ? "taille inconnue" : AffichageTaille.texte(pour: choisi)
+            let detail = AffichageTaille.estNonMesure(choisi) ? tr("taille inconnue", "size unknown") : AffichageTaille.texte(pour: choisi)
             self.selection = SelectionExplorateur(
                 nom: choisi.nom, taille: AffichageTaille.texte(pour: choisi), natureTaille: Self.nature(choisi),
                 politique: politique,
-                titreConfirmation: "Mettre « \(choisi.nom) » (\(detail)) à la Corbeille ?")
+                titreConfirmation: tr("Mettre « \(choisi.nom) » (\(detail)) à la Corbeille ?",
+                                      "Move “\(choisi.nom)” (\(detail)) to the Trash?"))
         } else {
             self.selection = nil
         }
@@ -176,7 +178,8 @@ public struct PresentationExplorateur: Equatable, Sendable {
                     id: dossier.id,
                     projet: AffichageTaille.cheminProjet(id: dossier.id, racineId: racine?.id),
                     taille: taille, complet: dossier.complet,
-                    titreConfirmation: "Mettre ce node_modules (\(taille)) à la Corbeille ?")
+                    titreConfirmation: tr("Mettre ce node_modules (\(taille)) à la Corbeille ?",
+                                          "Move this node_modules (\(taille)) to the Trash?"))
             },
             total: AffichageTaille.texte(octets: totalJetable),
             titreToutConfirmation: AffichageTaille.titreTout(nombre: complets.count, octets: totalJetable),

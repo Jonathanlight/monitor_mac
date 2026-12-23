@@ -10,13 +10,13 @@ public enum AffichageTaille {
 
     public static func texte(pour noeud: Noeud) -> String {
         switch noeud.etat {
-        case .enCours: return "Mesure en cours…"
-        case .accesRefuse: return "Accès refusé par macOS"
-        case .illisible: return "Taille inconnue"
+        case .enCours: return tr("Mesure en cours…", "Measuring…")
+        case .accesRefuse: return tr("Accès refusé par macOS", "Access denied by macOS")
+        case .illisible: return tr("Taille inconnue", "Size unknown")
         case .complet, .incomplet: break
         }
-        if noeud.genre == .nuage { return "Stockage en ligne — non analysé" }
-        if estNonMesure(noeud) { return "Non mesuré" }
+        if noeud.genre == .nuage { return tr("Stockage en ligne — non analysé", "Online storage — not scanned") }
+        if estNonMesure(noeud) { return tr("Non mesuré", "Not measured") }
         let texte = texteOctets(noeud.taille)
         return noeud.minimum ? "≥ " + texte : texte
     }
@@ -47,7 +47,8 @@ public enum AffichageTaille {
     /// Titre de confirmation de « Tout mettre a la Corbeille » : accord en nombre.
     public static func titreTout(nombre: Int, octets: Int64) -> String {
         let dossiers = nombre == 1 ? "1 dossier" : "\(nombre) dossiers"
-        return "Mettre \(dossiers) node_modules (\(texte(octets: octets))) à la Corbeille ?"
+        return tr("Mettre \(dossiers) node_modules (\(texte(octets: octets))) à la Corbeille ?",
+                  "Move \(nombre == 1 ? "1 node_modules folder" : "\(nombre) node_modules folders") (\(texte(octets: octets))) to the Trash?")
     }
 
     /// Libelle du bouton d'en-tete ; sans taille si le total jetable est nul, et avec le
@@ -55,7 +56,8 @@ public enum AffichageTaille {
     public static func libelleNodeModules(nombre: Int, octets: Int64, complets: Int? = nil) -> String {
         let compte: String
         if let complets, complets < nombre {
-            compte = "\(nombre), dont \(complets) complet" + (complets > 1 ? "s" : "")
+            compte = tr("\(nombre), dont \(complets) complet" + (complets > 1 ? "s" : ""),
+                        "\(nombre), \(complets) complete")
         } else {
             compte = "\(nombre)"
         }

@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Evenements emis pendant le parcours (sur le fil du parcours).
 public enum EvenementParcours: Sendable {
@@ -39,7 +40,7 @@ public struct Parcoureur: Sendable {
     public static let seuil: Int64 = 100_000_000
     public static let nonParcourus = ["Library/CloudStorage", "Library/Mobile Documents"]
     /// Nom affiche du noeud qui cumule les elements sous le seuil.
-    static let nomAutres = "Autres éléments"
+    static var nomAutres: String { tr("Autres éléments", "Other items") }
     /// Intervalle minimal entre deux `.dossierCourant` (4 par seconde au plus).
     static let intervalle: Duration = .milliseconds(250)
 
