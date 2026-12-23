@@ -347,11 +347,26 @@ final class SamplerTests: XCTestCase {
         // apres l'annulation, sans borne connue sur le delai. Ce qu'on doit
         // verifier n'est pas "aucun tour ne finit apres stop()" mais "aucun
         // tour ne DEMARRE apres stop()" : au plus UN tour peut donc encore
-        // etre en vol par horloge au moment de l'appel (la boucle revérifie
+        // etre en vol par horloge au moment de l'appel (la boucle reverifie
         // `Task.isCancelled` avant de relancer). La preuve n'est pas une
         // duree de grace fixe (pari perdant sous ordonnanceur charge) mais
         // une stabilite : plusieurs releves consecutifs identiques, espaces
         // plus large que la cadence de jauge testee ici.
+        //
+        // Limite honnete (revue coordinateur, 2026-08-18), heritee de la
+        // version d'origine et non introduite ici : cette stabilite ne
+        // demontre l'arret que pour l'horloge des JAUGES. Pour celle des
+        // PROCESSUS, ce n'est pas seulement que la fenetre choisie ne peut
+        // pas distinguer un arret reel d'une horloge non annulee — elle NE
+        // PEUT PAS ECHOUER, quelle que soit la fenetre choisie ici : trois
+        // releves espaces de 150 ms tiennent dans 450 ms, alors qu'une
+        // horloge processus non annulee passe 1,7 s sur les 2 s de sa
+        // propre cadence sans bouger. La stabilite y est donc trouvee
+        // systematiquement, meme si `stop()` ne faisait rien. Seule la
+        // moitie `snapshotsStables` demontre reellement l'arret ; prouver
+        // aussi celle des processus demanderait une fenetre d'observation
+        // superieure a `Sampler.minProcessDelay` (2 s), pas quelques
+        // releves a 150 ms.
         let snapshotsStables = await attendreCompteurStable { source.snapshotCount }
         let refreshsStables = await attendreCompteurStable { source.refreshCount }
 
@@ -368,19 +383,34 @@ final class SamplerTests: XCTestCase {
     func testChaqueHorlogeAppelleLeBonVerbe() async throws {
         let source = FakeSource()
         let sampler = Sampler(source: source, gaugeInterval: 0.05)
+        let debut = Date()
         sampler.start()
 
-        // La deadline reste strictement sous le plancher de 2 s de
-        // l'horloge processus (Sampler.minProcessDelay) : des qu'un
-        // deuxieme tour de jauge est vu, on releve refreshCount au meme
-        // instant, avant que le plancher n'ait pu s'ecouler. Ici,
-        // `refreshCount == 1` EST la propriete testee (le plancher lui-
-        // meme), donc elle reste assertee en valeur exacte — a la
-        // difference de `snapshotCount`, simple corroboration.
-        let deuxTours = await attendre(delaiMax: Sampler.minProcessDelay * 0.75) {
-            sampler.latest?.cpu?.busy != nil
-        }
+        // Deux proprietes distinctes, deux traitements distincts (revue
+        // coordinateur, 2026-08-18) : un sondage borne remplace une fenetre
+        // fixe seulement pour une BORNE BASSE ("au moins N tours"), qu'une
+        // machine lente ne peut que retarder. Il ne doit jamais raccourcir
+        // la fenetre d'une BORNE HAUTE ("pas plus de N"), qu'une machine
+        // lente ne peut de toute facon pas mettre en defaut.
+        //
+        // `snapshotCount > 1` est une borne basse : sonder jusqu'a la voir
+        // est correct et tolerant a une machine lente.
+        let deuxTours = await attendre { sampler.latest?.cpu?.busy != nil }
         let snapshotCount = source.snapshotCount
+
+        // `refreshCount == 1` est une borne haute : elle EST la propriete
+        // testee (le plancher de 2 s de l'horloge processus,
+        // Sampler.minProcessDelay). La verifier exige d'avoir vraiment
+        // laisse s'ecouler une duree reelle proche du plancher SANS
+        // atteindre celui-ci — un sondage qui sort des qu'un deuxieme tour
+        // de jauge est vu (~55 ms a 50 ms de cadence) ne le fait pas : il
+        // relevait refreshCount 55 ms apres start(), pas 300 ms, et ne
+        // prouvait plus rien sur le plancher lui-meme. La fenetre reste
+        // donc FIXE ici, mesuree depuis `debut` (et non depuis maintenant,
+        // pour que le temps deja passe dans le sondage ci-dessus compte).
+        let ecoule = Date().timeIntervalSince(debut)
+        let reste = Sampler.minProcessDelay * 0.75 - ecoule
+        if reste > 0 { try await Task.sleep(for: .seconds(reste)) }
         let refreshCount = source.refreshCount
         sampler.stop()
 
@@ -426,8 +456,13 @@ final class SamplerTests: XCTestCase {
                       "refreshProcesses() n'a jamais fini son sommeil simule")
         let avant = try XCTUnwrap(source.snapshotCountAuDebutDuSommeil)
         let apres = try XCTUnwrap(source.snapshotCountALaFinDuSommeil)
-        XCTAssertGreaterThan(apres, avant,
-                             "aucun tour de jauge n'a atterri pendant que "
+        // `avant + 1` plutot que `avant` : une implementation correcte en
+        // produit une dizaine sur les 500 ms du sommeil simule (cadence de
+        // 50 ms), un seul tour suffirait deja a distinguer d'une boucle
+        // serialisee mais durcit le filet a cout nul (revue coordinateur,
+        // 2026-08-18).
+        XCTAssertGreaterThan(apres, avant + 1,
+                             "moins de deux tours de jauge ont atterri pendant que "
                              + "refreshProcesses() dormait : les jauges se sont "
                              + "arretees pendant la collecte des processus")
     }

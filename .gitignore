@@ -15,3 +15,4 @@ app/.swiftpm/
 
 # Image disque produite par make_dmg.sh
 *.dmg
+.superpowers/
