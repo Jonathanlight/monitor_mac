@@ -1,4 +1,5 @@
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Couleurs et effets d'un theme, resolus pour ses reglages et l'apparence du
@@ -188,6 +189,10 @@ private struct CleFenetreVisible: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct CleLangue: EnvironmentKey {
+    static let defaultValue = Langue.courante
+}
+
 private struct CleReglagesApparence: EnvironmentKey {
     static let defaultValue = ReglagesApparence(theme: nil, accent: nil, apparence: nil, couleur: nil)
 }
@@ -204,6 +209,14 @@ extension EnvironmentValues {
     var fenetreVisible: Bool {
         get { self[CleFenetreVisible.self] }
         set { self[CleFenetreVisible.self] = newValue }
+    }
+
+    /// Langue de l'interface (pose par `ContentView`). Les vues qui gardent
+    /// un etat la lisent et recreent dessous la vue du theme quand elle
+    /// change : ses textes sont construits par `tr`, hors de SwiftUI.
+    var langue: Langue {
+        get { self[CleLangue.self] }
+        set { self[CleLangue.self] = newValue }
     }
 
     var reglagesApparence: ReglagesApparence {

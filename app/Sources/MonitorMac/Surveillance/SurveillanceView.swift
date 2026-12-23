@@ -23,6 +23,7 @@ struct SurveillanceView: View {
     @ObservedObject var etat: EtatSurveillance
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
 
     var body: some View {
         // `nil` avant le premier instantane : les compteurs CPU ont besoin
@@ -46,6 +47,8 @@ struct SurveillanceView: View {
                 SurveillanceConsole(presentation: presentation, echecSansMesure: echecSansMesure, etat: etat)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .confirmationDialog(
             "Arrêter ce processus ?",
             isPresented: Binding(

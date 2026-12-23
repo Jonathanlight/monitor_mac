@@ -1,5 +1,6 @@
 import AppKit
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Onglet Espace disque : la seule vue qui observe le modele.
@@ -20,6 +21,7 @@ struct EspaceDisqueView: View {
     @State private var aNettoyer: Emplacement.ID?
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
 
     static let reglagesAccesComplet =
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
@@ -43,6 +45,8 @@ struct EspaceDisqueView: View {
             case .consoleNeon: EspaceDisqueConsole(p: presentation, actions: actions)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .task {
             guard !aMesure else { return }
             aMesure = true

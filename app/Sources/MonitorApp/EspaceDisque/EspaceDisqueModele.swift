@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Issue du dernier nettoyage d'une ligne, pour colorer son message.
 public enum StatutNettoyage: Equatable, Sendable {
@@ -240,10 +241,7 @@ public final class EspaceDisqueModele: ObservableObject {
     }
 
     nonisolated static func formater(_ octets: Int64) -> String {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        f.allowsNonnumericFormatting = false
-        return f.string(fromByteCount: octets)
+        texteOctets(octets)
     }
 
     private func modifier(_ id: Emplacement.ID, _ changement: (inout Ligne) -> Void) {

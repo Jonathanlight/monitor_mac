@@ -1,15 +1,8 @@
 import Foundation
+import MonitorCore
 
 /// Texte affiche pour la taille d'un noeud : une mesure absente n'est jamais un nombre.
 public enum AffichageTaille {
-    /// Lecture seule apres creation : partage sans risque.
-    nonisolated(unsafe) private static let formateur: ByteCountFormatter = {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        f.allowsNonnumericFormatting = false
-        return f
-    }()
-
     /// Noeud jamais mesure (ex. dossier de premier niveau non demarre avant l'arret).
     public static func estNonMesure(_ noeud: Noeud) -> Bool {
         noeud.etat == .incomplet && noeud.taille == 0 && noeud.enfants.isEmpty
@@ -24,19 +17,19 @@ public enum AffichageTaille {
         }
         if noeud.genre == .nuage { return "Stockage en ligne — non analysé" }
         if estNonMesure(noeud) { return "Non mesuré" }
-        let texte = formateur.string(fromByteCount: noeud.taille)
+        let texte = texteOctets(noeud.taille)
         return noeud.minimum ? "≥ " + texte : texte
     }
 
     /// Taille d'un `node_modules` releve : « ≥ X » tant qu'il n'est pas complet.
     public static func texte(pour dossier: DossierNodeModules) -> String {
-        let texte = formateur.string(fromByteCount: dossier.taille)
+        let texte = texteOctets(dossier.taille)
         return dossier.complet ? texte : "≥ " + texte
     }
 
     /// Taille brute formatee (sans « ≥ »), pour les totaux de jetables.
     public static func texte(octets: Int64) -> String {
-        formateur.string(fromByteCount: octets)
+        texteOctets(octets)
     }
 
     /// Chemin du projet relatif a la racine d'analyse, sans le `/node_modules` final.

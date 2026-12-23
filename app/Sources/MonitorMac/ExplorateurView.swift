@@ -1,5 +1,6 @@
 import AppKit
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Onglet Explorateur : la seule vue qui observe le modele.
@@ -24,6 +25,7 @@ struct ExplorateurView: View {
     @State private var feuilleNodeModules = false
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
     @Environment(\.palette) private var palette
     /// Faux quand l'onglet est masque : le clavier ne va qu'a l'onglet affiche.
     @Environment(\.isEnabled) private var actif
@@ -50,6 +52,8 @@ struct ExplorateurView: View {
             case .consoleNeon: ExplorateurConsole(p: p, selection: selection, actions: actions)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .background(ClavierListe(actif: actif && p.phase != .accueil) { toucher($0, p) })
         .confirmationDialog(
             titreDialogue,

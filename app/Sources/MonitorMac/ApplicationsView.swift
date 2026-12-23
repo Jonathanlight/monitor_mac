@@ -1,5 +1,6 @@
 import AppKit
 import MonitorApp
+import MonitorCore
 import SwiftUI
 
 /// Onglet Applications : la seule vue qui observe le modele.
@@ -28,6 +29,7 @@ struct ApplicationsView: View {
     @State private var aDesinstaller: String?
 
     @Environment(\.reglagesApparence) private var reglages
+    @Environment(\.langue) private var langue
     /// Faux quand l'onglet est masque : le clavier ne va qu'a l'onglet affiche.
     @Environment(\.isEnabled) private var actif
 
@@ -54,6 +56,8 @@ struct ApplicationsView: View {
             case .consoleNeon: ApplicationsConsole(p: p, filtre: $filtre, actions: actions)
             }
         }
+        // Recreee au changement de langue, sous l'etat garde ici.
+        .id(langue)
         .background(ClavierListe(actif: actif && !p.enCours && !p.lignes.isEmpty) { toucher($0, p) })
         .onChange(of: modele.selection) { _ in aDesinstaller = nil }
         .task {
