@@ -152,6 +152,18 @@ final class PresentationExplorateurTests: XCTestCase {
         XCTAssertEqual(s?.titreConfirmation, "Mettre « Vide » (taille inconnue) à la Corbeille ?")
     }
 
+    /// La taille de la selection porte sa nature, comme les lignes : un refus
+    /// ou une mesure en cours ne s'affiche pas comme un chiffre.
+    func testNatureTailleDeLaSelection() {
+        let ok = noeud("ok", 100), refus = noeud("refus", 0, etat: .accesRefuse)
+        let enCours = noeud("encours", 0, etat: .enCours), nuage = noeud("nuage", 0, genre: .nuage)
+        let enfants = [ok, refus, enCours, nuage]
+        XCTAssertEqual(presentation(enfants: enfants, selection: ok.id).selection?.natureTaille, .octets)
+        XCTAssertEqual(presentation(enfants: enfants, selection: refus.id).selection?.natureTaille, .refusee)
+        XCTAssertEqual(presentation(enfants: enfants, selection: enCours.id).selection?.natureTaille, .enMesure)
+        XCTAssertEqual(presentation(enfants: enfants, selection: nuage.id).selection?.natureTaille, .sansMesure)
+    }
+
     func testSelectionGereeParCatalogueEtSelectionAbsente() {
         let f = noeud("Caches", 10)
         XCTAssertEqual(presentation(enfants: [f], selection: f.id, action: { _ in .gereParCatalogue })

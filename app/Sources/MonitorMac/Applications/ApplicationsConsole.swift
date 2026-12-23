@@ -359,7 +359,8 @@ private struct LigneTraceConsole: View, Equatable {
                                 .lineLimit(1).truncationMode(.middle)
                                 .help(trace.cheminComplet)
                             if trace.service {
-                                Text("(\(TextesApplications.service))").foregroundStyle(palette.attention)
+                                // Le violet des services du theme A, comme dans A et B.
+                                Text("(\(TextesApplications.service))").foregroundStyle(Color(hex: 0xD2A4FF))
                             }
                             if trace.lien {
                                 Text("(\(TextesApplications.lien))").foregroundStyle(palette.secondaire)
@@ -369,7 +370,7 @@ private struct LigneTraceConsole: View, Equatable {
                         if let verifier = trace.aVerifier {
                             Text("! \(verifier)")
                                 .font(mono(10.5))
-                                .foregroundStyle(palette.tendu)
+                                .foregroundStyle(palette.aVerifier)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

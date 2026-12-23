@@ -60,6 +60,8 @@ public struct PresentationExplorateur: Equatable, Sendable {
     public struct SelectionExplorateur: Equatable, Sendable {
         public let nom: String
         public let taille: String
+        /// Pour habiller la taille comme dans les lignes (un refus n'est pas un chiffre).
+        public let natureTaille: NatureTaille
         public let politique: PolitiqueAffichee
         public let titreConfirmation: String
     }
@@ -160,7 +162,8 @@ public struct PresentationExplorateur: Equatable, Sendable {
             }
             let detail = AffichageTaille.estNonMesure(choisi) ? "taille inconnue" : AffichageTaille.texte(pour: choisi)
             self.selection = SelectionExplorateur(
-                nom: choisi.nom, taille: AffichageTaille.texte(pour: choisi), politique: politique,
+                nom: choisi.nom, taille: AffichageTaille.texte(pour: choisi), natureTaille: Self.nature(choisi),
+                politique: politique,
                 titreConfirmation: "Mettre « \(choisi.nom) » (\(detail)) à la Corbeille ?")
         } else {
             self.selection = nil

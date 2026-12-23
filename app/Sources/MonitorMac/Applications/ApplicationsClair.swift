@@ -373,7 +373,7 @@ private struct LigneTraceClair: View, Equatable {
                     if let verifier = trace.aVerifier {
                         Text(verifier)
                             .font(.system(size: 11))
-                            .foregroundStyle(palette.tendu)
+                            .foregroundStyle(palette.aVerifier)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

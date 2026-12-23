@@ -342,9 +342,11 @@ private struct LigneSelection: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let s = selection {
-                (Text("sélection: ").foregroundColor(palette.secondaire)
+                (Text("sélection : ").foregroundColor(palette.secondaire)
                  + Text(s.nom).foregroundColor(palette.texte).bold()
-                 + Text(" \(s.taille)").foregroundColor(palette.accent))
+                 + Text(" \(s.taille)")
+                    .font(mono(s.natureTaille == .octets ? 11.5 : 10.5))
+                    .foregroundColor(s.natureTaille == .octets ? palette.accent : palette.couleur(s.natureTaille)))
                     .lineLimit(1).truncationMode(.middle)
                 switch s.politique {
                 case .corbeille:
@@ -362,8 +364,9 @@ private struct LigneSelection: View {
                         .foregroundStyle(palette.secondaire)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
+                    // Critique attenue par l'etat desactive, comme dans A et B.
                     BoutonConsole(titre: "[mettre à la Corbeille]", libelle: TextesExplorateur.corbeille,
-                                  principal: false, action: {})
+                                  principal: true, couleur: palette.critique, action: {})
                         .disabled(true)
                 }
                 BoutonConsole(titre: "[afficher dans le Finder]", libelle: TextesExplorateur.afficherFinder,

@@ -345,11 +345,20 @@ private struct PanneauSelection: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(palette.texte)
                         .lineLimit(2).truncationMode(.middle)
-                    Text(s.taille)
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.texte)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // Un refus ou une mesure en cours n'est pas un chiffre :
+                    // habille comme dans les lignes.
+                    if s.natureTaille == .octets {
+                        Text(s.taille)
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.texte)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(s.taille)
+                            .font(.system(size: 11, weight: s.natureTaille == .refusee ? .medium : .regular))
+                            .foregroundStyle(palette.couleur(s.natureTaille))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 switch s.politique {
