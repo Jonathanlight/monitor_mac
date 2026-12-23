@@ -28,6 +28,8 @@ struct EspaceDisqueView: View {
             List(modele.lignes) { ligne in
                 LigneView(ligne: ligne, modele: modele, demander: { aNettoyer = $0 })
             }
+            // Le fond du theme, pas celui, opaque, de la liste systeme (spec §5.8).
+            .scrollContentBackground(.hidden)
         }
         .padding(.vertical)
         .task {

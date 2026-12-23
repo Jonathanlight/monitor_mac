@@ -167,6 +167,8 @@ struct ExplorateurView: View {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
             }
+            // Le fond du theme, pas celui, opaque, de la liste systeme (spec §5.8).
+            .scrollContentBackground(.hidden)
         } else {
             Spacer()
         }
@@ -311,6 +313,7 @@ private struct NodeModulesSheet: View {
                     .disabled(enCours)
                 }
             }
+            .scrollContentBackground(.hidden)
             .frame(minHeight: 200)
             if let message = modele.messageNodeModules {
                 Text(message).font(.caption).foregroundStyle(.secondary)

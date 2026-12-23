@@ -60,6 +60,8 @@ struct ApplicationsView: View {
                         .tag(app.id)
                 }
             }
+            // Le fond du theme, pas celui, opaque, de la liste systeme (spec §5.8).
+            .scrollContentBackground(.hidden)
             .disabled(modele.enCours)
             if modele.chargementEnCours && modele.applications.isEmpty {
                 ProgressView("Lecture des applications…")

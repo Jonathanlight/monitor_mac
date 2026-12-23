@@ -31,6 +31,16 @@ final class ReglagesApparenceTests: XCTestCase {
         XCTAssertEqual(r.couleur, .ambre)
     }
 
+    func testLitLesVariantesDesCartesEtDuClair() {
+        d.set("cartesSombres", forKey: "theme")
+        d.set("violet", forKey: "variante.cartesSombres")
+        d.set("sombre", forKey: "variante.clairEpure")
+        let r = ReglagesApparence(lire: d)
+        XCTAssertEqual(r.theme, .cartesSombres)
+        XCTAssertEqual(r.accent, .violet)
+        XCTAssertEqual(r.apparence, .sombre)
+    }
+
     func testValeurInconnueRetombeSurLeDefaut() {
         d.set("rose", forKey: "theme")
         d.set(42, forKey: "variante.cartesSombres")
