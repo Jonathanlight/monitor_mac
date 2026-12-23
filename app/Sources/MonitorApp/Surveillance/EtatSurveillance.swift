@@ -77,15 +77,17 @@ public final class EtatSurveillance: ObservableObject {
         purgeEnCours = false
         switch resultat {
         case .success:
-            messagePurgeSucces = "Mémoire libérée."
+            messagePurgeSucces = tr("Mémoire libérée.", "Memory freed up.")
         case .failure(.annuleParUtilisateur):
             // L'utilisateur vient de choisir d'annuler : ce n'est pas un
             // echec, et lui repondre « echec » serait absurde.
             break
         case .failure(.delaiDepasse):
-            messagePurgeErreur = "La libération de la mémoire n'a pas répondu à temps."
+            messagePurgeErreur = tr("La libération de la mémoire n'a pas répondu à temps.",
+                                    "Freeing up memory didn’t respond in time.")
         case .failure(.echecCommande(let statut)):
-            messagePurgeErreur = "Échec de la libération de la mémoire (statut \(statut))."
+            messagePurgeErreur = tr("Échec de la libération de la mémoire (statut \(statut)).",
+                                    "Couldn’t free up memory (status \(statut)).")
         }
     }
 
@@ -96,8 +98,10 @@ public final class EtatSurveillance: ObservableObject {
         switch resultat {
         case .arrete(let force):
             return force
-                ? "\(cible.name) (PID \(cible.pid)) a été arrêté de force."
-                : "\(cible.name) (PID \(cible.pid)) a été arrêté."
+                ? tr("\(cible.name) (PID \(cible.pid)) a été arrêté de force.",
+                     "\(cible.name) (PID \(cible.pid)) was force-stopped.")
+                : tr("\(cible.name) (PID \(cible.pid)) a été arrêté.",
+                     "\(cible.name) (PID \(cible.pid)) was stopped.")
         case .refuse(let refus):
             return refus.message(pid: cible.pid)
         }

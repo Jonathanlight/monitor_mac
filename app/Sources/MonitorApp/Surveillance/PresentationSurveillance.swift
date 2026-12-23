@@ -28,6 +28,18 @@ public enum Niveau: Int, Comparable, Sendable {
     }
 }
 
+extension VerdictLabel {
+    /// Texte affiche du verdict (la valeur brute reste celle du contrat).
+    public var libelle: String {
+        switch self {
+        case .sain: return tr("SAIN", "HEALTHY")
+        case .correct: return tr("CORRECT", "OK")
+        case .tendu: return tr("TENDU", "STRAINED")
+        case .surcharge: return tr("SURCHARGE", "OVERLOADED")
+        }
+    }
+}
+
 public enum MesureJauge: CaseIterable, Sendable {
     case cpu, charge, memoire, swap, bridage
 
@@ -42,10 +54,10 @@ public enum MesureJauge: CaseIterable, Sendable {
     public var titre: String {
         switch self {
         case .cpu: return "CPU"
-        case .charge: return "CHARGE"
-        case .memoire: return "MÉMOIRE"
+        case .charge: return tr("CHARGE", "LOAD")
+        case .memoire: return tr("MÉMOIRE", "MEMORY")
         case .swap: return "SWAP"
-        case .bridage: return "BRIDAGE"
+        case .bridage: return tr("BRIDAGE", "THROTTLING")
         }
     }
 
@@ -53,10 +65,10 @@ public enum MesureJauge: CaseIterable, Sendable {
     public var nomAccessible: String {
         switch self {
         case .cpu: return "CPU"
-        case .charge: return "Charge"
-        case .memoire: return "Mémoire"
+        case .charge: return tr("Charge", "Load")
+        case .memoire: return tr("Mémoire", "Memory")
         case .swap: return "Swap"
-        case .bridage: return "Bridage"
+        case .bridage: return tr("Bridage", "Throttling")
         }
     }
 }
@@ -106,7 +118,7 @@ public struct JaugePresentee: Equatable, Sendable {
     /// Ce que VoiceOver lit pour la jauge, le meme dans les trois themes :
     /// « mesure absente », jamais le tiret affiche a l'ecran.
     public var libelleAccessible: String {
-        "\(mesure.nomAccessible), \(fraction == nil ? "mesure absente" : valeur)"
+        "\(mesure.nomAccessible), \(fraction == nil ? tr("mesure absente", "no measurement") : valeur)"
     }
 }
 
@@ -123,10 +135,14 @@ public struct DiagnosticPresente: Equatable, Sendable, Identifiable {
 
 /// Constructeurs purs de la presentation, assembles par `PresentationSurveillance`.
 public enum ConstructionPresentation {
-    public static let noteSwap =
-        "SWAP : macOS n'offre aucun moyen supporté de libérer le swap. "
-        + "Seule la baisse de la pression mémoire y contribue, et le "
-        + "swap déjà alloué ne rétrécit généralement qu'au redémarrage."
+    public static var noteSwap: String {
+        tr("SWAP : macOS n'offre aucun moyen supporté de libérer le swap. "
+           + "Seule la baisse de la pression mémoire y contribue, et le "
+           + "swap déjà alloué ne rétrécit généralement qu'au redémarrage.",
+           "SWAP: macOS offers no supported way to free swap. "
+           + "Only lower memory pressure helps, and swap that is already "
+           + "allocated usually only shrinks after a restart.")
+    }
 
     public static func niveauVerdict(_ v: VerdictLabel) -> Niveau {
         Niveau(severite: v.level)
@@ -151,24 +167,26 @@ public enum ConstructionPresentation {
         case .cpu:
             valeur = s.cpu?.busy
             detail = s.cpu.map { String(format: "usr %.0f · sys %.0f", $0.user, $0.system) }
-                ?? "host_statistics muet"
+                ?? tr("host_statistics muet", "host_statistics returned nothing")
             niveau = nil
         case .charge:
             valeur = s.load.map { Double($0.percent) }
-            detail = s.load.map { String(format: "%.2f pour %d threads", $0.m1, s.ncpu) }
-                ?? "getloadavg muet"
+            detail = s.load.map { String(format: tr("%.2f pour %d threads", "%.2f for %d threads"), $0.m1, s.ncpu) }
+                ?? tr("getloadavg muet", "getloadavg returned nothing")
             niveau = valeur == nil ? nil : niveauDiagnostics(s, ["load_saturated", "load_max"])
         case .memoire:
             valeur = s.memory.map { Double($0.percent) }
-            detail = s.memory.map { "\($0.usedMB) / \($0.totalMB) Mo" } ?? "host_statistics64 muet"
+            detail = s.memory.map { "\($0.usedMB) / \($0.totalMB) " + tr("Mo", "MB") }
+                ?? tr("host_statistics64 muet", "host_statistics64 returned nothing")
             niveau = valeur == nil ? nil : niveauDiagnostics(s, ["mem_critical", "mem_pressure"])
         case .swap:
             valeur = s.swap.map { Double($0.percent) }
-            detail = s.swap.map { "\($0.usedMB) Mo actifs" } ?? "vm.swapusage muet"
+            detail = s.swap.map { tr("\($0.usedMB) Mo actifs", "\($0.usedMB) MB in use") }
+                ?? tr("vm.swapusage muet", "vm.swapusage returned nothing")
             niveau = valeur == nil ? nil : niveauDiagnostics(s, ["swap_critical", "swap_pressure"])
         case .bridage:
             valeur = s.throttle.speedLimit.map(Double.init)
-            detail = s.throttle.cause?.rawValue ?? "IOPM muet"
+            detail = s.throttle.cause?.rawValue ?? tr("IOPM muet", "IOPM returned nothing")
             niveau = s.throttle.level.map(niveauBridage)
         }
         return JaugePresentee(
@@ -196,14 +214,30 @@ public enum ConstructionPresentation {
 /// Bulles d'aide des marques d'une ligne de processus, communes aux trois
 /// themes.
 public enum TextesProcessus {
-    public static let protege = "Processus protégé : son arrêt casserait la session ou le système"
-    public static let nonPossede = "Ce processus ne vous appartient pas"
-    public static let coupable = "Dépasse les seuils de surcharge"
+    public static var protege: String {
+        tr("Processus protégé : son arrêt casserait la session ou le système",
+           "Protected process: stopping it would break your session or the system")
+    }
+    public static var nonPossede: String {
+        tr("Ce processus ne vous appartient pas", "This process doesn’t belong to you")
+    }
+    public static var coupable: String {
+        tr("Dépasse les seuils de surcharge", "Exceeds the overload thresholds")
+    }
 }
 
 /// Cle de tri de la liste des processus.
 public enum CleTri: String, CaseIterable, Sendable {
     case score = "Score", cpu = "CPU", memoire = "Mémoire"
+
+    /// Texte affiche dans le selecteur (la valeur brute reste le francais).
+    public var libelle: String {
+        switch self {
+        case .score: return "Score"
+        case .cpu: return "CPU"
+        case .memoire: return tr("Mémoire", "Memory")
+        }
+    }
 }
 
 public struct LigneProcessus: Equatable, Sendable, Identifiable {
@@ -266,7 +300,7 @@ public struct PresentationSurveillance: Equatable, Sendable {
     /// instantane (avant le premier, il n'y a pas de presentation pour le
     /// porter).
     public static func texteEchec(_ erreur: String) -> String {
-        "Dernière mesure en échec : \(erreur)"
+        tr("Dernière mesure en échec : \(erreur)", "Last measurement failed: \(erreur)")
     }
 
     /// Tri et dix premiers : le top-10 par memoire n'est pas le top-10 par score
@@ -289,7 +323,7 @@ public struct PresentationSurveillance: Equatable, Sendable {
             }
             return LigneProcessus(
                 id: p.pid, nom: p.name, pid: "\(p.pid)",
-                cpu: String(format: "%.1f %%", p.cpu), memoire: "\(p.memMB) Mo",
+                cpu: String(format: "%.1f %%", p.cpu), memoire: "\(p.memMB) " + tr("Mo", "MB"),
                 score: String(format: "%.1f", p.score), fractionBarre: fraction,
                 protege: p.isProtected, nonPossede: !p.isOwned, coupable: p.guilty,
                 arretable: !p.isProtected && p.isOwned, echantillon: p)
@@ -299,23 +333,30 @@ public struct PresentationSurveillance: Equatable, Sendable {
     /// Quatre etats : amorcage, `ps` mort depuis le lancement, mesuree, figee.
     private static func age(_ s: Snapshot, _ maintenant: Date) -> String? {
         guard let date = s.procsSampledAt else {
-            return s.procsFailed ? nil : "Première mesure de la liste en cours…"
+            return s.procsFailed ? nil : tr("Première mesure de la liste en cours…",
+                                            "First measurement of the list in progress…")
         }
         let age = max(0, Int(maintenant.timeIntervalSince(date).rounded()))
         let total = s.processes.count
         if !s.procsAvailable {
-            return "\(total) processus · dernière mesure valable il y a \(age) s"
+            return tr("\(total) processus · dernière mesure valable il y a \(age) s",
+                      "\(total) processes · last valid measurement \(age) s ago")
         }
-        return "\(total) processus · mesurés il y a \(age) s"
+        return tr("\(total) processus · mesurés il y a \(age) s",
+                  "\(total) processes · measured \(age) s ago")
     }
 
     /// Le bandeau suit `procsFailed`, jamais l'absence de date.
     private static func bandeau(_ s: Snapshot) -> String? {
         guard s.procsFailed else { return nil }
         return s.procsSampledAt == nil
-            ? "Liste des processus illisible (ps n'a pas répondu) — "
-              + "aucune mesure valable depuis le lancement."
-            : "Liste des processus illisible (ps n'a pas répondu) — "
-              + "affichage figé sur la dernière mesure."
+            ? tr("Liste des processus illisible (ps n'a pas répondu) — "
+                 + "aucune mesure valable depuis le lancement.",
+                 "Process list can’t be read (ps did not respond) — "
+                 + "no valid measurement since launch.")
+            : tr("Liste des processus illisible (ps n'a pas répondu) — "
+                 + "affichage figé sur la dernière mesure.",
+                 "Process list can’t be read (ps did not respond) — "
+                 + "showing the last measurement.")
     }
 }

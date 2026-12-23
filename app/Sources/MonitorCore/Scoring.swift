@@ -120,8 +120,10 @@ public enum Scoring {
             // lequel ce projet existe s'evaporait en silence.
             diags.append(Diagnostic(
                 code: "throttle_unavailable", severity: severityUnavailable,
-                message: "Bridage CPU illisible (IOPMCopyCPUPowerStatus indisponible) : "
-                       + "impossible de dire si le processeur tourne à pleine vitesse."))
+                message: tr("Bridage CPU illisible (IOPMCopyCPUPowerStatus indisponible) : "
+                          + "impossible de dire si le processeur tourne à pleine vitesse.",
+                            "CPU throttling can’t be read (IOPMCopyCPUPowerStatus unavailable): "
+                          + "can’t tell whether the processor is running at full speed.")))
             return rest(&diags, cpu: cpu, load: load, memory: memory, swap: swap,
                         guiltyCount: guiltyCount, ncpu: ncpu)
         }
@@ -131,33 +133,42 @@ public enum Scoring {
             let lost = 100 - speedLimit
             diags.append(Diagnostic(
                 code: "throttle", severity: sev,
-                message: "Le CPU est bridé à \(speedLimit)% de sa vitesse "
-                       + "(\(lost)% de performance perdue)."))
+                message: tr("Le CPU est bridé à \(speedLimit)% de sa vitesse "
+                          + "(\(lost)% de performance perdue).",
+                            "The CPU is throttled to \(speedLimit)% of its speed "
+                          + "(\(lost)% of performance lost).")))
 
             switch throttle.cause {
             case .chaleur?:
                 diags.append(Diagnostic(
                     code: "throttle_cause_heat", severity: sev,
-                    message: "Cause : la chaleur (macOS a enregistré une alerte thermique). "
-                           + "Vérifiez que les grilles ne sont pas obstruées."))
+                    message: tr("Cause : la chaleur (macOS a enregistré une alerte thermique). "
+                              + "Vérifiez que les grilles ne sont pas obstruées.",
+                                "Cause: heat (macOS recorded a thermal warning). "
+                              + "Check that the vents are not blocked.")))
             case .alimentation?:
                 // Le cas trompeur : machine tiede, ventilateurs a fond, et un
                 // bridage severe qui n'a rien de thermique.
-                var msg = "Cause : l'alimentation, pas la chaleur - macOS n'a enregistré "
-                        + "aucune alerte thermique."
+                var msg = tr("Cause : l'alimentation, pas la chaleur - macOS n'a enregistré "
+                           + "aucune alerte thermique.",
+                             "Cause: power, not heat - macOS recorded no thermal warning.")
                 if throttle.powerSource == .batterie {
                     if let p = throttle.battery.percent {
-                        msg += " La machine tourne sur batterie à \(p)%."
+                        msg += tr(" La machine tourne sur batterie à \(p)%.",
+                                  " The Mac is running on battery at \(p)%.")
                     }
-                    msg += " Branchez le chargeur."
+                    msg += tr(" Branchez le chargeur.", " Plug in the charger.")
                 } else {
                     if let p = throttle.battery.percent {
-                        msg += " Chargeur branché, batterie à \(p)%."
+                        msg += tr(" Chargeur branché, batterie à \(p)%.",
+                                  " Charger connected, battery at \(p)%.")
                     }
                     // Ne rien promettre ici : sur une batterie usee, recharger
                     // ne leve pas forcement le bridage.
-                    msg += " Le bridage peut persister le temps que la batterie remonte, "
-                         + "ou tant qu'elle n'est pas remplacée."
+                    msg += tr(" Le bridage peut persister le temps que la batterie remonte, "
+                            + "ou tant qu'elle n'est pas remplacée.",
+                              " Throttling may last while the battery recovers, "
+                            + "or until it is replaced.")
                 }
                 diags.append(Diagnostic(code: "throttle_cause_power",
                                         severity: sev, message: msg))
@@ -168,17 +179,23 @@ public enum Scoring {
                 // faisait conclure a l'alimentation sans jamais dire pourquoi.
                 if let c = throttle.battery.condition,
                    PowerMetrics.degradedBatteryConditions.contains(c) {
-                    var m = "Batterie déclarée \"\(c)\" par macOS"
-                    if let n = throttle.battery.cycles { m += " après \(n) cycles" }
-                    m += " : elle ne fournit plus le courant demande."
+                    var m = tr("Batterie déclarée \"\(c)\" par macOS",
+                               "Battery reported as \"\(c)\" by macOS")
+                    if let n = throttle.battery.cycles {
+                        m += tr(" après \(n) cycles", " after \(n) cycles")
+                    }
+                    m += tr(" : elle ne fournit plus le courant demande.",
+                            ": it no longer delivers the power requested.")
                     diags.append(Diagnostic(code: "battery_service",
                                             severity: 3, message: m))
                 }
             case .inconnue?:
                 diags.append(Diagnostic(
                     code: "throttle_cause_unknown", severity: sev,
-                    message: "Cause indéterminée : aucune alerte thermique "
-                           + "alors que la machine est sur secteur."))
+                    message: tr("Cause indéterminée : aucune alerte thermique "
+                              + "alors que la machine est sur secteur.",
+                                "Cause unknown: no thermal warning "
+                              + "even though the Mac is plugged in.")))
             case .aucun?:
                 break
             case nil:
@@ -188,8 +205,10 @@ public enum Scoring {
                 // plutot que de laisser un bridage sans explication.
                 diags.append(Diagnostic(
                     code: "throttle_cause_unavailable", severity: sev,
-                    message: "Cause du bridage illisible : macOS n'a pas rendu "
-                           + "l'état d'alerte thermique."))
+                    message: tr("Cause du bridage illisible : macOS n'a pas rendu "
+                              + "l'état d'alerte thermique.",
+                                "Can’t read the cause of throttling: macOS did not return "
+                              + "the thermal warning state.")))
             }
         }
 
@@ -211,51 +230,65 @@ public enum Scoring {
         if let swap {
             if swap.usedMB > 1024 {
                 diags.append(Diagnostic(code: "swap_critical", severity: 3,
-                    message: "\(swap.usedMB) Mo de swap actif : la RAM est saturée."))
+                    message: tr("\(swap.usedMB) Mo de swap actif : la RAM est saturée.",
+                                "\(swap.usedMB) MB of swap in use: RAM is full.")))
             } else if swap.usedMB > 128 {
                 diags.append(Diagnostic(code: "swap_pressure", severity: 2,
-                    message: "\(swap.usedMB) Mo de swap utilisé : la mémoire commence à manquer."))
+                    message: tr("\(swap.usedMB) Mo de swap utilisé : la mémoire commence à manquer.",
+                                "\(swap.usedMB) MB of swap in use: memory is starting to run short.")))
             }
         } else {
             diags.append(Diagnostic(
                 code: "swap_unavailable", severity: severityUnavailable,
-                message: "Swap illisible (vm.swapusage indisponible) : "
-                       + "aucune donnée de pagination pour cet instantané."))
+                message: tr("Swap illisible (vm.swapusage indisponible) : "
+                          + "aucune donnée de pagination pour cet instantané.",
+                            "Swap can’t be read (vm.swapusage unavailable): "
+                          + "no paging data for this snapshot.")))
         }
 
         if let memory {
             if memory.percent >= 90 {
                 diags.append(Diagnostic(code: "mem_critical", severity: 3,
-                    message: "Mémoire à \(memory.percent)% : plus de marge disponible."))
+                    message: tr("Mémoire à \(memory.percent)% : plus de marge disponible.",
+                                "Memory at \(memory.percent)%: no headroom left.")))
             } else if memory.percent >= 80 {
                 // Ce palier montait la severite sans produire de diagnostic dans la
                 // premiere version du script : l'interface affichait alors un
                 // verdict non vert que rien n'expliquait.
                 diags.append(Diagnostic(code: "mem_pressure", severity: 1,
-                    message: "Mémoire à \(memory.percent)% : la marge se réduit."))
+                    message: tr("Mémoire à \(memory.percent)% : la marge se réduit.",
+                                "Memory at \(memory.percent)%: headroom is shrinking.")))
             }
         } else {
             diags.append(Diagnostic(
                 code: "mem_unavailable", severity: severityUnavailable,
-                message: "Mémoire illisible (host_statistics64 indisponible) : "
-                       + "aucune donnée d'occupation pour cet instantané."))
+                message: tr("Mémoire illisible (host_statistics64 indisponible) : "
+                          + "aucune donnée d'occupation pour cet instantané.",
+                            "Memory can’t be read (host_statistics64 unavailable): "
+                          + "no usage data for this snapshot.")))
         }
 
         if let load {
             if load.percent >= 200 {
                 diags.append(Diagnostic(code: "load_saturated", severity: 3,
-                    message: "Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
-                           + "(\(load.trend.rawValue)) : la file d'attente est saturée."))
+                    message: tr("Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
+                              + "(\(load.trend.rawValue)) : la file d'attente est saturée.",
+                                "Load average \(String(format: "%.2f", load.m1)) for \(ncpu) threads "
+                              + "(\(load.trend.rawValue)): the queue is saturated.")))
             } else if load.percent >= 100 {
                 diags.append(Diagnostic(code: "load_max", severity: 2,
-                    message: "Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
-                           + "(\(load.trend.rawValue)) : la machine est au maximum."))
+                    message: tr("Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
+                              + "(\(load.trend.rawValue)) : la machine est au maximum.",
+                                "Load average \(String(format: "%.2f", load.m1)) for \(ncpu) threads "
+                              + "(\(load.trend.rawValue)): the Mac is at its limit.")))
             }
         } else {
             diags.append(Diagnostic(
                 code: "load_unavailable", severity: severityUnavailable,
-                message: "Charge système illisible (getloadavg a échoué) : "
-                       + "aucune donnée de charge pour cet instantané."))
+                message: tr("Charge système illisible (getloadavg a échoué) : "
+                          + "aucune donnée de charge pour cet instantané.",
+                            "System load can’t be read (getloadavg failed): "
+                          + "no load data for this snapshot.")))
         }
 
         if let cpu {
@@ -265,11 +298,16 @@ public enum Scoring {
             // renait toutes les cinq secondes n'en accumule aucun.
             if cpu.system > 40 && cpu.system > cpu.user * 2 {
                 diags.append(Diagnostic(code: "sys_dominant", severity: 2,
-                    message: "Temps noyau \(String(format: "%.1f", cpu.system))% contre "
-                           + "\(String(format: "%.1f", cpu.user))% utilisateur : la machine "
-                           + "se débat au lieu de travailler. Cherchez une boucle de "
-                           + "redémarrage plutôt qu'un gros processus :\n"
-                           + "  ls -t ~/Library/Logs/DiagnosticReports | head"))
+                    message: tr("Temps noyau \(String(format: "%.1f", cpu.system))% contre "
+                              + "\(String(format: "%.1f", cpu.user))% utilisateur : la machine "
+                              + "se débat au lieu de travailler. Cherchez une boucle de "
+                              + "redémarrage plutôt qu'un gros processus :\n"
+                              + "  ls -t ~/Library/Logs/DiagnosticReports | head",
+                                "Kernel time \(String(format: "%.1f", cpu.system))% versus "
+                              + "\(String(format: "%.1f", cpu.user))% user: the Mac "
+                              + "is struggling instead of working. Look for a restart "
+                              + "loop rather than a big process:\n"
+                              + "  ls -t ~/Library/Logs/DiagnosticReports | head")))
             }
         } else {
             // Le CPU etait le seul releve de toute la chaine a coder un zero en
@@ -279,14 +317,19 @@ public enum Scoring {
             // pas sans mesure : il compare deux composantes qui n'existent pas.
             diags.append(Diagnostic(
                 code: "cpu_unavailable", severity: severityUnavailable,
-                message: "Occupation CPU illisible (host_statistics indisponible) : "
-                       + "aucune donnée d'occupation processeur pour cet instantané."))
+                message: tr("Occupation CPU illisible (host_statistics indisponible) : "
+                          + "aucune donnée d'occupation processeur pour cet instantané.",
+                            "CPU usage can’t be read (host_statistics unavailable): "
+                          + "no processor usage data for this snapshot.")))
         }
 
         if let guiltyCount {
             if guiltyCount > 0 {
                 diags.append(Diagnostic(code: "guilty_procs", severity: 2,
-                    message: "\(guiltyCount) processus dépasse(nt) les seuils de surcharge."))
+                    message: tr("\(guiltyCount) processus dépasse(nt) les seuils de surcharge.",
+                                guiltyCount == 1
+                                ? "1 process exceeds the overload thresholds."
+                                : "\(guiltyCount) processes exceed the overload thresholds.")))
             }
         } else {
             // La phrase disait "ps n'a pas repondu", ce qui est faux pendant
@@ -298,13 +341,16 @@ public enum Scoring {
             // ce bandeau (re-revue de la vague finale).
             diags.append(Diagnostic(
                 code: "procs_unavailable", severity: severityUnavailable,
-                message: "Aucune mesure de processus exploitable pour cet "
-                       + "instantané : aucun coupable ne peut être désigné."))
+                message: tr("Aucune mesure de processus exploitable pour cet "
+                          + "instantané : aucun coupable ne peut être désigné.",
+                            "No usable process measurement for this "
+                          + "snapshot: no culprit can be identified.")))
         }
 
         if diags.isEmpty {
             diags.append(Diagnostic(code: "all_clear", severity: 0,
-                message: "Rien à signaler : ressources et thermique dans le vert."))
+                message: tr("Rien à signaler : ressources et thermique dans le vert.",
+                            "Nothing to report: resources and thermals are all in the green.")))
         }
 
         let severity = diags.map(\.severity).max() ?? 0
