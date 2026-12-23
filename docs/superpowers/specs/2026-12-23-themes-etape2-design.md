@@ -160,6 +160,24 @@ thèmes. Le script `mesure-perf.sh` reçoit un mode pour cette mesure. Au repos,
 onglet dans chaque thème ne fait aucun travail périodique. La Surveillance
 garde son critère de l'étape 1.
 
+**Mesures** (23 décembre 2026, `scripts/mesure-perf.sh --explorateur`, une
+analyse complète chacune, fenêtre visible du début à la fin, lancées dans cet
+ordre) :
+
+| Binaire | Thème | CPU total | Durée |
+|---|---|---|---|
+| référence (`88020fb`) | Cartes sombres | 1 830,14 s | 2 252 s |
+| étape 2 | Cartes sombres | 902,97 s | 1 255 s |
+| étape 2 | Clair épuré | 1 300,97 s | 1 735 s |
+| étape 2 | Console néon | 1 312,06 s | 1 748 s |
+
+Les trois thèmes passent le critère (≤ 2 013 s). Réserve : une seule mesure
+par binaire, et la référence a tourné la première, avant que le disque soit
+en cache ; l'écart avec la référence n'est donc pas un gain établi, et celui
+entre Cartes sombres et les deux autres thèmes (+44 %) peut être du bruit.
+Une nouvelle mesure de la référence, lancée en dernier, trancherait : si elle
+tombait sous 1 190 s, Clair épuré et Console néon dépasseraient la marge.
+
 ## 5. Contraintes
 
 Celles de l'étape 1 (§6) : macOS 13, Swift 6, aucune dépendance, français à
