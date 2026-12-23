@@ -27,8 +27,10 @@ struct Enveloppe<Contenu: View>: View {
 
     @Environment(\.palette) private var palette
     @Environment(\.reglagesApparence) private var reglages
-    /// Theme dont le contenu suit la mise en page ; `nil` jusqu'au premier
-    /// changement (le theme courant). Mis a jour hors animation.
+    /// Theme dont le contenu suit la mise en page, mis a jour hors
+    /// animation. Pose des l'apparition : laisse a `nil` jusqu'au premier
+    /// changement, la mise en page suivait le nouveau theme dans la
+    /// transaction animee, et les marges du contenu glissaient une fois.
     @State private var disposition: Theme?
 
     var body: some View {
@@ -49,6 +51,7 @@ struct Enveloppe<Contenu: View>: View {
                 .frame(height: Dimensions.hauteurBarreHaut)
                 .visible(theme == .consoleNeon)
         }
+        .onAppear { disposition = theme }
         .onChange(of: theme) { nouveau in
             var transaction = Transaction()
             transaction.disablesAnimations = true

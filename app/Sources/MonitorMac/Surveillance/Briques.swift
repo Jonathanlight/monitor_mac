@@ -223,9 +223,13 @@ private final class VueSquelette: NSView {
         couche.backgroundColor = nouvelle.fond.cgColor
         couche.borderColor = nouvelle.bordure?.cgColor
         couche.borderWidth = nouvelle.bordure == nil ? 0 : 1
+        // Les animations vivent aussi sur les sous-couches : les retirer de
+        // leur parent ne les arrete pas.
+        couche.removeAllAnimations()
+        trait.removeAllAnimations()
+        reflet.removeAllAnimations()
         trait.removeFromSuperlayer()
         reflet.removeFromSuperlayer()
-        couche.removeAllAnimations()
         couche.opacity = 1
         switch nouvelle.style {
         case .pulsation:
@@ -252,6 +256,11 @@ private final class VueSquelette: NSView {
         CATransaction.setDisableActions(true)
         trait.frame = CGRect(x: 5, y: 3, width: 7, height: max(0, bounds.height - 6))
         let largeur = max(40, bounds.width * 0.5)
+        // La course du reflet depend de la largeur : seule une nouvelle
+        // largeur relance son animation.
+        if reflet.frame.size != CGSize(width: largeur, height: bounds.height) {
+            reflet.removeAnimation(forKey: "reflet")
+        }
         reflet.frame = CGRect(x: -largeur, y: 0, width: largeur, height: bounds.height)
         CATransaction.commit()
         animer()
@@ -271,6 +280,7 @@ private final class VueSquelette: NSView {
             a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             couche.add(a, forKey: "pulsation")
         case .reflet:
+            guard reflet.superlayer != nil, reflet.animation(forKey: "reflet") == nil else { return }
             let largeur = reflet.bounds.width
             let a = CABasicAnimation(keyPath: "position.x")
             a.fromValue = -largeur / 2
@@ -279,7 +289,7 @@ private final class VueSquelette: NSView {
             a.repeatCount = .infinity
             reflet.add(a, forKey: "reflet")
         case .curseur:
-            guard trait.animation(forKey: "curseur") == nil else { return }
+            guard trait.superlayer != nil, trait.animation(forKey: "curseur") == nil else { return }
             let a = CAKeyframeAnimation(keyPath: "opacity")
             a.values = [1, 0]
             a.keyTimes = [0, 0.55]
