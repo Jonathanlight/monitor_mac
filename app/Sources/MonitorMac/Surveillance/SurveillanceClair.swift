@@ -452,7 +452,7 @@ private struct LigneClair: View {
                         .background(Capsule().fill(palette.critique.opacity(survol ? 0.16 : 0.10)))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(StyleBoutonClair())
+                .buttonStyle(StyleBoutonDessine())
                 .disabled(enCours)
             }
         } else {
@@ -513,7 +513,7 @@ private struct BarrePurge: View {
                     .shadow(color: palette.accent.opacity(0.25), radius: 4, y: 2)
                     .contentShape(Capsule())
             }
-            .buttonStyle(StyleBoutonClair())
+            .buttonStyle(StyleBoutonDessine())
             .disabled(etat.purgeEnCours)
 
             if etat.purgeEnCours {
@@ -536,23 +536,6 @@ private struct BarrePurge: View {
 }
 
 // MARK: Style
-
-/// Bouton dessine : s'assombrit a la pression, s'estompe desactive.
-private struct StyleBoutonClair: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Corps(configuration: configuration)
-    }
-
-    private struct Corps: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var actif
-
-        var body: some View {
-            configuration.label
-                .opacity(!actif ? 0.45 : configuration.isPressed ? 0.75 : 1)
-        }
-    }
-}
 
 private extension View {
     /// Carte du theme B : blanche et ombree en clair, un ton au-dessus du
@@ -580,15 +563,4 @@ private extension Palette {
     /// d'accent) : blanc sur les teintes sombres du mode clair, le fond sur
     /// les teintes vives du mode sombre, pour tenir le contraste.
     var surAplat: Color { schema == .dark ? fond : .white }
-}
-
-private extension Niveau {
-    var symbole: String {
-        switch self {
-        case .normal: return "checkmark.circle.fill"
-        case .attention: return "info.circle.fill"
-        case .tendu: return "exclamationmark.triangle.fill"
-        case .critique: return "xmark.octagon.fill"
-        }
-    }
 }

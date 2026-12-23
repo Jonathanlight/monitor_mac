@@ -2,10 +2,11 @@ import AppKit
 import MonitorApp
 import SwiftUI
 
-// Briques visuelles partagees par les trois Surveillances : anneau, courbe,
-// squelette de chargement et selecteur a segments. Toutes dessinees en
+// Briques visuelles partagees par les trois Surveillances : anneau, barre,
+// courbe, squelette de chargement et selecteur a segments. Dessinees en
 // SwiftUI (formes et boutons `.plain`), sans controle AppKit mis a jour a
-// chaque tour (spec §5.7).
+// chaque tour (spec §5.7). Ce qui bouge (arc, barre, squelette) est confie a
+// Core Animation, qui l'anime hors du processus.
 
 // MARK: Anneau
 
@@ -29,14 +30,11 @@ struct Anneau: View {
             Circle()
                 .stroke(teinte.opacity(0.14), lineWidth: epaisseur)
             if let fraction {
-                Circle()
-                    .trim(from: 0, to: max(0, min(1, fraction)))
-                    .stroke(AngularGradient(colors: couleurs.count > 1 ? couleurs : [teinte, teinte],
-                                            center: .center,
-                                            startAngle: .degrees(0), endAngle: .degrees(360)),
-                            style: StrokeStyle(lineWidth: epaisseur, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .shadow(color: palette.lueur ? teinte.opacity(0.6) : .clear, radius: 4)
+                ArcAnneau(configuration: .init(
+                    fraction: max(0, min(1, fraction)),
+                    couleurs: (couleurs.count > 1 ? couleurs : [teinte, teinte]).map { NSColor($0) },
+                    epaisseur: epaisseur, lueur: palette.lueur, anime: !reduire))
+                    .padding(-epaisseur / 2)
             }
             GeometryReader { geo in
                 Text(texte)
@@ -51,9 +49,203 @@ struct Anneau: View {
             .padding(epaisseur)
         }
         .padding(epaisseur / 2)
-        .animation(Mouvement.valeur(reduire), value: fraction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(texte)
+    }
+}
+
+/// L'arc de l'anneau, sur Core Animation : anime en SwiftUI, chaque glissement
+/// (0,4 s par anneau a chaque tour) faisait redessiner toute la fenetre a la
+/// cadence de l'ecran, soit 10 % d'un coeur pour cinq anneaux (mesure du
+/// 23 decembre). La couche glisse seule dans le serveur de rendu.
+private struct ArcAnneau: NSViewRepresentable {
+    struct Configuration: Equatable {
+        let fraction: Double
+        let couleurs: [NSColor]
+        let epaisseur: CGFloat
+        let lueur: Bool
+        let anime: Bool
+    }
+
+    let configuration: Configuration
+
+    func makeNSView(context: Context) -> VueArc { VueArc() }
+
+    func updateNSView(_ vue: VueArc, context: Context) {
+        vue.configurer(configuration)
+    }
+}
+
+private final class VueArc: NSView {
+    private var configuration: ArcAnneau.Configuration?
+    private let degrade = CAGradientLayer()
+    private let trace = CAShapeLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        // Degrade conique depuis midi, dans le sens des aiguilles d'une
+        // montre, masque par le trace de l'arc.
+        degrade.type = .conic
+        degrade.startPoint = CGPoint(x: 0.5, y: 0.5)
+        degrade.endPoint = CGPoint(x: 0.5, y: 0)
+        trace.fillColor = nil
+        trace.strokeColor = NSColor.black.cgColor
+        trace.lineCap = .round
+        trace.strokeEnd = 0
+        degrade.mask = trace
+        layer?.addSublayer(degrade)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    /// Decor : jamais la cible d'un clic.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configurer(_ nouvelle: ArcAnneau.Configuration) {
+        guard nouvelle != configuration else { return }
+        let ancienne = configuration
+        configuration = nouvelle
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        degrade.colors = nouvelle.couleurs.map(\.cgColor)
+        trace.lineWidth = nouvelle.epaisseur
+        layer?.shadowColor = nouvelle.couleurs.first?.cgColor
+        layer?.shadowOpacity = nouvelle.lueur ? 0.6 : 0
+        layer?.shadowRadius = 4
+        layer?.shadowOffset = .zero
+        CATransaction.commit()
+        if ancienne?.epaisseur != nouvelle.epaisseur { needsLayout = true }
+        glisser(vers: nouvelle.fraction,
+                anime: nouvelle.anime && ancienne != nil && ancienne?.fraction != nouvelle.fraction)
+    }
+
+    override func layout() {
+        super.layout()
+        guard let configuration else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        degrade.frame = bounds
+        trace.frame = bounds
+        let rayon = max(0, min(bounds.width, bounds.height) / 2 - configuration.epaisseur / 2)
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        // Vue retournee : y croit vers le bas, et les angles croissants
+        // tournent dans le sens des aiguilles d'une montre a l'ecran.
+        let chemin = CGMutablePath()
+        chemin.addArc(center: centre, radius: rayon, startAngle: -.pi / 2,
+                      endAngle: 3 * .pi / 2, clockwise: false)
+        trace.path = chemin
+        CATransaction.commit()
+    }
+
+    /// Glissement vers la nouvelle valeur (0,4 s, sans rebond), depuis la
+    /// position affichee, meme au milieu d'un glissement precedent.
+    private func glisser(vers fraction: Double, anime: Bool) {
+        let cible = CGFloat(fraction)
+        let depart = trace.presentation()?.strokeEnd ?? trace.strokeEnd
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trace.strokeEnd = cible
+        CATransaction.commit()
+        trace.removeAnimation(forKey: "glissement")
+        guard anime, depart != cible else { return }
+        let a = CABasicAnimation(keyPath: "strokeEnd")
+        a.fromValue = depart
+        a.toValue = cible
+        a.duration = 0.4
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        trace.add(a, forKey: "glissement")
+    }
+}
+
+// MARK: Barre
+
+/// Barre horizontale d'une fraction 0...1 (barres des processus de A), le
+/// remplissage en degrade glissant sur Core Animation, pour la meme raison
+/// que l'arc de l'anneau. La piste et le cadre sont donnes par l'appelant ;
+/// une valeur absente ne doit pas construire de `Barre` du tout.
+struct Barre: View {
+    let fraction: Double
+    let couleurs: [Color]
+
+    @Environment(\.accessibilityReduceMotion) private var reduire
+
+    var body: some View {
+        CoucheBarre(configuration: .init(fraction: max(0, min(1, fraction)),
+                                         couleurs: couleurs.map { NSColor($0) }, anime: !reduire))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CoucheBarre: NSViewRepresentable {
+    struct Configuration: Equatable {
+        let fraction: Double
+        let couleurs: [NSColor]
+        let anime: Bool
+    }
+
+    let configuration: Configuration
+
+    func makeNSView(context: Context) -> VueBarre { VueBarre() }
+
+    func updateNSView(_ vue: VueBarre, context: Context) {
+        vue.configurer(configuration)
+    }
+}
+
+private final class VueBarre: NSView {
+    private var configuration: CoucheBarre.Configuration?
+    private let remplissage = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        remplissage.startPoint = CGPoint(x: 0, y: 0.5)
+        remplissage.endPoint = CGPoint(x: 1, y: 0.5)
+        remplissage.anchorPoint = CGPoint(x: 0, y: 0.5)
+        layer?.addSublayer(remplissage)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configurer(_ nouvelle: CoucheBarre.Configuration) {
+        guard nouvelle != configuration else { return }
+        let ancienne = configuration
+        configuration = nouvelle
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        remplissage.colors = nouvelle.couleurs.map(\.cgColor)
+        CATransaction.commit()
+        placer(anime: nouvelle.anime && ancienne != nil && ancienne?.fraction != nouvelle.fraction)
+    }
+
+    override func layout() {
+        super.layout()
+        placer(anime: false)
+    }
+
+    /// Largeur du remplissage : glisse (0,4 s, sans rebond) vers la nouvelle
+    /// valeur, sauf au premier affichage et aux changements de taille.
+    private func placer(anime: Bool) {
+        guard let configuration else { return }
+        let largeur = bounds.width * CGFloat(configuration.fraction)
+        CATransaction.begin()
+        if anime {
+            CATransaction.setAnimationDuration(0.4)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        remplissage.cornerRadius = bounds.height / 2
+        remplissage.position = CGPoint(x: 0, y: bounds.midY)
+        remplissage.bounds = CGRect(x: 0, y: 0, width: largeur, height: bounds.height)
+        CATransaction.commit()
     }
 }
 
@@ -377,6 +569,37 @@ struct SelecteurSegments<V: Hashable>: View {
             RoundedRectangle(cornerRadius: 4).strokeBorder(palette.bordure, lineWidth: 1)
         default:
             Capsule().fill(palette.creux)
+        }
+    }
+}
+
+// MARK: Bouton et niveau
+
+/// Bouton dessine : s'assombrit a la pression, s'estompe desactive.
+struct StyleBoutonDessine: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Corps(configuration: configuration)
+    }
+
+    private struct Corps: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var actif
+
+        var body: some View {
+            configuration.label
+                .opacity(!actif ? 0.45 : configuration.isPressed ? 0.75 : 1)
+        }
+    }
+}
+
+extension Niveau {
+    /// Symbole du verdict, le meme dans les trois themes.
+    var symbole: String {
+        switch self {
+        case .normal: return "checkmark.circle.fill"
+        case .attention: return "info.circle.fill"
+        case .tendu: return "exclamationmark.triangle.fill"
+        case .critique: return "xmark.octagon.fill"
         }
     }
 }

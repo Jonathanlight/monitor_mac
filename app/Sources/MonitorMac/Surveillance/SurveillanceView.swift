@@ -34,11 +34,13 @@ struct SurveillanceView: View {
         }
         VStack(spacing: 0) {
             switch reglages.theme {
+            case .cartesSombres:
+                SurveillanceCartes(presentation: presentation, etat: etat)
             case .clairEpure:
                 SurveillanceClair(presentation: presentation, etat: etat)
-            // Provisoire : A et C recoivent leur Surveillance aux Taches 7
-            // et 8 ; d'ici la, elles montrent celle de B.
-            case .cartesSombres, .consoleNeon:
+            // Provisoire : C recoit sa Surveillance a la Tache 8 ; d'ici la,
+            // elle montre celle de B.
+            case .consoleNeon:
                 SurveillanceClair(presentation: presentation, etat: etat)
             }
 
