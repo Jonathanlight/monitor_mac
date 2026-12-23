@@ -19,6 +19,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BUILD_DIR/MonitorMac" "$APP/Contents/MacOS/MonitorMac"
 
+# La region de developpement et la liste des langues disent a AppKit que
+# l'application est en francais : sans elles, les menus qu'il fournit
+# (Reglages…, Quitter Monitor Mac) restaient en anglais.
+#
 # L'identifiant de bundle n'est pas cosmetique : les notifications du jalon 3
 # en dependent, et elles ne partent pas depuis un binaire nu.
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -29,6 +33,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleName</key>              <string>Monitor Mac</string>
     <key>CFBundleDisplayName</key>       <string>Monitor Mac</string>
+    <key>CFBundleDevelopmentRegion</key> <string>fr</string>
+    <key>CFBundleLocalizations</key>     <array><string>fr</string></array>
     <key>CFBundleIdentifier</key>        <string>local.monitormac</string>
     <key>CFBundleVersion</key>           <string>1</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>

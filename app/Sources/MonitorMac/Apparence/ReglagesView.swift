@@ -11,7 +11,10 @@ struct ReglagesView: View {
     @AppStorage(ReglagesApparence.cleAccent) private var accent: String?
     @AppStorage(ReglagesApparence.cleApparence) private var apparence: String?
     @AppStorage(ReglagesApparence.cleCouleur) private var couleur: String?
-    @Environment(\.colorScheme) private var schema
+    // L'apparence du systeme : « B Auto » se montre tel qu'il s'afficherait,
+    // quelle que soit celle imposee a la fenetre principale.
+    @ObservedObject private var apparenceSysteme = ApparenceSysteme.partagee
+    private var schema: ColorScheme { apparenceSysteme.schema }
 
     private var reglages: ReglagesApparence {
         ReglagesApparence(theme: theme, accent: accent, apparence: apparence, couleur: couleur)

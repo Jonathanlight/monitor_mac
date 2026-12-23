@@ -122,13 +122,15 @@ struct ContentView: View {
     @AppStorage(ReglagesApparence.cleAccent) private var accentBrut: String?
     @AppStorage(ReglagesApparence.cleApparence) private var apparenceBrute: String?
     @AppStorage(ReglagesApparence.cleCouleur) private var couleurBrute: String?
-    @Environment(\.colorScheme) private var schemaSysteme
+    // L'apparence du systeme, pas celle de cette fenetre : celle-ci est
+    // imposee par le theme (voir `ApparenceSysteme`).
+    @ObservedObject private var apparenceSysteme = ApparenceSysteme.partagee
     @Environment(\.accessibilityReduceMotion) private var reduireAnimations
 
     var body: some View {
         let reglages = ReglagesApparence(theme: themeBrut, accent: accentBrut,
                                          apparence: apparenceBrute, couleur: couleurBrute)
-        let palette = Palette.pour(reglages, schema: schemaSysteme)
+        let palette = Palette.pour(reglages, schema: apparenceSysteme.schema)
         // Pas de `TabView` : sur macOS 26, chaque mise a jour du contenu d'un
         // onglet y laissait des registres de suivi que SwiftUI ne liberait
         // jamais (environ deux par seconde avec la Surveillance ouverte), et
@@ -158,13 +160,17 @@ struct ContentView: View {
         .environment(\.palette, palette)
         .environment(\.reglagesApparence, reglages)
         .environment(\.fenetreVisible, fenetreVisible)
+        .animation(Mouvement.theme(reduireAnimations), value: reglages)
         // A et C sont toujours sombres : la fenetre et les vues standard des
         // autres onglets le sont aussi. B impose sa variante, ou suit le
-        // systeme en Auto (`nil`).
-        .preferredColorScheme(palette.schemaImpose)
-        .animation(Mouvement.theme(reduireAnimations), value: reglages)
-        .background(ObservateurVisibilite { fenetreVisible = $0 })
+        // systeme en Auto (`nil`). Pose sur cette fenetre seule, pas par
+        // `.preferredColorScheme`, qui s'etendait aux Reglages et ne revenait
+        // pas toujours au systeme une fois remis a `nil`.
+        .background(ObservateurVisibilite(apparence: palette.schemaImpose) { fenetreVisible = $0 })
         .onChange(of: fenetreVisible) { _ in ajusterSuspension() }
+        // Etat de depart, pour le journal de l'affichage (rien ne change
+        // sinon : l'affichage part actif).
+        .onAppear { ajusterSuspension() }
     }
 
     /// Masque sans detruire : l'onglet garde son etat et ses taches, mais ne
@@ -204,5 +210,22 @@ struct ContentView: View {
     /// s'arrete quand personne ne peut la voir.
     private func ajusterSuspension() {
         sampler.affichageSuspendu = !(fenetreVisible && onglet == .surveillance)
+        JournalAffichage.noter(suspendu: sampler.affichageSuspendu)
+    }
+}
+
+/// Avec l'argument `-journalAffichage YES`, ecrit sur la sortie d'erreur
+/// chaque changement de la pause d'affichage (`affichage: suspendu` ou
+/// `affichage: actif`). `scripts/mesure-perf.sh` s'en sert pour refuser une
+/// mesure prise fenetre cachee, ou la consommation tombe d'elle-meme.
+@MainActor
+enum JournalAffichage {
+    private static let actif = UserDefaults.standard.bool(forKey: "journalAffichage")
+    private static var dernier: Bool?
+
+    static func noter(suspendu: Bool) {
+        guard actif, suspendu != dernier else { return }
+        dernier = suspendu
+        FileHandle.standardError.write(Data("affichage: \(suspendu ? "suspendu" : "actif")\n".utf8))
     }
 }
