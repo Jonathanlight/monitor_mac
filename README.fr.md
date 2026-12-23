@@ -146,8 +146,11 @@ clignotant) s'arrêtent d'elles-mêmes quand la fenêtre est cachée ou quand
 Ou avec Homebrew :
 
 ```bash
+brew trust jonathanlight/tap
 brew install --cask jonathanlight/tap/monitor-mac
 ```
+
+Homebrew 7 demande une fois de faire confiance à un tap non officiel : c'est la première ligne.
 
 **Mises à jour :** Monitor Mac vérifie une fois par jour s'il existe une
 nouvelle version et propose de l'installer en un clic (menu **Monitor Mac →

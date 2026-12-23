@@ -178,8 +178,11 @@ a full design, not just a different color.
 **With Homebrew** (if you use it):
 
 ```bash
+brew trust jonathanlight/tap
 brew install --cask jonathanlight/tap/monitor-mac
 ```
+
+Homebrew 7 asks you to trust a non-official tap once, hence the first line.
 
 That's it. The app is checked and approved by Apple ("notarized"), so it
 opens without any warning.
