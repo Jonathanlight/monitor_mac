@@ -247,7 +247,7 @@ No dependencies, no Xcode project: Swift Package Manager is enough
 cd app
 ./make_app.sh     # builds "Monitor Mac.app" (universal) and signs it
 ./make_dmg.sh     # builds the app and the disk image, then notarizes both
-swift test        # runs the test suite (581 tests)
+swift test        # runs the test suite (589 tests)
 ```
 
 Signing uses the "Developer ID Application" certificate from your keychain

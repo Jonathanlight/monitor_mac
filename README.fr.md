@@ -16,7 +16,7 @@ traces.
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-natif-4351E0)
 ![Aucune dépendance](https://img.shields.io/badge/d%C3%A9pendances-aucune-3DDC97)
-![Tests](https://img.shields.io/badge/tests-581-3DDC97)
+![Tests](https://img.shields.io/badge/tests-589-3DDC97)
 
 [**⬇ Télécharger Monitor Mac**](https://github.com/Jonathanlight/monitor_mac/releases/latest)
 
