@@ -66,6 +66,19 @@ for TAILLE in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign - "$APP"
+# Signature : Developer ID si le trousseau en a un (ou SIGN_IDENTITY), avec
+# le hardened runtime et l'horodatage qu'exige la notarisation ; ad-hoc
+# sinon, suffisant pour un usage personnel.
+IDENTITE="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
+    | awk -F'"' '/Developer ID Application/ && !v { v = $2 } END { print v }')}"
+if [ -n "$IDENTITE" ]; then
+    codesign --force --options runtime --timestamp \
+        --entitlements Ressources/MonitorMac.entitlements \
+        --sign "$IDENTITE" "$APP"
+    echo "Signée : $IDENTITE"
+else
+    codesign --force --sign - "$APP"
+    echo "Signature ad-hoc (aucun certificat Developer ID trouvé)"
+fi
 
 echo "OK : $(pwd)/$APP"
