@@ -121,7 +121,7 @@ public enum Scoring {
             diags.append(Diagnostic(
                 code: "throttle_unavailable", severity: severityUnavailable,
                 message: "Bridage CPU illisible (IOPMCopyCPUPowerStatus indisponible) : "
-                       + "impossible de dire si le processeur tourne a pleine vitesse."))
+                       + "impossible de dire si le processeur tourne à pleine vitesse."))
             return rest(&diags, cpu: cpu, load: load, memory: memory, swap: swap,
                         guiltyCount: guiltyCount, ncpu: ncpu)
         }
@@ -131,33 +131,33 @@ public enum Scoring {
             let lost = 100 - speedLimit
             diags.append(Diagnostic(
                 code: "throttle", severity: sev,
-                message: "Le CPU est bride a \(speedLimit)% de sa vitesse "
+                message: "Le CPU est bridé à \(speedLimit)% de sa vitesse "
                        + "(\(lost)% de performance perdue)."))
 
             switch throttle.cause {
             case .chaleur?:
                 diags.append(Diagnostic(
                     code: "throttle_cause_heat", severity: sev,
-                    message: "Cause : la chaleur (macOS a enregistre une alerte thermique). "
-                           + "Verifiez que les grilles ne sont pas obstruees."))
+                    message: "Cause : la chaleur (macOS a enregistré une alerte thermique). "
+                           + "Vérifiez que les grilles ne sont pas obstruées."))
             case .alimentation?:
                 // Le cas trompeur : machine tiede, ventilateurs a fond, et un
                 // bridage severe qui n'a rien de thermique.
-                var msg = "Cause : l'alimentation, pas la chaleur - macOS n'a enregistre "
+                var msg = "Cause : l'alimentation, pas la chaleur - macOS n'a enregistré "
                         + "aucune alerte thermique."
                 if throttle.powerSource == .batterie {
                     if let p = throttle.battery.percent {
-                        msg += " La machine tourne sur batterie a \(p)%."
+                        msg += " La machine tourne sur batterie à \(p)%."
                     }
                     msg += " Branchez le chargeur."
                 } else {
                     if let p = throttle.battery.percent {
-                        msg += " Chargeur branche, batterie a \(p)%."
+                        msg += " Chargeur branché, batterie à \(p)%."
                     }
                     // Ne rien promettre ici : sur une batterie usee, recharger
                     // ne leve pas forcement le bridage.
                     msg += " Le bridage peut persister le temps que la batterie remonte, "
-                         + "ou tant qu'elle n'est pas remplacee."
+                         + "ou tant qu'elle n'est pas remplacée."
                 }
                 diags.append(Diagnostic(code: "throttle_cause_power",
                                         severity: sev, message: msg))
@@ -168,8 +168,8 @@ public enum Scoring {
                 // faisait conclure a l'alimentation sans jamais dire pourquoi.
                 if let c = throttle.battery.condition,
                    PowerMetrics.degradedBatteryConditions.contains(c) {
-                    var m = "Batterie declaree \"\(c)\" par macOS"
-                    if let n = throttle.battery.cycles { m += " apres \(n) cycles" }
+                    var m = "Batterie déclarée \"\(c)\" par macOS"
+                    if let n = throttle.battery.cycles { m += " après \(n) cycles" }
                     m += " : elle ne fournit plus le courant demande."
                     diags.append(Diagnostic(code: "battery_service",
                                             severity: 3, message: m))
@@ -177,7 +177,7 @@ public enum Scoring {
             case .inconnue?:
                 diags.append(Diagnostic(
                     code: "throttle_cause_unknown", severity: sev,
-                    message: "Cause indeterminee : aucune alerte thermique "
+                    message: "Cause indéterminée : aucune alerte thermique "
                            + "alors que la machine est sur secteur."))
             case .aucun?:
                 break
@@ -189,7 +189,7 @@ public enum Scoring {
                 diags.append(Diagnostic(
                     code: "throttle_cause_unavailable", severity: sev,
                     message: "Cause du bridage illisible : macOS n'a pas rendu "
-                           + "l'etat d'alerte thermique."))
+                           + "l'état d'alerte thermique."))
             }
         }
 
@@ -211,41 +211,41 @@ public enum Scoring {
         if let swap {
             if swap.usedMB > 1024 {
                 diags.append(Diagnostic(code: "swap_critical", severity: 3,
-                    message: "\(swap.usedMB) Mo de swap actif : la RAM est saturee."))
+                    message: "\(swap.usedMB) Mo de swap actif : la RAM est saturée."))
             } else if swap.usedMB > 128 {
                 diags.append(Diagnostic(code: "swap_pressure", severity: 2,
-                    message: "\(swap.usedMB) Mo de swap utilise : la memoire commence a manquer."))
+                    message: "\(swap.usedMB) Mo de swap utilisé : la mémoire commence à manquer."))
             }
         } else {
             diags.append(Diagnostic(
                 code: "swap_unavailable", severity: severityUnavailable,
                 message: "Swap illisible (vm.swapusage indisponible) : "
-                       + "aucune donnee de pagination pour cet instantane."))
+                       + "aucune donnée de pagination pour cet instantané."))
         }
 
         if let memory {
             if memory.percent >= 90 {
                 diags.append(Diagnostic(code: "mem_critical", severity: 3,
-                    message: "Memoire a \(memory.percent)% : plus de marge disponible."))
+                    message: "Mémoire à \(memory.percent)% : plus de marge disponible."))
             } else if memory.percent >= 80 {
                 // Ce palier montait la severite sans produire de diagnostic dans la
                 // premiere version du script : l'interface affichait alors un
                 // verdict non vert que rien n'expliquait.
                 diags.append(Diagnostic(code: "mem_pressure", severity: 1,
-                    message: "Memoire a \(memory.percent)% : la marge se reduit."))
+                    message: "Mémoire à \(memory.percent)% : la marge se réduit."))
             }
         } else {
             diags.append(Diagnostic(
                 code: "mem_unavailable", severity: severityUnavailable,
-                message: "Memoire illisible (host_statistics64 indisponible) : "
-                       + "aucune donnee d'occupation pour cet instantane."))
+                message: "Mémoire illisible (host_statistics64 indisponible) : "
+                       + "aucune donnée d'occupation pour cet instantané."))
         }
 
         if let load {
             if load.percent >= 200 {
                 diags.append(Diagnostic(code: "load_saturated", severity: 3,
                     message: "Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
-                           + "(\(load.trend.rawValue)) : la file d'attente est saturee."))
+                           + "(\(load.trend.rawValue)) : la file d'attente est saturée."))
             } else if load.percent >= 100 {
                 diags.append(Diagnostic(code: "load_max", severity: 2,
                     message: "Charge moyenne \(String(format: "%.2f", load.m1)) pour \(ncpu) threads "
@@ -254,8 +254,8 @@ public enum Scoring {
         } else {
             diags.append(Diagnostic(
                 code: "load_unavailable", severity: severityUnavailable,
-                message: "Charge systeme illisible (getloadavg a echoue) : "
-                       + "aucune donnee de charge pour cet instantane."))
+                message: "Charge système illisible (getloadavg a échoué) : "
+                       + "aucune donnée de charge pour cet instantané."))
         }
 
         if let cpu {
@@ -267,8 +267,8 @@ public enum Scoring {
                 diags.append(Diagnostic(code: "sys_dominant", severity: 2,
                     message: "Temps noyau \(String(format: "%.1f", cpu.system))% contre "
                            + "\(String(format: "%.1f", cpu.user))% utilisateur : la machine "
-                           + "se debat au lieu de travailler. Cherchez une boucle de "
-                           + "redemarrage plutot qu'un gros processus :\n"
+                           + "se débat au lieu de travailler. Cherchez une boucle de "
+                           + "redémarrage plutôt qu'un gros processus :\n"
                            + "  ls -t ~/Library/Logs/DiagnosticReports | head"))
             }
         } else {
@@ -280,13 +280,13 @@ public enum Scoring {
             diags.append(Diagnostic(
                 code: "cpu_unavailable", severity: severityUnavailable,
                 message: "Occupation CPU illisible (host_statistics indisponible) : "
-                       + "aucune donnee d'occupation processeur pour cet instantane."))
+                       + "aucune donnée d'occupation processeur pour cet instantané."))
         }
 
         if let guiltyCount {
             if guiltyCount > 0 {
                 diags.append(Diagnostic(code: "guilty_procs", severity: 2,
-                    message: "\(guiltyCount) processus depasse(nt) les seuils de surcharge."))
+                    message: "\(guiltyCount) processus dépasse(nt) les seuils de surcharge."))
             }
         } else {
             // La phrase disait "ps n'a pas repondu", ce qui est faux pendant
@@ -299,12 +299,12 @@ public enum Scoring {
             diags.append(Diagnostic(
                 code: "procs_unavailable", severity: severityUnavailable,
                 message: "Aucune mesure de processus exploitable pour cet "
-                       + "instantane : aucun coupable ne peut etre designe."))
+                       + "instantané : aucun coupable ne peut être désigné."))
         }
 
         if diags.isEmpty {
             diags.append(Diagnostic(code: "all_clear", severity: 0,
-                message: "Rien a signaler : ressources et thermique dans le vert."))
+                message: "Rien à signaler : ressources et thermique dans le vert."))
         }
 
         let severity = diags.map(\.severity).max() ?? 0
