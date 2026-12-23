@@ -649,15 +649,13 @@ private struct BarrePurge: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { etat.confirmationPurge = true } label: {
-                // Texte du fond sur le degrade : le blanc ne tient pas le
-                // contraste sur l'accent cyan.
+                // Blanc sur le degrade fonce des boutons (`boutonFond`).
                 Label("Libérer la mémoire", systemImage: "memorychip")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.fond)
+                    .foregroundStyle(palette.boutonTexte)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .background(Capsule().fill(LinearGradient(colors: palette.degrade,
-                                                              startPoint: .leading, endPoint: .trailing)))
+                    .background(Capsule().fill(palette.boutonDegrade))
                     .shadow(color: palette.accent.opacity(0.35), radius: 8, y: 2)
                     .contentShape(Capsule())
             }

@@ -302,12 +302,12 @@ private struct BoutonClair: View {
         Button(action: action) {
             Text(titre)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(destructif ? palette.critique : principal ? palette.surAplat : palette.texte)
+                .foregroundStyle(destructif ? palette.critique : principal ? palette.boutonTexte : palette.texte)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(Capsule().fill(destructif ? palette.critique.opacity(0.1)
-                                           : principal ? palette.accent : palette.creux))
+                                           : principal ? palette.boutonUni : palette.creux))
                 .contentShape(Capsule())
         }
         .buttonStyle(StyleBoutonDessine())

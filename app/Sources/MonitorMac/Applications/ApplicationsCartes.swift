@@ -547,8 +547,7 @@ private struct BoutonCartes: View {
                 .background {
                     switch style {
                     case .principal:
-                        Capsule().fill(LinearGradient(colors: palette.degrade,
-                                                      startPoint: .leading, endPoint: .trailing))
+                        Capsule().fill(palette.boutonDegrade)
                     case .contour:
                         Capsule().strokeBorder(palette.texte.opacity(0.22), lineWidth: 1)
                     case .destructif:
@@ -563,7 +562,7 @@ private struct BoutonCartes: View {
 
     private var couleurTexte: Color {
         switch style {
-        case .principal: return palette.fond
+        case .principal: return palette.boutonTexte
         case .contour: return palette.texte
         case .destructif: return palette.critique
         }

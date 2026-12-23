@@ -400,10 +400,10 @@ private struct CaseDessinee: View {
         let forme = RoundedRectangle(cornerRadius: 4, style: .continuous)
         ZStack {
             if coche {
-                forme.fill(palette.accent)
+                forme.fill(palette.boutonUni)
                 Image(systemName: "checkmark")
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(palette.surAplat)
+                    .foregroundStyle(palette.boutonTexte)
             } else {
                 forme.strokeBorder(palette.secondaire.opacity(0.6), lineWidth: 1.2)
             }
@@ -575,7 +575,7 @@ private struct BoutonClair: View {
 
     private var couleurTexte: Color {
         switch style {
-        case .principal: return palette.surAplat
+        case .principal: return palette.boutonTexte
         case .gris: return palette.texte
         case .destructif: return palette.critique
         }
@@ -583,7 +583,7 @@ private struct BoutonClair: View {
 
     private var couleurFond: Color {
         switch style {
-        case .principal: return palette.accent
+        case .principal: return palette.boutonUni
         case .gris: return palette.creux
         case .destructif: return palette.critique.opacity(0.1)
         }

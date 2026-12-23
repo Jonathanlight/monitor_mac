@@ -53,6 +53,9 @@ struct ReglagesView: View {
         }
         .padding(24)
         .frame(width: 560, alignment: .leading)
+        // Celle du systeme, explicitement : sans elle, la fenetre des
+        // Reglages prenait celle imposee par le theme a la fenetre principale.
+        .preferredColorScheme(schema)
     }
 
     @ViewBuilder

@@ -9,7 +9,7 @@ import SwiftUI
 /// depuis ici, sans boucle avec l'apparence de la fenetre ; les vignettes des
 /// Reglages aussi, pour montrer chaque theme tel qu'il s'afficherait.
 ///
-/// Seules les fenetres recoivent une apparence (`NSWindow.appearance`) ;
+/// Seules les fenetres recoivent une apparence (`.preferredColorScheme`) ;
 /// celle de `NSApp` reste `nil`, son apparence effective suit donc le
 /// systeme.
 @MainActor

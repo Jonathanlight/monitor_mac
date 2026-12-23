@@ -517,10 +517,10 @@ private struct BarrePurge: View {
             Button { etat.confirmationPurge = true } label: {
                 Label("Libérer la mémoire", systemImage: "memorychip")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(palette.surAplat)
+                    .foregroundStyle(palette.boutonTexte)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(Capsule().fill(palette.accent))
+                    .background(Capsule().fill(palette.boutonUni))
                     .shadow(color: palette.accent.opacity(0.25), radius: 4, y: 2)
                     .contentShape(Capsule())
             }

@@ -417,7 +417,7 @@ private struct BoutonClair: View {
 
     private var couleurTexte: Color {
         switch style {
-        case .principal: return palette.surAplat
+        case .principal: return palette.boutonTexte
         case .gris: return palette.texte
         case .destructif: return palette.critique
         }
@@ -425,7 +425,7 @@ private struct BoutonClair: View {
 
     private var couleurFond: Color {
         switch style {
-        case .principal: return palette.accent
+        case .principal: return palette.boutonUni
         case .gris: return palette.creux
         case .destructif: return palette.critique.opacity(0.1)
         }

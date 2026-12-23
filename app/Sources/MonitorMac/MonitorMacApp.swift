@@ -176,12 +176,16 @@ struct ContentView: View {
         .environment(\.reglagesApparence, reglages)
         .environment(\.fenetreVisible, fenetreVisible)
         .animation(Mouvement.theme(reduireAnimations), value: reglages)
-        // A et C sont toujours sombres : la fenetre et les vues standard des
-        // autres onglets le sont aussi. B impose sa variante, ou suit le
-        // systeme en Auto (`nil`). Pose sur cette fenetre seule, pas par
-        // `.preferredColorScheme`, qui s'etendait aux Reglages et ne revenait
-        // pas toujours au systeme une fois remis a `nil`.
-        .background(ObservateurVisibilite(apparence: palette.schemaImpose) { fenetreVisible = $0 })
+        .background(ObservateurVisibilite { fenetreVisible = $0 })
+        // A et C sont toujours sombres : la fenetre (barre de titre, champs
+        // et menus standard) l'est aussi. B impose sa variante, ou suit le
+        // systeme en Auto. Toujours une valeur, jamais `nil`, qui ne revenait
+        // pas toujours au systeme. Par SwiftUI et non `NSWindow.appearance`,
+        // que SwiftUI remettait a `nil` a chaque mise a jour de la scene : la
+        // barre de titre restait claire et le texte indicatif des champs
+        // sombre sur fond sombre (mesure du 23 decembre). Les Reglages
+        // imposent la leur (`ReglagesView`).
+        .preferredColorScheme(palette.schemaImpose ?? apparenceSysteme.schema)
         .onChange(of: fenetreVisible) { visible in
             JournalAffichage.noter(fenetreVisible: visible)
             ajusterSuspension()

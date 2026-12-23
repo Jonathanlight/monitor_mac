@@ -313,9 +313,8 @@ private struct BoutonCartes: View {
         Button(action: action) {
             Text(titre)
                 .font(.system(size: 11.5, weight: .semibold))
-                // Le fond sur le degrade : le blanc ne tient pas 4,5:1 sur
-                // l'accent cyan.
-                .foregroundStyle(destructif ? palette.critique : principal ? palette.fond : palette.texte)
+                // Blanc sur le degrade fonce des boutons (`boutonFond`).
+                .foregroundStyle(destructif ? palette.critique : principal ? palette.boutonTexte : palette.texte)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
@@ -324,8 +323,7 @@ private struct BoutonCartes: View {
                         Capsule().fill(palette.critique.opacity(0.12))
                             .overlay(Capsule().strokeBorder(palette.critique.opacity(0.5), lineWidth: 1))
                     } else if principal {
-                        Capsule().fill(LinearGradient(colors: palette.degrade,
-                                                      startPoint: .leading, endPoint: .trailing))
+                        Capsule().fill(palette.boutonDegrade)
                     } else {
                         Capsule().strokeBorder(palette.texte.opacity(0.22), lineWidth: 1)
                     }

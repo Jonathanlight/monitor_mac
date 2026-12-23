@@ -21,6 +21,12 @@ struct Palette {
     var accent: Color
     /// Degrade d'accent : onglet actif de A, anneaux, barres.
     var degrade: [Color]
+    /// Fond des boutons principaux et des cases cochees, plus fonce que
+    /// l'accent pour que `boutonTexte` y tienne 4,5:1 au moins.
+    var boutonFond: [Color]
+    /// Texte sur `boutonFond` : blanc, sauf en Console neon (texte du fond
+    /// sur l'accent, comme une selection de terminal).
+    var boutonTexte: Color
     /// Ombre portee des cartes (transparente quand le theme n'en a pas).
     var ombre: Color
     /// Chasse fixe partout (C).
@@ -49,6 +55,14 @@ struct Palette {
         }
     }
 
+    /// Fond d'un bouton principal, en degrade (`boutonFond`).
+    var boutonDegrade: LinearGradient {
+        LinearGradient(colors: boutonFond, startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// Fond uni d'un bouton principal ou d'une case cochee.
+    var boutonUni: Color { boutonFond[0] }
+
     /// Couleur de « a verifier », la meme dans Espace disque et Applications
     /// et dans les trois themes.
     var aVerifier: Color { tendu }
@@ -75,11 +89,16 @@ struct Palette {
     // MARK: A — Cartes sombres
 
     private static func cartesSombres(_ accent: AccentCartes) -> Palette {
-        let (couleur, degrade): (Color, [Color]) = {
+        // Le fond des boutons reprend le degrade en plus fonce : le texte
+        // du fond y etait lisible au calcul mais pas a l'oeil (noir sur bleu).
+        let (couleur, degrade, bouton): (Color, [Color], [Color]) = {
             switch accent {
-            case .indigo: return (Color(hex: 0x8190FF), [Color(hex: 0x5B6CFF), Color(hex: 0xB46BFF)])
-            case .violet: return (Color(hex: 0xB18CFF), [Color(hex: 0x8B5CFF), Color(hex: 0xE46BFF)])
-            case .cyan: return (Color(hex: 0x4FD4F5), [Color(hex: 0x1FB6E8), Color(hex: 0x5B8CFF)])
+            case .indigo: return (Color(hex: 0x8190FF), [Color(hex: 0x5B6CFF), Color(hex: 0xB46BFF)],
+                                  [Color(hex: 0x4351E0), Color(hex: 0x8547D9)])
+            case .violet: return (Color(hex: 0xB18CFF), [Color(hex: 0x8B5CFF), Color(hex: 0xE46BFF)],
+                                  [Color(hex: 0x6E3FE0), Color(hex: 0xA63FD0)])
+            case .cyan: return (Color(hex: 0x4FD4F5), [Color(hex: 0x1FB6E8), Color(hex: 0x5B8CFF)],
+                                [Color(hex: 0x0E7FA8), Color(hex: 0x3F5FE0)])
             }
         }()
         return Palette(
@@ -87,7 +106,8 @@ struct Palette {
             surface: Color.white.opacity(0.05), creux: Color.white.opacity(0.04),
             bordure: Color.white.opacity(0.08),
             texte: Color(hex: 0xE8ECFF), secondaire: Color(hex: 0x9AA3C7),
-            accent: couleur, degrade: degrade, ombre: Color.black.opacity(0.25),
+            accent: couleur, degrade: degrade, boutonFond: bouton, boutonTexte: .white,
+            ombre: Color.black.opacity(0.25),
             mono: false, lueur: false, schema: .dark, schemaImpose: .dark,
             normal: Color(hex: 0x3DDC97), attention: Color(hex: 0xFFD166),
             tendu: Color(hex: 0xFF9F43), critique: Color(hex: 0xFF6B6B))
@@ -101,6 +121,7 @@ struct Palette {
             surface: .white, creux: Color(hex: 0xE7E9EE), bordure: Color(hex: 0xE4E6EB),
             texte: Color(hex: 0x1C1D21), secondaire: Color(hex: 0x5F6370),
             accent: Color(hex: 0x4B55D6), degrade: [Color(hex: 0x4B55D6), Color(hex: 0x7B84FF)],
+            boutonFond: [Color(hex: 0x4B55D6)], boutonTexte: .white,
             ombre: Color.black.opacity(0.08),
             mono: false, lueur: false, schema: .light, schemaImpose: impose,
             normal: Color(hex: 0x1A7F4E), attention: Color(hex: 0x8A5A00),
@@ -113,6 +134,7 @@ struct Palette {
             surface: Color(hex: 0x232326), creux: Color(hex: 0x2C2C30), bordure: Color.white.opacity(0.08),
             texte: Color(hex: 0xF2F2F5), secondaire: Color(hex: 0xA0A0AB),
             accent: Color(hex: 0x8B93FF), degrade: [Color(hex: 0x6E78FF), Color(hex: 0x9BA2FF)],
+            boutonFond: [Color(hex: 0x545CE0)], boutonTexte: .white,
             ombre: Color.black.opacity(0.35),
             mono: false, lueur: false, schema: .dark, schemaImpose: impose,
             normal: Color(hex: 0x34C77B), attention: Color(hex: 0xFFD60A),
@@ -139,7 +161,8 @@ struct Palette {
             fond: Color(hex: 0x07090C), fondHalo: Color(hex: 0x07090C),
             surface: Color(hex: t.surface), creux: Color(hex: t.surface), bordure: Color(hex: t.bordure),
             texte: Color(hex: t.texte), secondaire: Color(hex: t.secondaire),
-            accent: accent, degrade: [accent, accent.opacity(0.55)], ombre: .clear,
+            accent: accent, degrade: [accent, accent.opacity(0.55)],
+            boutonFond: [accent], boutonTexte: Color(hex: 0x07090C), ombre: .clear,
             mono: true, lueur: true, schema: .dark, schemaImpose: .dark,
             normal: accent, attention: Color(hex: t.attention),
             tendu: Color(hex: t.tendu), critique: Color(hex: 0xFF5C6C))
