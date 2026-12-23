@@ -1,5 +1,10 @@
 import Foundation
 
+/// Issue du dernier nettoyage d'une ligne, pour colorer son message.
+public enum StatutNettoyage: Equatable, Sendable {
+    case succes, succesPartiel, echec
+}
+
 /// Modele de l'onglet Espace disque. Tout ce qui touche au disque ou lance un
 /// outil passe hors du fil principal ; seules les publications reviennent ici.
 ///
@@ -7,11 +12,6 @@ import Foundation
 /// nil ou un cas d'echec), un montant libere n'est annonce que s'il a ete
 /// mesure (ou imprime par Docker), et une meme entree n'a jamais deux actions
 /// en parallele.
-/// Issue du dernier nettoyage d'une ligne, pour colorer son message.
-public enum StatutNettoyage: Equatable, Sendable {
-    case succes, succesPartiel, echec
-}
-
 @MainActor
 public final class EspaceDisqueModele: ObservableObject {
 

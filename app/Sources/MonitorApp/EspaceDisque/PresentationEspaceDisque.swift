@@ -1,0 +1,224 @@
+import Foundation
+
+/// Ce que les trois themes affichent de l'onglet Espace disque, deja mis en
+/// forme : textes, etats et priorites ecrits une fois ici. Pure : ne lit que ses
+/// arguments, ne touche ni au disque ni au modele.
+public struct PresentationEspaceDisque: Equatable, Sendable {
+
+    public struct EnteteVolume: Equatable, Sendable {
+        public let nom: String
+        public let libre: String
+        public let total: String
+        public let occupe: String
+        /// Occupe / total ; nil si le total est inconnu.
+        public let fraction: Double?
+        /// « Espace du volume inconnu » a la place des chiffres.
+        public let inconnu: Bool
+        public let note: String?
+
+        /// « X libres sur Y » ; nil si le volume est inconnu.
+        public var resume: String? { inconnu ? nil : "\(libre) libres sur \(total)" }
+        public static let texteInconnu = "Espace du volume inconnu"
+    }
+
+    /// Total que le nettoyage des entrees sures liberera, tel que connu.
+    public enum TotalRecuperable: Equatable, Sendable {
+        case aucun
+        /// Une entree est encore en mesure : pas de chiffre provisoire.
+        case enMesure
+        case exact(String)
+        /// Une entree nettoyable n'a pas de quantite connue : « au moins X ».
+        case auMoins(String)
+    }
+
+    public enum TexteTaille: Equatable, Sendable {
+        case enMesure
+        case octets(String)
+        case absent
+        case refuse
+        case illisible
+
+        /// nil tant que la mesure est en cours.
+        public var texte: String? {
+            switch self {
+            case .enMesure: return nil
+            case .octets(let t): return t
+            case .absent: return "Plus rien à cet emplacement"
+            case .refuse: return "Accès refusé par macOS"
+            case .illisible: return "Taille inconnue"
+            }
+        }
+    }
+
+    public enum RisqueAffiche: Equatable, Sendable {
+        case sur, aVerifier, lectureSeule
+
+        public var texte: String {
+            switch self {
+            case .sur: return "sûr"
+            case .aVerifier: return "à vérifier"
+            case .lectureSeule: return "lecture seule"
+            }
+        }
+    }
+
+    public enum ActionLigne: Equatable, Sendable {
+        case afficher
+        case reglages
+        case aucune
+        case enCours
+        case nettoyer(actif: Bool)
+    }
+
+    public struct LigneEmplacement: Identifiable, Equatable, Sendable {
+        public let id: Emplacement.ID
+        public let libelle: String
+        public let explication: String
+        public let message: String?
+        public let statut: StatutNettoyage?
+        public let taille: TexteTaille
+        /// « récupérable : X », seulement si l'occupe est mesure en octets.
+        public let recuperable: String?
+        /// « une partie seulement ».
+        public let partiel: Bool
+        public let risque: RisqueAffiche
+        /// Taille / plus grosse taille mesuree ; nil si non mesure en octets.
+        public let fractionBarre: Double?
+        public let action: ActionLigne
+        /// Message du dialogue « Nettoyer « libelle » ? ».
+        public let messageConfirmation: String
+    }
+
+    public let volume: EnteteVolume
+    public let recuperable: TotalRecuperable
+    public let ageMesure: String?
+    public let lignes: [LigneEmplacement]
+
+    public init(lignes: [EspaceDisqueModele.Ligne], volume: EspaceVolume?, noteVolume: String?,
+                mesureLe: Date?, peutNettoyer: (Emplacement.ID) -> Bool, maintenant: Date) {
+        self.volume = Self.entete(volume, note: noteVolume)
+        self.recuperable = Self.totalRecuperable(lignes)
+        self.ageMesure = mesureLe.map { Self.age($0, maintenant: maintenant) }
+
+        let plusGros = lignes.map(\.occupeEnOctets).max() ?? 0
+        self.lignes = lignes.map { l in
+            var fraction: Double?
+            if case .octets(let n)? = l.occupe, plusGros > 0 { fraction = Double(n) / Double(plusGros) }
+            return LigneEmplacement(
+                id: l.id,
+                libelle: l.emplacement.libelle,
+                explication: l.emplacement.explication,
+                message: l.message,
+                statut: l.statut,
+                taille: Self.taille(l.occupe),
+                recuperable: Self.texteRecuperable(l),
+                partiel: l.emplacement.partiel,
+                risque: Self.risque(l.emplacement.risque),
+                fractionBarre: fraction,
+                action: Self.action(l, peutNettoyer: peutNettoyer),
+                messageConfirmation: Self.confirmation(l))
+        }
+    }
+
+    // MARK: - Volume
+
+    private static let nomVolume: String = {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        return (try? home.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "Disque"
+    }()
+
+    private static func entete(_ v: EspaceVolume?, note: String?) -> EnteteVolume {
+        guard let v, v.total > 0 else {
+            return EnteteVolume(nom: nomVolume, libre: "", total: "", occupe: "", fraction: nil,
+                                inconnu: true, note: note)
+        }
+        let occupe = v.total - v.libre
+        return EnteteVolume(nom: nomVolume,
+                            libre: EspaceDisqueModele.formater(v.libre),
+                            total: EspaceDisqueModele.formater(v.total),
+                            occupe: EspaceDisqueModele.formater(occupe),
+                            fraction: Double(occupe) / Double(v.total),
+                            inconnu: false, note: note)
+    }
+
+    private static func age(_ date: Date, maintenant: Date) -> String {
+        let s = max(0, Int(maintenant.timeIntervalSince(date)))
+        return s < 60 ? "mesuré il y a \(s) s" : "mesuré il y a \(s / 60) min"
+    }
+
+    // MARK: - Recuperable
+
+    /// Somme des seules quantites connues exactement (spec 4.1.1). Les entrees
+    /// « afficher » et en lecture seule ne libèrent rien : ignorees.
+    private static func totalRecuperable(_ lignes: [EspaceDisqueModele.Ligne]) -> TotalRecuperable {
+        var somme: Int64 = 0
+        var inconnu = false
+        for l in lignes {
+            let e = l.emplacement
+            if e.action == .afficherDansFinder || e.risque == .lectureSeule { continue }
+            guard let occupe = l.occupe else { return .enMesure }
+            if occupe == .absent { continue }
+            if e.action == .supprimerContenu {
+                if case .octets(let n) = occupe, !e.partiel { somme += n } else { inconnu = true }
+            } else if let r = l.recuperable {
+                somme += r
+            } else {
+                inconnu = true
+            }
+        }
+        guard somme > 0 else { return .aucun }
+        let texte = EspaceDisqueModele.formater(somme)
+        return inconnu ? .auMoins(texte) : .exact(texte)
+    }
+
+    // MARK: - Lignes
+
+    private static func taille(_ m: MesureOccupe?) -> TexteTaille {
+        switch m {
+        case nil: return .enMesure
+        case .octets(let n)?: return .octets(EspaceDisqueModele.formater(n))
+        case .absent?: return .absent
+        case .accesRefuse?: return .refuse
+        case .illisible?: return .illisible
+        }
+    }
+
+    private static func texteRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
+        guard let r = l.recuperable, case .octets? = l.occupe else { return nil }
+        return "récupérable : \(EspaceDisqueModele.formater(r))"
+    }
+
+    private static func risque(_ r: Risque) -> RisqueAffiche {
+        switch r {
+        case .sur: return .sur
+        case .aVerifier: return .aVerifier
+        case .lectureSeule: return .lectureSeule
+        }
+    }
+
+    /// Meme ordre de priorite que la vue d'origine.
+    private static func action(_ l: EspaceDisqueModele.Ligne,
+                               peutNettoyer: (Emplacement.ID) -> Bool) -> ActionLigne {
+        if l.emplacement.action == .afficherDansFinder { return .afficher }
+        if l.occupe == .accesRefuse { return .reglages }
+        if l.occupe == .absent { return .aucune }
+        if l.actionEnCours { return .enCours }
+        return .nettoyer(actif: peutNettoyer(l.id))
+    }
+
+    private static func confirmation(_ l: EspaceDisqueModele.Ligne) -> String {
+        var texte = l.emplacement.explication
+        if l.emplacement.action == .supprimerContenu {
+            // Recuperable = occupe pour ces entrees (spec 8.1) ; pas de mesure, pas de montant.
+            if case .octets(let n) = l.occupe { texte += " Espace libéré : \(EspaceDisqueModele.formater(n))." }
+        } else if let r = l.recuperable {
+            let montant = EspaceDisqueModele.formater(r)
+            texte += l.emplacement.partiel
+                ? " Récupérable : une partie de \(montant)."
+                : " Récupérable : \(montant)."
+        } else if l.emplacement.partiel {
+            texte += " Une partie seulement sera récupérée."
+        }
+        return texte
+    }
+}
