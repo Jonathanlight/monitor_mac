@@ -35,16 +35,17 @@ struct ReglagesView: View {
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 1.5)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Apparence")
+                    Text(tr("Apparence", "Appearance"))
                         .font(.title2.weight(.semibold))
-                    Text("Le thème s'applique tout de suite à la fenêtre principale.")
+                    Text(tr("Le thème s'applique tout de suite à la fenêtre principale.",
+                            "The theme applies right away to the main window."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Thème").font(.headline)
+                Text(tr("Thème", "Theme")).font(.headline)
                 HStack(spacing: 16) {
                     ForEach(Theme.allCases, id: \.self) { t in
                         Vignette(theme: t, palette: Palette.pour(reglages.avec { $0.theme = t }, schema: schema),
@@ -107,18 +108,18 @@ struct ReglagesView: View {
     private func variante(_ r: ReglagesApparence) -> some View {
         switch r.theme {
         case .cartesSombres:
-            SelecteurVariante(titre: "Couleur d'accent", options: AccentCartes.allCases,
+            SelecteurVariante(titre: tr("Couleur d'accent", "Accent color"), options: AccentCartes.allCases,
                               choisie: r.accent, nom: \.nom, choisir: { accent = $0.rawValue }) { a in
                 Circle().fill(LinearGradient(colors: Palette.pour(r.avec { $0.accent = a }, schema: schema).degrade,
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
             }
         case .clairEpure:
-            SelecteurVariante(titre: "Apparence", options: ApparenceClair.allCases,
+            SelecteurVariante(titre: tr("Apparence", "Appearance"), options: ApparenceClair.allCases,
                               choisie: r.apparence, nom: \.nom, choisir: { apparence = $0.rawValue }) { a in
                 PastilleApparence(apparence: a)
             }
         case .consoleNeon:
-            SelecteurVariante(titre: "Couleur", options: CouleurConsole.allCases,
+            SelecteurVariante(titre: tr("Couleur", "Color"), options: CouleurConsole.allCases,
                               choisie: r.couleur, nom: \.nom, choisir: { couleur = $0.rawValue }) { c in
                 let p = Palette.pour(r.avec { $0.couleur = c }, schema: schema)
                 Circle().fill(p.fond)

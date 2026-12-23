@@ -53,20 +53,20 @@ public struct CorbeilleFinder: CorbeilleLot {
         if urls.isEmpty { return .success(()) }
         // Fichiers locaux d'au moins 3 composantes ("/", "Library", "x") : refuse "/" et "/Library".
         guard urls.allSatisfy({ $0.isFileURL && $0.pathComponents.count >= 3 }) else {
-            return .failure(.echec("chemin refus\u{E9}"))
+            return .failure(.echec(tr("chemin refus\u{E9}", "path refused")))
         }
         let chemins = urls.map(\.path)
         // Un chemin absolu commence par "/" : il ne peut pas passer pour une option.
-        guard chemins.allSatisfy({ $0.hasPrefix("/") }) else { return .failure(.echec("chemin non absolu")) }
+        guard chemins.allSatisfy({ $0.hasPrefix("/") }) else { return .failure(.echec(tr("chemin non absolu", "path is not absolute"))) }
         // Jamais de lien symbolique au Finder (lstat, sans cache : l'URL telle que donnee).
         for url in urls where CheminsEspaceDisque.estLienSymbolique(url) {
-            return .failure(.echec("lien symbolique"))
+            return .failure(.echec(tr("lien symbolique", "symbolic link")))
         }
         var arguments: [String] = []
         for ligne in Self.script { arguments += ["-e", ligne] }
         arguments += chemins
-        guard let sortie = executeur(arguments) else { return .failure(.echec("osascript introuvable")) }
-        if sortie.delaiDepasse { return .failure(.echec("delai depasse")) }
+        guard let sortie = executeur(arguments) else { return .failure(.echec(tr("osascript introuvable", "osascript not found"))) }
+        if sortie.delaiDepasse { return .failure(.echec(tr("delai depasse", "timed out"))) }
         if sortie.statut == 0 { return .success(()) }
         // Code final seulement : "... (-128)" ; un nom de fichier contenant -128 ne compte pas.
         let erreur = sortie.erreur.trimmingCharacters(in: .whitespacesAndNewlines)

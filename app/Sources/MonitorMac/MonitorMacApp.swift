@@ -85,10 +85,10 @@ enum Onglet: Hashable, CaseIterable {
 
     var titre: String {
         switch self {
-        case .surveillance: return "Surveillance"
-        case .espaceDisque: return "Espace disque"
-        case .explorateur: return "Explorateur"
-        case .applications: return "Applications"
+        case .surveillance: return tr("Surveillance", "Monitoring")
+        case .espaceDisque: return tr("Espace disque", "Disk Space")
+        case .explorateur: return tr("Explorateur", "Explorer")
+        case .applications: return tr("Applications", "Apps")
         }
     }
 

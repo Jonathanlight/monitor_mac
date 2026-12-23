@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 // Reglages d'apparence : le theme et la variante propre a chaque theme.
 // Valeurs lues dans UserDefaults par leur raw value ; toute valeur absente
@@ -9,9 +10,9 @@ public enum Theme: String, CaseIterable, Sendable {
 
     public var nom: String {
         switch self {
-        case .cartesSombres: return "Cartes sombres"
-        case .clairEpure: return "Clair épuré"
-        case .consoleNeon: return "Console néon"
+        case .cartesSombres: return tr("Cartes sombres", "Dark Cards")
+        case .clairEpure: return tr("Clair épuré", "Clean Light")
+        case .consoleNeon: return tr("Console néon", "Neon Console")
         }
     }
 
@@ -23,9 +24,9 @@ public enum AccentCartes: String, CaseIterable, Sendable {
 
     public var nom: String {
         switch self {
-        case .indigo: return "Indigo"
-        case .violet: return "Violet"
-        case .cyan: return "Cyan"
+        case .indigo: return tr("Indigo", "Indigo")
+        case .violet: return tr("Violet", "Purple")
+        case .cyan: return tr("Cyan", "Cyan")
         }
     }
 
@@ -37,9 +38,9 @@ public enum ApparenceClair: String, CaseIterable, Sendable {
 
     public var nom: String {
         switch self {
-        case .auto: return "Auto"
-        case .clair: return "Clair"
-        case .sombre: return "Sombre"
+        case .auto: return tr("Auto", "Auto")
+        case .clair: return tr("Clair", "Light")
+        case .sombre: return tr("Sombre", "Dark")
         }
     }
 
@@ -51,9 +52,9 @@ public enum CouleurConsole: String, CaseIterable, Sendable {
 
     public var nom: String {
         switch self {
-        case .vert: return "Vert"
-        case .ambre: return "Ambre"
-        case .bleu: return "Bleu"
+        case .vert: return tr("Vert", "Green")
+        case .ambre: return tr("Ambre", "Amber")
+        case .bleu: return tr("Bleu", "Blue")
         }
     }
 

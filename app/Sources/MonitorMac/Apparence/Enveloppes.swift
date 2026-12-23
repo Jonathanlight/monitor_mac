@@ -161,7 +161,7 @@ private struct BarreLaterale: View {
                         .font(.system(size: 12))
                         .foregroundStyle(palette.accent)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Thème")
+                        Text(tr("Thème", "Theme"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(palette.secondaire)
                         Text(reglages.theme.nom)
@@ -178,8 +178,8 @@ private struct BarreLaterale: View {
                     .strokeBorder(palette.bordure, lineWidth: 1))
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel("Thème : \(reglages.theme.nom)")
-            .accessibilityHint("Ouvre les Réglages")
+            .accessibilityLabel(tr("Thème : \(reglages.theme.nom)", "Theme: \(reglages.theme.nom)"))
+            .accessibilityHint(tr("Ouvre les Réglages", "Opens Settings"))
         }
         .padding(10)
         .frame(width: Dimensions.largeurBarreLaterale)

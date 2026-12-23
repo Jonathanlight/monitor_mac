@@ -1,4 +1,5 @@
 import Foundation
+import MonitorCore
 
 /// Un element qui n'a pas pu etre mis a la Corbeille, avec sa raison affichable.
 public struct ElementBilan: Equatable, Sendable {
@@ -38,17 +39,21 @@ public struct BilanDesinstallation: Equatable, Sendable {
             // Complet : l'app est parmi les deplaces, le reste sont les traces.
             let traces = max(deplaces - 1, 0)
             phrases.append(traces == 0
-                ? "L'application a été déplacée dans la Corbeille."
-                : "L'application et \(traces) \(Self.elements(traces)) ont été déplacés dans la Corbeille.")
+                ? tr("L'application a été déplacée dans la Corbeille.", "The app was moved to the Trash.")
+                : tr("L'application et \(traces) \(Self.elements(traces)) ont été déplacés dans la Corbeille.",
+                     "The app and \(traces) \(traces > 1 ? "leftovers" : "leftover") were moved to the Trash."))
         } else {
             let e = echecs.count
-            phrases.append("\(deplaces) \(Self.elements(deplaces)) \(deplaces > 1 ? "déplacés" : "déplacé"), "
-                           + "\(e) \(e > 1 ? "échecs" : "échec").")
+            phrases.append(tr("\(deplaces) \(Self.elements(deplaces)) \(deplaces > 1 ? "déplacés" : "déplacé"), "
+                              + "\(e) \(e > 1 ? "échecs" : "échec").",
+                              "\(deplaces) \(deplaces > 1 ? "items" : "item") moved, "
+                              + "\(e) \(e > 1 ? "failures" : "failure")."))
         }
-        if redemarrageConseille { phrases.append("Redémarrez le Mac pour arrêter ses services.") }
-        phrases.append("L'espace sera libéré quand vous viderez la Corbeille.")
+        if redemarrageConseille { phrases.append(tr("Redémarrez le Mac pour arrêter ses services.", "Restart your Mac to stop its services.")) }
+        phrases.append(tr("L'espace sera libéré quand vous viderez la Corbeille.", "The space is freed when you empty the Trash."))
         if elementsSystemeDeplaces {
-            phrases.append("Pour les éléments système, videz-la depuis le Finder : il demandera votre mot de passe.")
+            phrases.append(tr("Pour les éléments système, videz-la depuis le Finder : il demandera votre mot de passe.",
+                              "For system items, empty it from the Finder: it will ask for your password."))
         }
         return phrases.joined(separator: " ")
     }
@@ -71,11 +76,13 @@ public enum IssueDesinstallation: Equatable, Sendable {
 /// Toutes les dependances qui touchent au systeme sont injectees : aucun
 /// test ne deplace un vrai fichier, ne lance osascript ni n'arrete un processus.
 public struct Desinstalleur: Sendable {
-    static let raisonChange = "a changé depuis la recherche"
-    static let raisonLienSysteme = "lien système non déplacé — à retirer à la main"
-    static let raisonCheminRefuse = "chemin refusé"
-    static let raisonToujoursPresent = "toujours présent"
-    static let raisonAppRestee = "non tentée : l'application est restée"
+    static var raisonChange: String { tr("a changé depuis la recherche", "changed since the search") }
+    static var raisonLienSysteme: String {
+        tr("lien système non déplacé — à retirer à la main", "system link not moved — remove it by hand")
+    }
+    static var raisonCheminRefuse: String { tr("chemin refusé", "path refused") }
+    static var raisonToujoursPresent: String { tr("toujours présent", "still there") }
+    static var raisonAppRestee: String { tr("non tentée : l'application est restée", "not tried: the app is still there") }
 
     private let recherche: RechercheTraces
     private let arret: ArretApplication
@@ -242,8 +249,9 @@ public struct Desinstalleur: Sendable {
 
     static func raison(_ echec: EchecLot) -> String {
         switch echec {
-        case .autorisationRefusee: return "autorisation de piloter le Finder refusée"
-        case .annule: return "annulé"
+        case .autorisationRefusee:
+            return tr("autorisation de piloter le Finder refusée", "permission to control the Finder was denied")
+        case .annule: return tr("annulé", "cancelled")
         case .echec(let message): return message
         }
     }
