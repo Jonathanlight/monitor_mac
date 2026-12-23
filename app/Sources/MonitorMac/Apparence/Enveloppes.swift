@@ -66,8 +66,9 @@ struct Enveloppe<Contenu: View>: View {
 
 /// Place reservee au contenu par les barres de navigation.
 private enum Dimensions {
-    /// Largeur de la barre laterale (A).
-    static let largeurBarreLaterale: CGFloat = 150
+    /// Largeur de la barre laterale (A). A 150, « Espace disque » en gras
+    /// (onglet actif) etait tronque.
+    static let largeurBarreLaterale: CGFloat = 160
     /// Hauteur commune des barres du haut (B et C).
     static let hauteurBarreHaut: CGFloat = 46
 }
