@@ -9,10 +9,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG=release
-BUILD_DIR=".build/${CONFIG}"
 APP="Monitor Mac.app"
 
-swift build -c "$CONFIG" --product MonitorMac
+# Binaire universel : natif sur Intel comme sur Apple Silicon (sans Rosetta).
+ARCHS=(--arch arm64 --arch x86_64)
+swift build -c "$CONFIG" --product MonitorMac "${ARCHS[@]}"
+BUILD_DIR=$(swift build -c "$CONFIG" --product MonitorMac "${ARCHS[@]}" --show-bin-path)
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -36,8 +38,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key> <string>fr</string>
     <key>CFBundleLocalizations</key>     <array><string>fr</string></array>
     <key>CFBundleIdentifier</key>        <string>local.monitormac</string>
-    <key>CFBundleVersion</key>           <string>1</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key>           <string>2</string>
+    <key>CFBundleShortVersionString</key><string>1.1</string>
     <key>CFBundleExecutable</key>        <string>MonitorMac</string>
     <key>CFBundleIconFile</key>          <string>AppIcon</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>

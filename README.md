@@ -16,7 +16,7 @@ traces.
 ![Aucune dépendance](https://img.shields.io/badge/d%C3%A9pendances-aucune-3DDC97)
 ![Tests](https://img.shields.io/badge/tests-581-3DDC97)
 
-[**⬇ Télécharger Monitor Mac 1.0**](https://github.com/Jonathanlight/monitor_mac/releases/latest)
+[**⬇ Télécharger Monitor Mac**](https://github.com/Jonathanlight/monitor_mac/releases/latest)
 
 <img src="docs/captures/cartesSombres-surveillance.jpg" width="820" alt="Onglet Surveillance, thème Cartes sombres">
 
@@ -128,7 +128,7 @@ clignotant) s'arrêtent d'elles-mêmes quand la fenêtre est cachée ou quand
 
 ## Installation
 
-1. Télécharger **[Monitor-Mac-1.0.dmg](https://github.com/Jonathanlight/monitor_mac/releases/latest)**
+1. Télécharger **[le fichier `.dmg`](https://github.com/Jonathanlight/monitor_mac/releases/latest)**
    depuis la dernière release (ou le construire, voir plus bas).
 2. Ouvrir l'image disque et glisser **Monitor Mac** sur **Applications**.
 3. Au premier lancement, faire **clic droit sur l'app → Ouvrir → Ouvrir**.
@@ -136,9 +136,8 @@ clignotant) s'arrêtent d'elles-mêmes quand la fenêtre est cachée ou quand
 > L'application est signée localement, pas par un compte développeur Apple :
 > macOS demande donc cette confirmation une seule fois.
 
-**Configuration requise :** macOS 13 Ventura ou plus récent. L'image disque
-contient un binaire Intel ; sur un Mac Apple Silicon, il tourne via Rosetta 2
-(ou construire l'app sur ce Mac pour un binaire natif).
+**Configuration requise :** macOS 13 Ventura ou plus récent. Binaire
+universel : natif sur Apple Silicon comme sur Intel.
 
 ## Autorisations
 
@@ -159,8 +158,8 @@ Aucune dépendance et aucun projet Xcode : SwiftPM suffit.
 
 ```bash
 cd app
-./make_app.sh     # construit « Monitor Mac.app », signé ad hoc
-./make_dmg.sh     # construit l'app puis l'image disque Monitor-Mac-1.0.dmg
+./make_app.sh     # construit « Monitor Mac.app » (universel), signé ad hoc
+./make_dmg.sh     # construit l'app puis l'image disque Monitor-Mac-<version>.dmg
 swift test        # lance la suite de tests
 ```
 
