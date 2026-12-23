@@ -49,8 +49,9 @@ struct Anneau: View {
             .padding(epaisseur)
         }
         .padding(epaisseur / 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(texte)
+        // Lu par la carte qui le porte (`JaugePresentee.libelleAccessible`) :
+        // le texte affiche serait lu « — » pour une mesure absente.
+        .accessibilityHidden(true)
     }
 }
 

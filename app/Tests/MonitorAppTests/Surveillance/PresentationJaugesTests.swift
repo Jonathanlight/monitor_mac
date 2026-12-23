@@ -45,6 +45,17 @@ final class PresentationJaugesTests: XCTestCase {
         }
     }
 
+    func testLibelleAccessibleDitLaMesureOuSonAbsence() {
+        let absente = snapshot(cpu: nil, memoire: nil)
+        XCTAssertEqual(jauge(.cpu, absente).libelleAccessible, "CPU, mesure absente")
+        XCTAssertEqual(jauge(.memoire, absente).libelleAccessible, "Mémoire, mesure absente")
+        let s = snapshot(cpu: CPUSample(busy: 42, user: 30, system: 12, idle: 58), loadPercent: 120)
+        XCTAssertEqual(jauge(.cpu, s).libelleAccessible, "CPU, 42 %")
+        XCTAssertEqual(jauge(.charge, s).libelleAccessible, "Charge, 120 %")
+        XCTAssertEqual(jauge(.swap, s).libelleAccessible, "Swap, 0 %")
+        XCTAssertEqual(jauge(.bridage, s).libelleAccessible, "Bridage, 100 %")
+    }
+
     func testCinqJaugesDansLOrdre() {
         let js = ConstructionPresentation.jauges(snapshot: snapshot(), historiques: Historiques())
         XCTAssertEqual(js.map(\.titre), ["CPU", "CHARGE", "MÉMOIRE", "SWAP", "BRIDAGE"])
@@ -80,6 +91,17 @@ final class PresentationJaugesTests: XCTestCase {
         let s = snapshot(diagnostics: [Diagnostic(code: "x", severity: 9, message: "m")])
         XCTAssertEqual(ConstructionPresentation.diagnostics(s).first?.niveau, .critique)
         XCTAssertEqual(ConstructionPresentation.niveauVerdict(.tendu), .tendu)
+    }
+
+    func testVerdictCorrectEstNeutre() {
+        // CORRECT (attention) n'alarme pas : ni le jaune d'attention, ni [!].
+        XCTAssertEqual(ConstructionPresentation.niveauVerdict(.correct), .attention)
+        XCTAssertTrue(Niveau.attention.verdictNeutre)
+        for n in [Niveau.normal, .tendu, .critique] { XCTAssertFalse(n.verdictNeutre, "\(n)") }
+        XCTAssertEqual(Niveau.normal.prefixeConsole, "[ok]")
+        XCTAssertEqual(Niveau.attention.prefixeConsole, "[i]")
+        XCTAssertEqual(Niveau.tendu.prefixeConsole, "[!]")
+        XCTAssertEqual(Niveau.critique.prefixeConsole, "[!]")
     }
 
     func testCinqMesuresAbsentesDonnentTiretEtDetailsMuets() {

@@ -23,7 +23,6 @@ struct SurveillanceView: View {
     @ObservedObject var etat: EtatSurveillance
 
     @Environment(\.reglagesApparence) private var reglages
-    @Environment(\.palette) private var palette
 
     var body: some View {
         // `nil` avant le premier instantane : les compteurs CPU ont besoin
@@ -32,26 +31,19 @@ struct SurveillanceView: View {
             PresentationSurveillance(snapshot: $0, historiques: sampler.historiques, tri: etat.tri,
                                      erreur: sampler.lastError, maintenant: Date())
         }
-        VStack(spacing: 0) {
+        // Sans instantane, la presentation n'existe pas et ne peut donc pas
+        // porter le bandeau d'echec : chaque theme le montre alors seul,
+        // au-dessus de son squelette, dans son propre style.
+        let echecSansMesure = presentation == nil
+            ? sampler.lastError.map(PresentationSurveillance.texteEchec) : nil
+        Group {
             switch reglages.theme {
             case .cartesSombres:
-                SurveillanceCartes(presentation: presentation, etat: etat)
+                SurveillanceCartes(presentation: presentation, echecSansMesure: echecSansMesure, etat: etat)
             case .clairEpure:
-                SurveillanceClair(presentation: presentation, etat: etat)
+                SurveillanceClair(presentation: presentation, echecSansMesure: echecSansMesure, etat: etat)
             case .consoleNeon:
-                SurveillanceConsole(presentation: presentation, etat: etat)
-            }
-
-            // Sans instantane, la presentation n'existe pas et ne peut donc
-            // pas porter le bandeau d'echec : une premiere mesure qui echoue
-            // doit se dire, pas laisser le squelette attendre en silence.
-            if presentation == nil, let erreur = sampler.lastError {
-                Label("Dernière mesure en échec : \(erreur)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(palette.tendu)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
+                SurveillanceConsole(presentation: presentation, echecSansMesure: echecSansMesure, etat: etat)
             }
         }
         .confirmationDialog(

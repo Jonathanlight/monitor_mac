@@ -13,6 +13,9 @@ import SwiftUI
 struct SurveillanceConsole: View {
     /// `nil` : premiere mesure en cours.
     let presentation: PresentationSurveillance?
+    /// Echec d'une mesure avant le premier instantane, deja mis en forme ;
+    /// sans presentation, rien d'autre ne le porterait.
+    let echecSansMesure: String?
     @ObservedObject var etat: EtatSurveillance
 
     var body: some View {
@@ -21,6 +24,11 @@ struct SurveillanceConsole: View {
                 if let presentation {
                     Contenu(p: presentation, etat: etat)
                 } else {
+                    // Une premiere mesure qui echoue doit se dire, pas
+                    // laisser le squelette attendre en silence.
+                    if let echec = echecSansMesure {
+                        Bandeau(prefixe: "[err]", texte: echec)
+                    }
                     Chargement(etat: etat)
                 }
             }
@@ -141,7 +149,8 @@ private struct Chargement: View {
 
 // MARK: Verdict
 
-/// `[!] TENDU — <diagnostic le plus grave>`, ou `[ok] SAIN`, suivi du curseur.
+/// `[!] TENDU — <diagnostic le plus grave>`, `[i] CORRECT — …` ou `[ok] SAIN`,
+/// suivi du curseur.
 private struct LigneVerdict: View {
     let verdict: VerdictLabel
     let niveau: Niveau
@@ -150,7 +159,7 @@ private struct LigneVerdict: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let couleur = palette.couleur(niveau)
+        let couleur = palette.couleurVerdict(niveau)
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(texte)
                 .font(mono(13, .bold))
@@ -174,10 +183,11 @@ private struct LigneVerdict: View {
     /// Le verdict se derive du maximum des severites : un verdict non sain a
     /// toujours un diagnostic pour le justifier, le plus grave est cite.
     private var texte: String {
-        guard niveau > .normal else { return "[ok] \(verdict.rawValue)" }
+        let prefixe = niveau.prefixeConsole
+        guard niveau > .normal else { return "\(prefixe) \(verdict.rawValue)" }
         let plusGrave = diagnostics.first { d in !diagnostics.contains { $0.niveau > d.niveau } }
-        guard let plusGrave else { return "[!] \(verdict.rawValue)" }
-        return "[!] \(verdict.rawValue) — \(plusGrave.message)"
+        guard let plusGrave else { return "\(prefixe) \(verdict.rawValue)" }
+        return "\(prefixe) \(verdict.rawValue) — \(plusGrave.message)"
     }
 }
 
@@ -261,7 +271,8 @@ private struct Cellule: View {
         .padding(10)
         .cadreConsole()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(jauge.titre) \(jauge.fraction == nil ? "mesure absente" : jauge.valeur), \(jauge.detail)")
+        .accessibilityLabel(jauge.libelleAccessible)
+        .accessibilityValue(jauge.detail)
     }
 }
 
@@ -413,7 +424,7 @@ private struct Graphique: View {
     }
 }
 
-/// Quatre lignes horizontales : haut, quarts et bas de l'echelle.
+/// Cinq lignes horizontales : haut, quarts et bas de l'echelle.
 private struct Graduations: Shape {
     func path(in rect: CGRect) -> Path {
         var chemin = Path()
@@ -578,19 +589,19 @@ private struct LigneConsole: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9.5))
                     .foregroundStyle(palette.secondaire)
-                    .help("Processus protégé : son arrêt casserait la session ou le système")
+                    .help(TextesProcessus.protege)
             }
             if ligne.nonPossede {
                 Image(systemName: "person.crop.circle.badge.xmark")
                     .font(.system(size: 9.5))
                     .foregroundStyle(palette.secondaire)
-                    .help("Ce processus ne vous appartient pas")
+                    .help(TextesProcessus.nonPossede)
             }
             if ligne.coupable {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5))
                     .foregroundStyle(palette.tendu)
-                    .help("Dépasse les seuils de surcharge")
+                    .help(TextesProcessus.coupable)
             }
             Text(ligne.nom)
                 .fontWeight(ligne.coupable ? .bold : .regular)

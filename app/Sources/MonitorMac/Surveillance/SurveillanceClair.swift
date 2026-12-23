@@ -12,6 +12,9 @@ import SwiftUI
 struct SurveillanceClair: View {
     /// `nil` : premiere mesure en cours.
     let presentation: PresentationSurveillance?
+    /// Echec d'une mesure avant le premier instantane, deja mis en forme ;
+    /// sans presentation, rien d'autre ne le porterait.
+    let echecSansMesure: String?
     @ObservedObject var etat: EtatSurveillance
 
     var body: some View {
@@ -20,6 +23,11 @@ struct SurveillanceClair: View {
                 if let presentation {
                     Contenu(p: presentation, etat: etat)
                 } else {
+                    // Une premiere mesure qui echoue doit se dire, pas
+                    // laisser le squelette attendre en silence.
+                    if let echec = echecSansMesure {
+                        Bandeau(texte: echec)
+                    }
                     Chargement(etat: etat)
                 }
             }
@@ -120,7 +128,7 @@ private struct BandeauVerdict: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let couleur = palette.couleur(niveau)
+        let couleur = palette.couleurVerdict(niveau)
         HStack(alignment: .top, spacing: 14) {
             Label(verdict.rawValue, systemImage: niveau.symbole)
                 .font(.system(size: 12.5, weight: .bold))
@@ -221,7 +229,10 @@ private struct CarteJauge: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .carteClair()
-        .accessibilityElement(children: .combine)
+        // Le libelle commun aux trois themes, pas le tiret affiche.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(jauge.libelleAccessible)
+        .accessibilityValue(jauge.detail)
     }
 
     /// Grand chiffre, unite en petit ; « — » pour une mesure absente, jamais
@@ -414,17 +425,17 @@ private struct LigneClair: View {
             if ligne.protege {
                 Image(systemName: "lock.fill")
                     .foregroundStyle(palette.secondaire)
-                    .help("Processus protégé : son arrêt casserait la session ou le système")
+                    .help(TextesProcessus.protege)
             }
             if ligne.nonPossede {
                 Image(systemName: "person.crop.circle.badge.xmark")
                     .foregroundStyle(palette.secondaire)
-                    .help("Ce processus ne vous appartient pas")
+                    .help(TextesProcessus.nonPossede)
             }
             if ligne.coupable {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(palette.tendu)
-                    .help("Dépasse les seuils de surcharge")
+                    .help(TextesProcessus.coupable)
             }
             Text(ligne.nom)
                 .fontWeight(ligne.coupable ? .semibold : .regular)

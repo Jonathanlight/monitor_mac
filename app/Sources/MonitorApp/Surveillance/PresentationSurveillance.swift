@@ -11,6 +11,21 @@ public enum Niveau: Int, Comparable, Sendable {
     }
 
     public static func < (a: Niveau, b: Niveau) -> Bool { a.rawValue < b.rawValue }
+
+    /// Le verdict CORRECT (attention) se montre en couleur neutre, pas dans
+    /// le jaune d'attention : il ne demande rien (decision F1). Les jauges et
+    /// les diagnostics gardent la couleur de leur niveau.
+    public var verdictNeutre: Bool { self == .attention }
+
+    /// Prefixe du verdict dans la console : `[ok]` sain, `[i]` correct,
+    /// `[!]` tendu ou surcharge.
+    public var prefixeConsole: String {
+        switch self {
+        case .normal: return "[ok]"
+        case .attention: return "[i]"
+        case .tendu, .critique: return "[!]"
+        }
+    }
 }
 
 public enum MesureJauge: CaseIterable, Sendable {
@@ -31,6 +46,17 @@ public enum MesureJauge: CaseIterable, Sendable {
         case .memoire: return "MÉMOIRE"
         case .swap: return "SWAP"
         case .bridage: return "BRIDAGE"
+        }
+    }
+
+    /// Nom lu par VoiceOver : sans les capitales du titre, qu'il epellerait.
+    public var nomAccessible: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .charge: return "Charge"
+        case .memoire: return "Mémoire"
+        case .swap: return "Swap"
+        case .bridage: return "Bridage"
         }
     }
 }
@@ -75,6 +101,12 @@ public struct JaugePresentee: Equatable, Sendable {
         self.mesure = mesure; self.titre = titre; self.valeur = valeur
         self.fraction = fraction; self.detail = detail; self.niveau = niveau
         self.historique = historique; self.maximum = maximum
+    }
+
+    /// Ce que VoiceOver lit pour la jauge, le meme dans les trois themes :
+    /// « mesure absente », jamais le tiret affiche a l'ecran.
+    public var libelleAccessible: String {
+        "\(mesure.nomAccessible), \(fraction == nil ? "mesure absente" : valeur)"
     }
 }
 
@@ -161,6 +193,14 @@ public enum ConstructionPresentation {
     }
 }
 
+/// Bulles d'aide des marques d'une ligne de processus, communes aux trois
+/// themes.
+public enum TextesProcessus {
+    public static let protege = "Processus protégé : son arrêt casserait la session ou le système"
+    public static let nonPossede = "Ce processus ne vous appartient pas"
+    public static let coupable = "Dépasse les seuils de surcharge"
+}
+
 /// Cle de tri de la liste des processus.
 public enum CleTri: String, CaseIterable, Sendable {
     case score = "Score", cpu = "CPU", memoire = "Mémoire"
@@ -219,7 +259,14 @@ public struct PresentationSurveillance: Equatable, Sendable {
         ageListe = Self.age(snapshot, maintenant)
         listeEnAmorcage = snapshot.procsSampledAt == nil && !snapshot.procsFailed
         bandeauPs = Self.bandeau(snapshot)
-        bandeauErreur = erreur.map { "Dernière mesure en échec : \($0)" }
+        bandeauErreur = erreur.map(Self.texteEchec)
+    }
+
+    /// Texte du bandeau d'echec de la derniere mesure, avec ou sans
+    /// instantane (avant le premier, il n'y a pas de presentation pour le
+    /// porter).
+    public static func texteEchec(_ erreur: String) -> String {
+        "Dernière mesure en échec : \(erreur)"
     }
 
     /// Tri et dix premiers : le top-10 par memoire n'est pas le top-10 par score

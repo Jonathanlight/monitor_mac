@@ -49,6 +49,12 @@ struct Palette {
         }
     }
 
+    /// Couleur du verdict : celle de son niveau, sauf CORRECT, en neutre
+    /// (`Niveau.verdictNeutre`).
+    func couleurVerdict(_ n: Niveau) -> Color {
+        n.verdictNeutre ? secondaire : couleur(n)
+    }
+
     static func pour(_ r: ReglagesApparence, schema: ColorScheme) -> Palette {
         switch r.theme {
         case .cartesSombres: return cartesSombres(r.accent)

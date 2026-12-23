@@ -16,6 +16,9 @@ import SwiftUI
 struct SurveillanceCartes: View {
     /// `nil` : premiere mesure en cours.
     let presentation: PresentationSurveillance?
+    /// Echec d'une mesure avant le premier instantane, deja mis en forme ;
+    /// sans presentation, rien d'autre ne le porterait.
+    let echecSansMesure: String?
     @ObservedObject var etat: EtatSurveillance
 
     var body: some View {
@@ -24,6 +27,11 @@ struct SurveillanceCartes: View {
                 if let presentation {
                     Contenu(p: presentation, etat: etat)
                 } else {
+                    // Une premiere mesure qui echoue doit se dire, pas
+                    // laisser le squelette attendre en silence.
+                    if let echec = echecSansMesure {
+                        Bandeau(texte: echec)
+                    }
                     Chargement(etat: etat)
                 }
             }
@@ -234,7 +242,10 @@ private struct CarteAnneau: View {
         .padding(12)
         .frame(maxWidth: .infinity)
         .carteSombre()
-        .accessibilityElement(children: .combine)
+        // Le libelle commun aux trois themes, pas le tiret de l'anneau.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(jauge.libelleAccessible)
+        .accessibilityValue(jauge.detail)
     }
 
     /// Couleur du niveau ; degrade d'accent pour une jauge neutre (le CPU) ;
@@ -530,17 +541,17 @@ private struct LigneCartes: View {
             if ligne.protege {
                 Image(systemName: "lock.fill")
                     .foregroundStyle(palette.secondaire)
-                    .help("Processus protégé : son arrêt casserait la session ou le système")
+                    .help(TextesProcessus.protege)
             }
             if ligne.nonPossede {
                 Image(systemName: "person.crop.circle.badge.xmark")
                     .foregroundStyle(palette.secondaire)
-                    .help("Ce processus ne vous appartient pas")
+                    .help(TextesProcessus.nonPossede)
             }
             if ligne.coupable {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(palette.tendu)
-                    .help("Dépasse les seuils de surcharge")
+                    .help(TextesProcessus.coupable)
             }
             Text(ligne.nom)
                 .fontWeight(ligne.coupable ? .semibold : .regular)
@@ -696,11 +707,11 @@ private struct CarteSombre: ViewModifier {
 
 private extension Palette {
     /// Degrade d'un niveau, pour le bandeau du verdict : de la couleur du
-    /// niveau eclaircie a la couleur elle-meme. Les deux bouts restent au
+    /// verdict eclaircie a la couleur elle-meme. Les deux bouts restent au
     /// moins aussi clairs que la couleur du niveau, et le texte du fond y
     /// garde son contraste.
     func degrade(_ niveau: Niveau) -> [Color] {
-        let couleur = couleur(niveau)
+        let couleur = couleurVerdict(niveau)
         let claire = NSColor(couleur).blended(withFraction: 0.25, of: .white).map(Color.init(nsColor:))
         return [claire ?? couleur, couleur]
     }
