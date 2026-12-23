@@ -38,10 +38,8 @@ struct SurveillanceView: View {
                 SurveillanceCartes(presentation: presentation, etat: etat)
             case .clairEpure:
                 SurveillanceClair(presentation: presentation, etat: etat)
-            // Provisoire : C recoit sa Surveillance a la Tache 8 ; d'ici la,
-            // elle montre celle de B.
             case .consoleNeon:
-                SurveillanceClair(presentation: presentation, etat: etat)
+                SurveillanceConsole(presentation: presentation, etat: etat)
             }
 
             // Sans instantane, la presentation n'existe pas et ne peut donc

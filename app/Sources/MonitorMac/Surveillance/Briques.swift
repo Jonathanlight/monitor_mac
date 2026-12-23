@@ -484,7 +484,9 @@ private final class VueSquelette: NSView {
             guard trait.superlayer != nil, trait.animation(forKey: "curseur") == nil else { return }
             let a = CAKeyframeAnimation(keyPath: "opacity")
             a.values = [1, 0]
-            a.keyTimes = [0, 0.55]
+            // En mode discret, une cle de temps de plus que de valeurs, la
+            // derniere a 1 (documentation de `keyTimes`).
+            a.keyTimes = [0, 0.55, 1]
             a.calculationMode = .discrete
             a.duration = 1.1
             a.repeatCount = .infinity
