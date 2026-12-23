@@ -28,9 +28,13 @@ public enum MesureABlanc: Sendable, Equatable {
 /// ont le meme identifiant.
 public struct Emplacement: Identifiable, Equatable, Sendable {
     public let id: String
-    public let libelle: String
+    /// Relu a chaque affichage : le catalogue est construit une fois, au
+    /// lancement, et ses textes doivent suivre un changement de langue.
+    private let texteLibelle: @Sendable () -> String
+    private let texteExplication: @Sendable () -> String
+    public var libelle: String { texteLibelle() }
     /// Ce que c'est, et ce que coute la suppression.
-    public let explication: String
+    public var explication: String { texteExplication() }
     public let racines: [URL]
     public let exclusions: [URL]
     public let action: ActionNettoyage
@@ -41,12 +45,13 @@ public struct Emplacement: Identifiable, Equatable, Sendable {
     /// Executable a trouver pour proposer l'entree.
     public let outilRequis: String?
 
-    public init(id: String, libelle: String, explication: String, racines: [URL],
+    public init(id: String, libelle: @autoclosure @escaping @Sendable () -> String,
+                explication: @autoclosure @escaping @Sendable () -> String, racines: [URL],
                 exclusions: [URL], action: ActionNettoyage, risque: Risque,
                 aBlanc: MesureABlanc?, partiel: Bool, outilRequis: String?) {
         self.id = id
-        self.libelle = libelle
-        self.explication = explication
+        self.texteLibelle = libelle
+        self.texteExplication = explication
         self.racines = racines
         self.exclusions = exclusions
         self.action = action

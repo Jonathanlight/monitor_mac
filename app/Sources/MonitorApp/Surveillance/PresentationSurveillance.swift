@@ -186,7 +186,7 @@ public enum ConstructionPresentation {
             niveau = valeur == nil ? nil : niveauDiagnostics(s, ["swap_critical", "swap_pressure"])
         case .bridage:
             valeur = s.throttle.speedLimit.map(Double.init)
-            detail = s.throttle.cause?.rawValue ?? tr("IOPM muet", "IOPM returned nothing")
+            detail = s.throttle.cause.map(texteCause) ?? tr("IOPM muet", "IOPM returned nothing")
             niveau = s.throttle.level.map(niveauBridage)
         }
         return JaugePresentee(
@@ -194,6 +194,17 @@ public enum ConstructionPresentation {
             valeur: valeur.map { String(format: "%.0f %%", $0) } ?? "—",
             fraction: valeur.map { min(1, max(0, $0 / m.maximum)) },
             detail: detail, niveau: niveau, historique: historique, maximum: m.maximum)
+    }
+
+    /// Cause du bridage sous la jauge : en francais, la valeur brute, comme
+    /// avant (elle est deja un mot francais).
+    private static func texteCause(_ cause: ThrottleCause) -> String {
+        switch cause {
+        case .aucun: return tr(cause.rawValue, "none")
+        case .chaleur: return tr(cause.rawValue, "heat")
+        case .alimentation: return tr(cause.rawValue, "power")
+        case .inconnue: return tr(cause.rawValue, "unknown")
+        }
     }
 
     private static func niveauDiagnostics(_ s: Snapshot, _ codes: Set<String>) -> Niveau {
