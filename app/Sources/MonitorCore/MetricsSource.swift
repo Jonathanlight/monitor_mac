@@ -29,4 +29,16 @@ public protocol MetricsSource: Sendable {
     /// prochain `snapshot()`. Ne rend rien : c'est a l'appelant de decider ce
     /// qu'il publie, et quand.
     func refreshProcesses() throws
+
+    /// Abandonne la liste de processus et sa reference de taux : le prochain
+    /// `snapshot()` n'en a plus, et le prochain `refreshProcesses()` repart
+    /// d'un amorcage. Appele par l'horloge des processus quand elle cesse de
+    /// relever (mode leger) : une liste qui vieillit des heures ne doit ni
+    /// designer de coupable, ni servir de reference a un taux.
+    func oublierProcessus()
+}
+
+extension MetricsSource {
+    /// Rien a oublier pour une source sans cache de processus.
+    public func oublierProcessus() {}
 }

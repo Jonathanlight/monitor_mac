@@ -259,6 +259,29 @@ final class NativeSourceTests: XCTestCase {
         XCTAssertFalse(repare.procsFailed, "le drapeau d'echec doit se refermer")
     }
 
+    // Mode leger : une liste oubliee n'est plus montree ni datee, et le
+    // releve suivant est un amorcage (aucun taux calcule sur des heures).
+    func testOublierProcessusRepartDUnAmorcage() throws {
+        let src = NativeSource()
+        try src.refreshProcesses()
+        Thread.sleep(forTimeInterval: 0.3)
+        try src.refreshProcesses()
+        XCTAssertTrue(try src.snapshot().procsAvailable)
+
+        src.oublierProcessus()
+        let oubliee = try src.snapshot()
+        XCTAssertTrue(oubliee.processes.isEmpty)
+        XCTAssertNil(oubliee.procsSampledAt)
+        XCTAssertFalse(oubliee.procsFailed)
+
+        try src.refreshProcesses()
+        XCTAssertNil(try src.snapshot().procsSampledAt,
+                     "le premier releve apres l'oubli doit etre un amorcage")
+        Thread.sleep(forTimeInterval: 0.3)
+        try src.refreshProcesses()
+        XCTAssertTrue(try src.snapshot().procsAvailable)
+    }
+
     // Le contrat : tout ce que l'interface lira doit survivre a un aller-retour
     // d'encodage.
     func testInstantaneEncodableEtDecodable() throws {

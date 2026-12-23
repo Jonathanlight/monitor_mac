@@ -221,6 +221,17 @@ public final class NativeSource: MetricsSource, @unchecked Sendable {
         appliquer(.mesure(samples, Date()))
     }
 
+    /// Meme appelant que `refreshProcesses()`, jamais en meme temps : le
+    /// `ProcessSampler` n'a pas d'autre protection.
+    public func oublierProcessus() {
+        processes.reinitialiser()
+        processLock.lock()
+        lastProcesses = nil
+        lastProcessesAt = nil
+        psEnEchec = false
+        processLock.unlock()
+    }
+
     /// Ce qu'un tour de `refreshProcesses()` a produit.
     ///
     /// Isole du sous-processus `ps` pour que les trois regles du cache soient

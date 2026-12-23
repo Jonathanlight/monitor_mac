@@ -66,6 +66,12 @@ public final class ProcessSampler: @unchecked Sendable {
 
     public init() {}
 
+    /// Le prochain `sample()` redevient un amorcage.
+    public func reinitialiser() {
+        previous = [:]
+        previousDate = nil
+    }
+
     /// `ps` n'a pas repondu dans les temps, ou pas repondu du tout. C'est une
     /// absence de mesure, jamais une liste vide : une liste vide se lirait
     /// comme une machine sans processus, donc parfaitement calme.
