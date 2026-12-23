@@ -82,26 +82,6 @@ struct ActionsEspaceDisque {
 
 // MARK: Mise en forme commune aux trois themes
 
-extension PresentationEspaceDisque.EnteteVolume {
-    /// Pourcentage occupe, arrondi par defaut (un disque plein a 99,6 % ne
-    /// s'ecrit pas « 100 % ») ; nil si le total est inconnu.
-    var pourcentage: String? {
-        fraction.map { "\(Int((max(0, min(1, $0)) * 100).rounded(.down))) %" }
-    }
-}
-
-extension PresentationEspaceDisque.TotalRecuperable {
-    /// Le montant tel qu'il s'ecrit apres « Récupérable repéré » ; nil sans
-    /// total (rien de connu) ou pendant la mesure (squelette, pas de chiffre).
-    var montant: String? {
-        switch self {
-        case .aucun, .enMesure: return nil
-        case .exact(let t): return t
-        case .auMoins(let t): return "au moins \(t)"
-        }
-    }
-}
-
 extension Palette {
     /// Couleur du message d'un nettoyage selon son issue ; secondaire sans
     /// statut. Les trois tiennent 4,5:1 sur le fond et la surface.

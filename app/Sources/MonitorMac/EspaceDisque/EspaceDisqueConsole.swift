@@ -62,16 +62,16 @@ private struct CadreVolume: View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text("volume ").foregroundStyle(palette.secondaire)
                 Text(volume.nom).foregroundStyle(palette.texte)
-                if volume.inconnu {
-                    Text("  \(PresentationEspaceDisque.EnteteVolume.texteInconnu)")
-                        .foregroundStyle(palette.secondaire)
-                } else {
-                    Text("  libre ").foregroundStyle(palette.secondaire)
-                    Text(volume.libre)
-                        .font(mono(18, .bold))
+                if let resume = volume.resume {
+                    // Le texte de reference « X libres sur Y », tel quel.
+                    Text("  \(resume)")
+                        .font(mono(15, .bold))
                         .foregroundStyle(palette.accent)
                         .shadow(color: palette.lueur ? palette.accent.opacity(0.55) : .clear, radius: 6)
-                    Text(" / \(volume.total) · \(volume.occupe) occupés")
+                    Text(" · \(volume.occupe) occupés")
+                        .foregroundStyle(palette.secondaire)
+                } else {
+                    Text("  \(PresentationEspaceDisque.EnteteVolume.texteInconnu)")
                         .foregroundStyle(palette.secondaire)
                 }
                 Spacer(minLength: 0)
@@ -197,40 +197,45 @@ private struct LigneConsole: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Colonne.espace) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(ligne.libelle)
-                    .font(mono(12, .semibold))
-                    .foregroundStyle(palette.texte)
-                Text(ligne.explication)
-                    .font(mono(10.5))
-                    .foregroundStyle(palette.secondaire)
-                    .fixedSize(horizontal: false, vertical: true)
-                if ligne.partiel {
-                    Text("une partie seulement")
+            // VoiceOver lit les colonnes d'un bloc ; le bouton reste a part,
+            // un element a lui, pour rester activable.
+            HStack(alignment: .firstTextBaseline, spacing: Colonne.espace) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ligne.libelle)
+                        .font(mono(12, .semibold))
+                        .foregroundStyle(palette.texte)
+                    Text(ligne.explication)
                         .font(mono(10.5))
                         .foregroundStyle(palette.secondaire)
-                }
-                if let message = ligne.message {
-                    Text("\(prefixe)\(message)")
-                        .font(mono(10.5, .medium))
-                        .foregroundStyle(palette.couleur(ligne.statut))
                         .fixedSize(horizontal: false, vertical: true)
+                    if ligne.partiel {
+                        Text("une partie seulement")
+                            .font(mono(10.5))
+                            .foregroundStyle(palette.secondaire)
+                    }
+                    if let message = ligne.message {
+                        Text("\(prefixe)\(message)")
+                            .font(mono(10.5, .medium))
+                            .foregroundStyle(palette.couleur(ligne.statut))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(ligne.risque.texte)
+                    .font(mono(11.5))
+                    .foregroundStyle(couleurRisque)
+                    .frame(width: Colonne.risque, alignment: .leading)
+
+                TailleConsole(taille: ligne.taille)
+                    .frame(width: Colonne.taille, alignment: .trailing)
+
+                Text(ligne.colonneRecuperable ?? "--")
+                    .font(mono(11.5))
+                    .foregroundStyle(ligne.colonneRecuperable == nil ? palette.secondaire : palette.texte)
+                    .frame(width: Colonne.recup, alignment: .trailing)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text(ligne.risque.texte)
-                .font(mono(11.5))
-                .foregroundStyle(couleurRisque)
-                .frame(width: Colonne.risque, alignment: .leading)
-
-            TailleConsole(taille: ligne.taille)
-                .frame(width: Colonne.taille, alignment: .trailing)
-
-            Text(ligne.montantRecuperable ?? "--")
-                .font(mono(11.5))
-                .foregroundStyle(ligne.montantRecuperable == nil ? palette.secondaire : palette.texte)
-                .frame(width: Colonne.recup, alignment: .trailing)
+            .accessibilityElement(children: .combine)
 
             ActionConsole(ligne: ligne, actions: actions)
                 .frame(width: Colonne.action, alignment: .trailing)
@@ -239,8 +244,6 @@ private struct LigneConsole: View {
         .padding(.vertical, 8)
         .background(Rectangle().fill(survol ? palette.accent.opacity(0.06) : .clear))
         .onHover { survol = $0 }
-        // VoiceOver lit la ligne d'un bloc.
-        .accessibilityElement(children: .combine)
     }
 
     /// Issue du nettoyage en tete du message, en plus de sa couleur.

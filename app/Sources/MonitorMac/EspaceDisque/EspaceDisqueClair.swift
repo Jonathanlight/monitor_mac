@@ -160,34 +160,39 @@ private struct LigneClair: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    Text(ligne.libelle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(palette.texte)
-                    PastilleRisque(risque: ligne.risque)
+            // VoiceOver lit la ligne d'un bloc ; le bouton reste a part, un
+            // element a lui, pour rester activable.
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text(ligne.libelle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.texte)
+                        PastilleRisque(risque: ligne.risque)
+                    }
+                    Text(ligne.explication)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.secondaire)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let message = ligne.message {
+                        MessageNettoyage(message: message, statut: ligne.statut)
+                    }
                 }
-                Text(ligne.explication)
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.secondaire)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let message = ligne.message {
-                    MessageNettoyage(message: message, statut: ligne.statut)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(alignment: .trailing, spacing: 2) {
-                TailleClair(taille: ligne.taille)
-                if let r = ligne.recuperable {
-                    Text(r).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(palette.secondaire)
+                VStack(alignment: .trailing, spacing: 2) {
+                    TailleClair(taille: ligne.taille)
+                    if let r = ligne.recuperable {
+                        Text(r).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(palette.secondaire)
+                    }
+                    if ligne.partiel {
+                        Text("une partie seulement").font(.system(size: 10.5)).foregroundStyle(palette.secondaire)
+                    }
                 }
-                if ligne.partiel {
-                    Text("une partie seulement").font(.system(size: 10.5)).foregroundStyle(palette.secondaire)
-                }
+                .multilineTextAlignment(.trailing)
+                .frame(width: Colonne.taille, alignment: .trailing)
             }
-            .multilineTextAlignment(.trailing)
-            .frame(width: Colonne.taille, alignment: .trailing)
+            .accessibilityElement(children: .combine)
 
             ActionClair(ligne: ligne, actions: actions)
                 .frame(width: Colonne.action, alignment: .trailing)
@@ -197,8 +202,6 @@ private struct LigneClair: View {
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .fill(survol ? palette.creux.opacity(0.5) : .clear))
         .onHover { survol = $0 }
-        // VoiceOver lit la ligne d'un bloc.
-        .accessibilityElement(children: .combine)
     }
 }
 

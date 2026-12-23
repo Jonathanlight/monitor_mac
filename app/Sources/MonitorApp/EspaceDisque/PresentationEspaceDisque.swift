@@ -18,6 +18,18 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
 
         /// « X libres sur Y » ; nil si le volume est inconnu.
         public var resume: String? { inconnu ? nil : "\(libre) libres sur \(total)" }
+        /// Pourcentage occupe, arrondi par defaut (un disque plein a 99,6 %
+        /// ne s'ecrit pas « 100 % »), « < 1 % » pour une occupation non nulle
+        /// sous 1 % (jamais un zero pour un disque qui n'est pas vide) ; nil
+        /// si le total est inconnu.
+        public var pourcentage: String? {
+            guard let fraction else { return nil }
+            let f = max(0, min(1, fraction))
+            // Marge d'arrondi binaire : 0,29 × 100 vaut 28,999… en Double.
+            let entier = Int((f * 100 + 1e-9).rounded(.down))
+            if entier == 0 && f > 0 { return "< 1 %" }
+            return "\(entier) %"
+        }
         public static let texteInconnu = "Espace du volume inconnu"
     }
 
@@ -29,6 +41,16 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         case exact(String)
         /// Une entree nettoyable n'a pas de quantite connue : « au moins X ».
         case auMoins(String)
+
+        /// Le montant tel qu'il s'ecrit apres « Récupérable repéré » ; nil sans
+        /// total (rien de connu) ou pendant la mesure (squelette, pas de chiffre).
+        public var montant: String? {
+            switch self {
+            case .aucun, .enMesure: return nil
+            case .exact(let t): return t
+            case .auMoins(let t): return "au moins \(t)"
+            }
+        }
     }
 
     public enum TexteTaille: Equatable, Sendable {
@@ -77,11 +99,13 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         public let message: String?
         public let statut: StatutNettoyage?
         public let taille: TexteTaille
-        /// Montant recuperable seul (« X »), seulement si l'occupe est mesure
-        /// en octets : la colonne RECUP. de la console l'ecrit sans libelle.
-        public let montantRecuperable: String?
-        /// « récupérable : X », dans les memes conditions.
-        public var recuperable: String? { montantRecuperable.map { "récupérable : \($0)" } }
+        /// « récupérable : X », seulement si l'occupe est mesure en octets.
+        public let recuperable: String?
+        /// Montant seul de la colonne RÉCUP. de la console : tout l'occupe
+        /// d'une entree « supprimer le contenu » mesuree et non partielle
+        /// (c'est ce qui partira, spec 8.1), le recuperable mesure a blanc
+        /// d'un outil ; nil sinon (« -- »). Memes regles que le total en tete.
+        public let colonneRecuperable: String?
         /// « une partie seulement ».
         public let partiel: Bool
         public let risque: RisqueAffiche
@@ -114,7 +138,8 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
                 message: l.message,
                 statut: l.statut,
                 taille: Self.taille(l.occupe),
-                montantRecuperable: Self.montantRecuperable(l),
+                recuperable: Self.texteRecuperable(l),
+                colonneRecuperable: Self.colonneRecuperable(l),
                 partiel: l.emplacement.partiel,
                 risque: Self.risque(l.emplacement.risque),
                 fractionBarre: fraction,
@@ -186,9 +211,17 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
         }
     }
 
-    private static func montantRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
+    private static func texteRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
         guard let r = l.recuperable, case .octets? = l.occupe else { return nil }
-        return EspaceDisqueModele.formater(r)
+        return "récupérable : \(EspaceDisqueModele.formater(r))"
+    }
+
+    private static func colonneRecuperable(_ l: EspaceDisqueModele.Ligne) -> String? {
+        let e = l.emplacement
+        guard case .octets(let n)? = l.occupe,
+              e.action != .afficherDansFinder, e.risque != .lectureSeule else { return nil }
+        if e.action == .supprimerContenu { return e.partiel ? nil : EspaceDisqueModele.formater(n) }
+        return l.recuperable.map(EspaceDisqueModele.formater)
     }
 
     private static func risque(_ r: Risque) -> RisqueAffiche {

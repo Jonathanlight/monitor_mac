@@ -149,16 +149,69 @@ final class PresentationEspaceDisqueTests: XCTestCase {
             ligne(emplacement("d"), occupe: .octets(go)),
         ])
         XCTAssertEqual(p.lignes[0].recuperable, "récupérable : \(EspaceDisqueModele.formater(go))")
-        XCTAssertEqual(p.lignes[0].montantRecuperable, EspaceDisqueModele.formater(go))
         XCTAssertTrue(p.lignes[0].partiel)
         XCTAssertEqual(p.lignes[0].risque, .aVerifier)
         XCTAssertEqual(p.lignes[1].risque, .lectureSeule)
         XCTAssertEqual(p.lignes[2].risque, .sur)
         // Pas de montant si l'occupe n'est pas mesure en octets.
         XCTAssertNil(p.lignes[2].recuperable)
-        XCTAssertNil(p.lignes[2].montantRecuperable)
         XCTAssertNil(p.lignes[3].recuperable)
         XCTAssertFalse(p.lignes[3].partiel)
+    }
+
+    func testColonneRecuperable() {
+        let outil = ActionNettoyage.outil(.dockerPrune)
+        let p = presenter([
+            // Supprimer le contenu, mesure, non partiel : tout l'occupe partira.
+            ligne(emplacement("contenu"), occupe: .octets(3 * go)),
+            // Partiel : quantite inconnue.
+            ligne(emplacement("partiel", partiel: true), occupe: .octets(2 * go)),
+            // Outil mesure a blanc / sans mesure a blanc.
+            ligne(emplacement("outil", action: outil), occupe: .octets(5 * go), recuperable: go),
+            ligne(emplacement("outilMuet", action: outil), occupe: .octets(5 * go)),
+            // Afficher et lecture seule ne liberent rien.
+            ligne(emplacement("afficher", action: .afficherDansFinder, risque: .lectureSeule),
+                  occupe: .octets(4 * go)),
+            // Non mesure en octets.
+            ligne(emplacement("refus"), occupe: .accesRefuse),
+            ligne(emplacement("mesure"), occupe: nil),
+        ])
+        let colonne = Dictionary(uniqueKeysWithValues: p.lignes.map { ($0.id, $0.colonneRecuperable) })
+        XCTAssertEqual(colonne["contenu"], EspaceDisqueModele.formater(3 * go))
+        XCTAssertEqual(colonne["partiel"], .some(nil))
+        XCTAssertEqual(colonne["outil"], EspaceDisqueModele.formater(go))
+        XCTAssertEqual(colonne["outilMuet"], .some(nil))
+        XCTAssertEqual(colonne["afficher"], .some(nil))
+        XCTAssertEqual(colonne["refus"], .some(nil))
+        XCTAssertEqual(colonne["mesure"], .some(nil))
+        // La sous-ligne « récupérable : X » de A et B ne change pas : seul le
+        // mesure a blanc l'alimente.
+        XCTAssertNil(p.lignes.first { $0.id == "contenu" }?.recuperable)
+        XCTAssertEqual(p.lignes.first { $0.id == "outil" }?.recuperable,
+                       "récupérable : \(EspaceDisqueModele.formater(go))")
+    }
+
+    func testPourcentageDuVolume() {
+        func pourcentage(libre: Int64, total: Int64) -> String? {
+            presenter([], volume: EspaceVolume(libre: libre, total: total)).volume.pourcentage
+        }
+        XCTAssertEqual(pourcentage(libre: 45, total: 500), "91 %")
+        // 0,29 × 100 = 28,999… en Double : pas 28 %.
+        XCTAssertEqual(pourcentage(libre: 71, total: 100), "29 %")
+        // Arrondi par defaut : 99,6 % ne s'ecrit pas 100 %.
+        XCTAssertEqual(pourcentage(libre: 4, total: 1000), "99 %")
+        XCTAssertEqual(pourcentage(libre: 0, total: 1000), "100 %")
+        // Jamais 0 % pour une occupation non nulle.
+        XCTAssertEqual(pourcentage(libre: 999, total: 1000), "< 1 %")
+        XCTAssertEqual(pourcentage(libre: 1000, total: 1000), "0 %")
+        XCTAssertNil(presenter([], volume: nil).volume.pourcentage)
+    }
+
+    func testMontantDuTotalRecuperable() {
+        XCTAssertEqual(PresentationEspaceDisque.TotalRecuperable.exact("2 Go").montant, "2 Go")
+        XCTAssertEqual(PresentationEspaceDisque.TotalRecuperable.auMoins("2 Go").montant, "au moins 2 Go")
+        XCTAssertNil(PresentationEspaceDisque.TotalRecuperable.enMesure.montant)
+        XCTAssertNil(PresentationEspaceDisque.TotalRecuperable.aucun.montant)
     }
 
     func testMessageEtStatutRepris() {
