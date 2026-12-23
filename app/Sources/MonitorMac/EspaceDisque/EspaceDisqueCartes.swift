@@ -18,7 +18,7 @@ struct EspaceDisqueCartes: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     CarteVolume(volume: p.volume, recuperable: p.recuperable)
-                    CarteMesure(age: p.ageMesure, mesurer: actions.mesurer)
+                    CarteMesure(heure: p.heureMesure, mesurer: actions.mesurer)
                 }
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -116,7 +116,7 @@ private struct LigneRecuperable: View {
 }
 
 private struct CarteMesure: View {
-    let age: String?
+    let heure: String?
     let mesurer: () -> Void
 
     @Environment(\.palette) private var palette
@@ -124,10 +124,10 @@ private struct CarteMesure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             BoutonCartes(titre: "Mesurer à nouveau", principal: true, action: mesurer)
-            // Pas d'horloge : l'age suit les mises a jour du modele, sans
-            // travail periodique au repos.
-            if let age {
-                Text(age)
+            // Heure absolue de la mesure : juste sans horloge, sans travail
+            // periodique au repos (ruling E10).
+            if let heure {
+                Text(heure)
                     .font(.system(size: 11))
                     .monospacedDigit()
                     .foregroundStyle(palette.secondaire)
@@ -289,7 +289,9 @@ private struct ActionCartes: View {
         case .enCours:
             Squelette(style: .reflet).frame(width: 78, height: 22)
         case .nettoyer(let actif):
-            BoutonCartes(titre: "Nettoyer", principal: actif) { actions.nettoyer(ligne.id) }
+            // Suppression definitive, sans Corbeille : teinte critique comme
+            // les autres actions destructrices (rulings E8, E9).
+            BoutonCartes(titre: "Nettoyer", principal: false, destructif: true) { actions.nettoyer(ligne.id) }
                 .disabled(!actif)
         }
     }
@@ -298,10 +300,11 @@ private struct ActionCartes: View {
 // MARK: Briques
 
 /// Bouton du theme : degrade d'accent pour l'action principale, contour
-/// clair sinon.
+/// clair sinon, teinte critique pour une action destructrice.
 private struct BoutonCartes: View {
     let titre: String
     let principal: Bool
+    var destructif = false
     let action: () -> Void
 
     @Environment(\.palette) private var palette
@@ -312,12 +315,15 @@ private struct BoutonCartes: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 // Le fond sur le degrade : le blanc ne tient pas 4,5:1 sur
                 // l'accent cyan.
-                .foregroundStyle(principal ? palette.fond : palette.texte)
+                .foregroundStyle(destructif ? palette.critique : principal ? palette.fond : palette.texte)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background {
-                    if principal {
+                    if destructif {
+                        Capsule().fill(palette.critique.opacity(0.12))
+                            .overlay(Capsule().strokeBorder(palette.critique.opacity(0.5), lineWidth: 1))
+                    } else if principal {
                         Capsule().fill(LinearGradient(colors: palette.degrade,
                                                       startPoint: .leading, endPoint: .trailing))
                     } else {

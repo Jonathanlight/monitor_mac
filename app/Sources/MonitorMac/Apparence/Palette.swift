@@ -49,6 +49,10 @@ struct Palette {
         }
     }
 
+    /// Couleur de « a verifier », la meme dans Espace disque et Applications
+    /// et dans les trois themes.
+    var aVerifier: Color { tendu }
+
     /// Couleur du verdict : celle de son niveau, sauf CORRECT, en neutre
     /// (`Niveau.verdictNeutre`).
     func couleurVerdict(_ n: Niveau) -> Color {

@@ -18,7 +18,7 @@ struct EspaceDisqueConsole: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 12) {
-                CadreVolume(volume: p.volume, recuperable: p.recuperable, age: p.ageMesure,
+                CadreVolume(volume: p.volume, recuperable: p.recuperable, heure: p.heureMesure,
                             mesurer: actions.mesurer)
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -52,7 +52,7 @@ private func mono(_ taille: CGFloat, _ graisse: Font.Weight = .regular) -> Font 
 private struct CadreVolume: View {
     let volume: PresentationEspaceDisque.EnteteVolume
     let recuperable: PresentationEspaceDisque.TotalRecuperable
-    let age: String?
+    let heure: String?
     let mesurer: () -> Void
 
     @Environment(\.palette) private var palette
@@ -95,9 +95,9 @@ private struct CadreVolume: View {
                 BoutonConsole(titre: "[mesurer à nouveau]", libelle: "Mesurer à nouveau",
                               principal: true, action: mesurer)
                 Spacer(minLength: 0)
-                // Pas d'horloge : l'age suit les mises a jour du modele.
-                if let age {
-                    Text(age).font(mono(10.5)).foregroundStyle(palette.secondaire)
+                // Heure absolue de la mesure : juste sans horloge (ruling E10).
+                if let heure {
+                    Text(heure).font(mono(10.5)).foregroundStyle(palette.secondaire)
                 }
             }
         }
@@ -260,7 +260,7 @@ private struct LigneConsole: View {
     private var couleurRisque: Color {
         switch ligne.risque {
         case .sur: return palette.accent
-        case .aVerifier: return palette.attention
+        case .aVerifier: return palette.aVerifier
         case .lectureSeule: return palette.secondaire
         }
     }
@@ -315,7 +315,10 @@ private struct ActionConsole: View {
         case .enCours:
             Curseur(couleur: palette.accent).frame(width: 7, height: 13)
         case .nettoyer(let actif):
-            BoutonConsole(titre: "[nettoyer]", libelle: "Nettoyer", principal: actif) {
+            // Suppression definitive, sans Corbeille : teinte critique comme
+            // les autres actions destructrices (rulings E8, E9).
+            BoutonConsole(titre: "[nettoyer]", libelle: "Nettoyer", principal: true,
+                          couleur: palette.critique) {
                 actions.nettoyer(ligne.id)
             }
             .disabled(!actif)
@@ -331,21 +334,23 @@ private struct BoutonConsole: View {
     let titre: String
     let libelle: String
     let principal: Bool
+    /// Teinte imposee (critique pour une action destructrice).
+    var couleur: Color?
     let action: () -> Void
 
     @Environment(\.palette) private var palette
     @State private var survol = false
 
     var body: some View {
-        let couleur = principal ? palette.accent : palette.texte
+        let teinte = couleur ?? (principal ? palette.accent : palette.texte)
         Button(action: action) {
             Text(titre)
                 .font(mono(11.5, .semibold))
-                .foregroundStyle(couleur)
+                .foregroundStyle(teinte)
                 .lineLimit(1)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 3).fill(couleur.opacity(survol ? 0.14 : 0)))
+                .background(RoundedRectangle(cornerRadius: 3).fill(teinte.opacity(survol ? 0.14 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(StyleBoutonDessine())

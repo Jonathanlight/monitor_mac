@@ -27,7 +27,7 @@ struct EspaceDisqueView: View {
     var body: some View {
         let presentation = PresentationEspaceDisque(
             lignes: modele.lignes, volume: modele.volume, noteVolume: modele.noteVolume,
-            mesureLe: modele.mesureLe, peutNettoyer: modele.peutNettoyer, maintenant: Date())
+            mesureLe: modele.mesureLe, peutNettoyer: modele.peutNettoyer)
         let actions = ActionsEspaceDisque(
             mesurer: { Task { await modele.mesurerTout() } },
             nettoyer: { aNettoyer = $0 },
@@ -98,7 +98,7 @@ extension Palette {
     func couleur(_ risque: PresentationEspaceDisque.RisqueAffiche) -> Color {
         switch risque {
         case .sur: return normal
-        case .aVerifier: return tendu
+        case .aVerifier: return aVerifier
         case .lectureSeule: return secondaire
         }
     }

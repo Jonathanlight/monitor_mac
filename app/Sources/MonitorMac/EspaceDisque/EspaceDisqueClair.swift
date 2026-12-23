@@ -20,7 +20,7 @@ struct EspaceDisqueClair: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
                     CarteVolume(volume: p.volume, recuperable: p.recuperable)
-                    CarteMesure(age: p.ageMesure, mesurer: actions.mesurer)
+                    CarteMesure(heure: p.heureMesure, mesurer: actions.mesurer)
                 }
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -120,7 +120,7 @@ private struct LigneRecuperable: View {
 }
 
 private struct CarteMesure: View {
-    let age: String?
+    let heure: String?
     let mesurer: () -> Void
 
     @Environment(\.palette) private var palette
@@ -128,10 +128,10 @@ private struct CarteMesure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             BoutonClair(titre: "Mesurer à nouveau", principal: true, action: mesurer)
-            // Pas d'horloge : l'age suit les mises a jour du modele, sans
-            // travail periodique au repos.
-            if let age {
-                Text(age)
+            // Heure absolue de la mesure : juste sans horloge, sans travail
+            // periodique au repos (ruling E10).
+            if let heure {
+                Text(heure)
                     .font(.system(size: 11))
                     .monospacedDigit()
                     .foregroundStyle(palette.secondaire)
@@ -278,7 +278,9 @@ private struct ActionClair: View {
         case .enCours:
             Squelette(style: .pulsation).frame(width: 76, height: 22)
         case .nettoyer(let actif):
-            BoutonClair(titre: "Nettoyer", principal: actif) { actions.nettoyer(ligne.id) }
+            // Suppression definitive, sans Corbeille : teinte critique comme
+            // les autres actions destructrices (rulings E8, E9).
+            BoutonClair(titre: "Nettoyer", principal: false, destructif: true) { actions.nettoyer(ligne.id) }
                 .disabled(!actif)
         }
     }
@@ -287,10 +289,11 @@ private struct ActionClair: View {
 // MARK: Briques
 
 /// Bouton du theme : aplat d'accent pour l'action principale, gris clair
-/// sinon.
+/// sinon, teinte critique pour une action destructrice.
 private struct BoutonClair: View {
     let titre: String
     let principal: Bool
+    var destructif = false
     let action: () -> Void
 
     @Environment(\.palette) private var palette
@@ -299,11 +302,12 @@ private struct BoutonClair: View {
         Button(action: action) {
             Text(titre)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(principal ? palette.surAplat : palette.texte)
+                .foregroundStyle(destructif ? palette.critique : principal ? palette.surAplat : palette.texte)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(principal ? palette.accent : palette.creux))
+                .background(Capsule().fill(destructif ? palette.critique.opacity(0.1)
+                                           : principal ? palette.accent : palette.creux))
                 .contentShape(Capsule())
         }
         .buttonStyle(StyleBoutonDessine())

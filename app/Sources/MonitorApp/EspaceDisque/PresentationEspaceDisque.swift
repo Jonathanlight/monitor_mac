@@ -118,14 +118,15 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
 
     public let volume: EnteteVolume
     public let recuperable: TotalRecuperable
-    public let ageMesure: String?
+    /// « mesure a 14 h 32 », ou nil avant la premiere mesure complete.
+    public let heureMesure: String?
     public let lignes: [LigneEmplacement]
 
     public init(lignes: [EspaceDisqueModele.Ligne], volume: EspaceVolume?, noteVolume: String?,
-                mesureLe: Date?, peutNettoyer: (Emplacement.ID) -> Bool, maintenant: Date) {
+                mesureLe: Date?, peutNettoyer: (Emplacement.ID) -> Bool) {
         self.volume = Self.entete(volume, note: noteVolume)
         self.recuperable = Self.totalRecuperable(lignes)
-        self.ageMesure = mesureLe.map { Self.age($0, maintenant: maintenant) }
+        self.heureMesure = mesureLe.map(Self.heure)
 
         let plusGros = lignes.map(\.occupeEnOctets).max() ?? 0
         self.lignes = lignes.map { l in
@@ -169,9 +170,13 @@ public struct PresentationEspaceDisque: Equatable, Sendable {
                             inconnu: false, note: note)
     }
 
-    private static func age(_ date: Date, maintenant: Date) -> String {
-        let s = max(0, Int(maintenant.timeIntervalSince(date)))
-        return s < 60 ? "mesuré il y a \(s) s" : "mesuré il y a \(s / 60) min"
+    /// Heure absolue, au format 24 h francais (ruling E10) : un age relatif
+    /// (« il y a 42 s ») se figerait entre deux publications du modele, ou
+    /// demanderait une horloge, interdite au repos (spec 4.6).
+    private static func heure(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        func deux(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
+        return "mesuré à \(deux(c.hour)) h \(deux(c.minute))"
     }
 
     // MARK: - Recuperable

@@ -4,7 +4,6 @@ import XCTest
 final class PresentationEspaceDisqueTests: XCTestCase {
 
     private let go: Int64 = 1_000_000_000
-    private let maintenant = Date(timeIntervalSince1970: 1_000_000)
 
     private func emplacement(_ id: String, action: ActionNettoyage = .supprimerContenu,
                              risque: Risque = .sur, partiel: Bool = false,
@@ -27,8 +26,7 @@ final class PresentationEspaceDisqueTests: XCTestCase {
                            note: String? = nil, mesureLe: Date? = nil,
                            nettoyable: Set<String>? = nil) -> PresentationEspaceDisque {
         PresentationEspaceDisque(lignes: lignes, volume: volume, noteVolume: note, mesureLe: mesureLe,
-                                 peutNettoyer: { id in nettoyable?.contains(id) ?? true },
-                                 maintenant: maintenant)
+                                 peutNettoyer: { id in nettoyable?.contains(id) ?? true })
     }
 
     // MARK: - Volume et age
@@ -52,14 +50,19 @@ final class PresentationEspaceDisqueTests: XCTestCase {
         XCTAssertNil(zero.volume.fraction)
     }
 
-    func testAgeMesure() {
-        XCTAssertNil(presenter([]).ageMesure)
-        XCTAssertEqual(presenter([], mesureLe: maintenant.addingTimeInterval(-42)).ageMesure,
-                       "mesuré il y a 42 s")
-        XCTAssertEqual(presenter([], mesureLe: maintenant.addingTimeInterval(-185)).ageMesure,
-                       "mesuré il y a 3 min")
-        XCTAssertEqual(presenter([], mesureLe: maintenant.addingTimeInterval(5)).ageMesure,
-                       "mesuré il y a 0 s")
+    /// Heure absolue (ruling E10) : un age relatif se figerait entre deux
+    /// publications du modele, ou demanderait une horloge.
+    func testHeureMesure() {
+        XCTAssertNil(presenter([]).heureMesure)
+        XCTAssertEqual(presenter([], mesureLe: heure(14, 32)).heureMesure, "mesuré à 14 h 32")
+        XCTAssertEqual(presenter([], mesureLe: heure(9, 5)).heureMesure, "mesuré à 09 h 05")
+        XCTAssertEqual(presenter([], mesureLe: heure(0, 0)).heureMesure, "mesuré à 00 h 00")
+        XCTAssertEqual(presenter([], mesureLe: heure(23, 59)).heureMesure, "mesuré à 23 h 59")
+    }
+
+    /// Une heure du jour dans le fuseau courant, celui de l'affichage.
+    private func heure(_ h: Int, _ m: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: h, minute: m, second: 41))!
     }
 
     // MARK: - Recuperable
