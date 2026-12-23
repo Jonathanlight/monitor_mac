@@ -7,6 +7,11 @@ import Foundation
 /// nil ou un cas d'echec), un montant libere n'est annonce que s'il a ete
 /// mesure (ou imprime par Docker), et une meme entree n'a jamais deux actions
 /// en parallele.
+/// Issue du dernier nettoyage d'une ligne, pour colorer son message.
+public enum StatutNettoyage: Equatable, Sendable {
+    case succes, succesPartiel, echec
+}
+
 @MainActor
 public final class EspaceDisqueModele: ObservableObject {
 
@@ -17,6 +22,8 @@ public final class EspaceDisqueModele: ObservableObject {
         public var recuperable: Int64?
         public var actionEnCours: Bool
         public var message: String?
+        /// nil tant qu'aucun nettoyage n'a laisse de message.
+        public var statut: StatutNettoyage?
 
         public var id: Emplacement.ID { emplacement.id }
 
@@ -32,6 +39,8 @@ public final class EspaceDisqueModele: ObservableObject {
     @Published public private(set) var lignes: [Ligne] = []
     @Published public private(set) var volume: EspaceVolume?
     @Published public private(set) var noteVolume: String?
+    /// Fin du dernier `mesurerTout()` complet ; nil avant la premiere mesure.
+    @Published public private(set) var mesureLe: Date?
 
     nonisolated static let texteNoteVolume = "L'espace libre du disque a moins augmenté que l'espace libéré : "
         + "macOS peut le retenir un moment (instantanés locaux, espace purgeable)."
@@ -80,7 +89,8 @@ public final class EspaceDisqueModele: ObservableObject {
             let enAction = self.lignes.filter { self.actionsEnCours.contains($0.id) }
             var nouvelles = proposables.filter { !self.actionsEnCours.contains($0.id) }.map { e in
                 Ligne(emplacement: e, occupe: nil, recuperable: nil, actionEnCours: false,
-                      message: self.lignes.first { $0.id == e.id }?.message)
+                      message: self.lignes.first { $0.id == e.id }?.message,
+                      statut: self.lignes.first { $0.id == e.id }?.statut)
             }
             nouvelles.append(contentsOf: enAction)
             self.lignes = nouvelles
@@ -105,6 +115,8 @@ public final class EspaceDisqueModele: ObservableObject {
                     }
                 }
             }
+            // Mesure complete : ni annulee ni remplacee par une suivante.
+            if self.estCourante(gen) { self.mesureLe = Date() }
         }
         tacheMesure = tache
         await tache.value
@@ -156,7 +168,7 @@ public final class EspaceDisqueModele: ObservableObject {
         guard peutNettoyer(id), let e = lignes.first(where: { $0.id == id })?.emplacement else { return }
         actionsEnCours.insert(id)
         versionLigne[id, default: 0] += 1
-        modifier(id) { $0.actionEnCours = true; $0.message = nil }
+        modifier(id) { $0.actionEnCours = true; $0.message = nil; $0.statut = nil }
 
         let nettoyeur = self.nettoyeur
         let avant = await Task.detached { nettoyeur.espaceVolume() }.value
@@ -165,19 +177,25 @@ public final class EspaceDisqueModele: ObservableObject {
         }.value
 
         let message: String
+        let statut: StatutNettoyage
         switch resultat {
         case .success(.rendu(let n)):
             message = "\(Self.formater(n)) libérés."
+            statut = .succes
         case .success(.renduParDocker(let n?)):
             message = "\(Self.formater(n)) rendus à l'intérieur de Docker ; "
                 + "le fichier Docker.raw ne rétrécit pas tout de suite."
+            statut = .succes
         case .success(.renduParDocker(nil)):
             message = "Docker a terminé ; espace rendu non communiqué."
+            statut = .succes
         case .success(.echec(let texte, let n)):
             message = n > 0 ? "\(texte) — \(Self.formater(n)) ont quand même été libérés." : texte
+            statut = n > 0 ? .succesPartiel : .echec
         case .failure(let erreur):
             // Rien n'est annonce : le montant, s'il y en a un, est inconnu.
             message = "Échec du nettoyage : \(erreur.localizedDescription)"
+            statut = .echec
         }
 
         // Re-mesure de l'entree, puis relecture du volume.
@@ -195,6 +213,7 @@ public final class EspaceDisqueModele: ObservableObject {
             $0.recuperable = recuperable
             $0.actionEnCours = false
             $0.message = message
+            $0.statut = statut
         }
         trier()
         if let apres { volume = apres }
