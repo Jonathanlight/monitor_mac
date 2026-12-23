@@ -42,7 +42,7 @@ traces.
 
 ### 📊 Surveillance
 
-Un verdict clair en tête (**NORMAL**, **ATTENTION**, **TENDU**, **CRITIQUE**)
+Un verdict clair en tête (**SAIN**, **CORRECT**, **TENDU**, **SURCHARGE**)
 avec la raison, puis cinq jauges : processeur, charge, mémoire, swap et
 bridage du processeur.
 
@@ -198,7 +198,9 @@ Les spécifications et plans de chaque étape sont dans
   Corbeille ou par une confirmation qui dit exactement ce qui part.
 - **Léger au repos.** Aucun travail périodique quand la fenêtre est cachée ;
   la performance est mesurée à chaque étape (`app/scripts/mesure-perf.sh`).
-- **Entièrement en français**, menus compris.
+- **En français et en anglais**, menus compris : l'app suit la langue du Mac,
+  et se change à tout moment dans les Réglages (⌘ , → Langue), sans
+  redémarrer.
 
 ---
 
