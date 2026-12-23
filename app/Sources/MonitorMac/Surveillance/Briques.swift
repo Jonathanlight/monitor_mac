@@ -3,10 +3,10 @@ import MonitorApp
 import SwiftUI
 
 // Briques visuelles partagees par les trois Surveillances : anneau, barre,
-// courbe, squelette de chargement et selecteur a segments. Dessinees en
-// SwiftUI (formes et boutons `.plain`), sans controle AppKit mis a jour a
-// chaque tour (spec §5.7). Ce qui bouge (arc, barre, squelette) est confie a
-// Core Animation, qui l'anime hors du processus.
+// courbe, squelette de chargement, curseur et selecteur a segments.
+// Dessinees en SwiftUI (formes et boutons `.plain`), sans controle AppKit mis
+// a jour a chaque tour (spec §5.7). Ce qui bouge (arc, barre, squelette,
+// curseur) est confie a Core Animation, qui l'anime hors du processus.
 
 // MARK: Anneau
 
@@ -482,17 +482,117 @@ private final class VueSquelette: NSView {
             reflet.add(a, forKey: "reflet")
         case .curseur:
             guard trait.superlayer != nil, trait.animation(forKey: "curseur") == nil else { return }
-            let a = CAKeyframeAnimation(keyPath: "opacity")
-            a.values = [1, 0]
-            // En mode discret, une cle de temps de plus que de valeurs, la
-            // derniere a 1 (documentation de `keyTimes`).
-            a.keyTimes = [0, 0.55, 1]
-            a.calculationMode = .discrete
-            a.duration = 1.1
-            a.repeatCount = .infinity
-            trait.add(a, forKey: "curseur")
+            trait.add(animationCurseur(), forKey: "curseur")
         }
     }
+}
+
+// MARK: Curseur
+
+/// Bloc de curseur qui clignote, sur Core Animation : l'opacite bascule dans
+/// le serveur de rendu, sans aucun tour de SwiftUI. Il ne clignote que si la
+/// vue est a l'ecran (fenetre visible et onglet affiche) et que « Reduire les
+/// animations » est inactif ; sinon il reste allume, fixe. Le cadre est
+/// donne par l'appelant.
+struct Curseur: View {
+    let couleur: Color
+
+    @Environment(\.palette) private var palette
+    @Environment(\.fenetreVisible) private var visible
+    @Environment(\.accessibilityReduceMotion) private var reduire
+
+    var body: some View {
+        CoucheCurseur(configuration: .init(couleur: NSColor(couleur), lueur: palette.lueur,
+                                           anime: visible && !reduire))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CoucheCurseur: NSViewRepresentable {
+    struct Configuration: Equatable {
+        let couleur: NSColor
+        let lueur: Bool
+        let anime: Bool
+    }
+
+    let configuration: Configuration
+
+    func makeNSView(context: Context) -> VueCurseur { VueCurseur() }
+
+    func updateNSView(_ vue: VueCurseur, context: Context) {
+        vue.configurer(configuration)
+    }
+}
+
+private final class VueCurseur: NSView {
+    private var configuration: CoucheCurseur.Configuration?
+    /// Le bloc est une sous-couche : l'ombre (la lueur) posee sur la couche
+    /// propre de la vue peut etre reecrite par AppKit.
+    private let bloc = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        bloc.shadowOffset = .zero
+        bloc.shadowRadius = 4
+        layer?.addSublayer(bloc)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Decor : jamais la cible d'un clic.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configurer(_ nouvelle: CoucheCurseur.Configuration) {
+        guard nouvelle != configuration else { return }
+        configuration = nouvelle
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bloc.backgroundColor = nouvelle.couleur.cgColor
+        bloc.shadowColor = nouvelle.couleur.cgColor
+        bloc.shadowOpacity = nouvelle.lueur ? 0.8 : 0
+        bloc.opacity = 1
+        CATransaction.commit()
+        bloc.removeAnimation(forKey: "curseur")
+        animer()
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bloc.frame = bounds
+        CATransaction.commit()
+        animer()
+    }
+
+    // L'animation n'est posee qu'une fois la vue dans une fenetre.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        animer()
+    }
+
+    private func animer() {
+        guard let configuration, configuration.anime, window != nil,
+              bloc.animation(forKey: "curseur") == nil else { return }
+        bloc.add(animationCurseur(), forKey: "curseur")
+    }
+}
+
+/// Clignotement commun aux curseurs du theme C (`Curseur` et
+/// `Squelette(.curseur)`) : allume puis eteint, en mode discret.
+private func animationCurseur() -> CAKeyframeAnimation {
+    let a = CAKeyframeAnimation(keyPath: "opacity")
+    a.values = [1, 0]
+    // En mode discret, une cle de temps de plus que de valeurs, la
+    // derniere a 1 (documentation de `keyTimes`) : avec deux cles, le
+    // curseur ne clignotait pas.
+    a.keyTimes = [0, 0.55, 1]
+    a.calculationMode = .discrete
+    a.duration = 1.1
+    a.repeatCount = .infinity
+    return a
 }
 
 // MARK: Selecteur a segments
