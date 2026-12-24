@@ -220,6 +220,11 @@ Une mesure absente s'affiche « — » : anneau sans arc (A), chiffre remplacé
   est ajouté au dépôt (`app/scripts/mesure-perf.sh`), avec le thème en
   argument, et la mesure de référence est refaite avec lui avant tout
   changement.
+- Résultat (24 décembre 2026, v1.3, Mac Intel i9, alimentation non
+  relevée) : cartesSombres CPU 4,8 %, registres 4 → 4, RSS 81 → 86 Mo.
+  clairEpure : mesure refusée (fenêtre recouverte). consoleNeon : non
+  mesuré. Le critère n'est donc vérifié pour aucun thème ; la mesure a été
+  arrêtée à la demande de l'utilisateur.
 
 ### 5.8 Les autres onglets à l'étape 1
 
