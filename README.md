@@ -195,7 +195,8 @@ new version; one click installs it. You can also check yourself: menu
 **Monitor Mac → Check for Updates…**. (Updates start with version 1.3. On
 1.2 or older, download the new `.dmg` once and choose "Replace".)
 
-**To remove Monitor Mac:** drag it from Applications to the Trash.
+**To remove Monitor Mac:** drag it from Applications to the Trash (with
+Homebrew: `brew uninstall --cask monitor-mac`).
 
 ---
 

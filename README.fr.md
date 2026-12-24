@@ -158,6 +158,9 @@ Rechercher les mises à jour…** pour vérifier tout de suite). Elles
 commencent avec la version 1.3 : depuis la 1.2 ou avant, retélécharger le
 `.dmg` une dernière fois.
 
+**Désinstaller Monitor Mac :** le glisser des Applications vers la Corbeille
+(avec Homebrew : `brew uninstall --cask monitor-mac`).
+
 > L'application est signée avec un certificat Developer ID et **notarisée par
 > Apple** : elle s'ouvre sans avertissement sur n'importe quel Mac.
 
@@ -227,7 +230,7 @@ Les spécifications et plans de chaque étape sont dans
   Corbeille ou par une confirmation qui dit exactement ce qui part.
 - **Léger au repos.** Fenêtre cachée, l'écran ne se redessine plus ; fermée,
   seules les jauges sont relevées, toutes les 5 secondes, pour la barre des
-  menus. La performance est mesurée à chaque étape
+  menus. Un script mesure la consommation de chaque thème
   (`app/scripts/mesure-perf.sh`).
 - **Rien sur votre Mac ne sort de votre Mac.** Seule connexion : la lecture
   quotidienne, sur GitHub, du numéro de la dernière version (désactivable
